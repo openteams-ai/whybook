@@ -1,4 +1,4 @@
-import { URLExt } from '@jupyterlab/coreutils';
+import { PageConfig, URLExt } from '@jupyterlab/coreutils';
 
 import { ServerConnection } from '@jupyterlab/services';
 
@@ -48,12 +48,36 @@ export async function requestAPI<T>(
   }
 
   if (!response.ok) {
-    // The error's text: the message of a JSON body, else the body.
-    const message = (data as { message?: unknown }).message || data;
+    // The error's text: the message of a JSON body, else the body, but the
+    // status for an HTML page, which a host without the extension sends.
+    const page = typeof data === 'string' && data.trimStart().startsWith('<');
+    const message = page
+      ? `HTTP ${response.status} ${response.statusText}`.trim()
+      : (data as { message?: unknown }).message || data;
     throw new RequestError(response, String(message), data);
   }
 
   return data as T;
+}
+
+/**
+ * Whether a request failed because no Whybook server extension answers: a
+ * host without it, such as JupyterLite's static files, answers with a page of
+ * its own for a route it does not have or a method it does not take.
+ */
+export function noWhybookServer(error: unknown): boolean {
+  return (
+    error instanceof RequestError &&
+    typeof error.body === 'string' &&
+    [404, 405, 501].includes(error.response.status)
+  );
+}
+
+/** Why a feature is off where no Whybook server extension answers. */
+export function noServerReason(feature: string): string {
+  return PageConfig.getOption('appName') === 'JupyterLite'
+    ? `${feature} need Whybook's server extension, and JupyterLite has no server.`
+    : `${feature} need Whybook's server extension, which this Jupyter server does not run.`;
 }
 
 /**

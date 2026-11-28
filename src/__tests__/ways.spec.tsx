@@ -36,7 +36,9 @@ import welcomeSchema from '../../schema/welcome.json';
 import { benchModel } from './fakes/bench-fake';
 import { mount, settle, step } from './fakes/bench-render';
 
+// The view model reads a failed request with the module's own helpers.
 jest.mock('../request', () => ({
+  ...jest.requireActual('../request'),
   requestAPI: jest.fn(),
   streamAPI: jest.fn()
 }));
