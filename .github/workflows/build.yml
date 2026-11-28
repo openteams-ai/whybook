@@ -281,6 +281,69 @@ jobs:
         REPORT_URL: ${{ steps.upload-report.outputs.artifact-url }}
       run: echo "**[Open the Playwright report](${REPORT_URL})**" >> "$GITHUB_STEP_SUMMARY"
 
+  # Whybook in JupyterLite, where no server runs: a site with the extension of
+  # the wheel, and the Pyodide kernel, which loads from jsDelivr.
+  jupyterlite:
+    name: JupyterLite smoke tests
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/pw-browsers
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7
+
+    - name: Base Setup
+      uses: jupyterlab/maintainer-tools/.github/actions/base-setup@v1
+
+    - name: Download extension package
+      uses: actions/download-artifact@v8
+      with:
+        name: extension-artifacts
+
+    - name: Install JupyterLite and the extension
+      run: |
+        set -eux
+        # --group needs pip 25.1.
+        python -m pip install -U "pip>=25.1"
+        python -m pip install --group ui-tests-lite "$(ls whybook*.whl)"
+
+    - name: Install the dependencies of the tests
+      working-directory: ui-tests
+      env:
+        YARN_ENABLE_IMMUTABLE_INSTALLS: 0
+        PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+      run: jlpm install
+
+    - name: Build the JupyterLite site
+      working-directory: ui-tests
+      run: jlpm build:lite
+
+    - name: Set up browser cache
+      uses: actions/cache@v6
+      with:
+        path: |
+          ${{ github.workspace }}/pw-browsers
+        key: ${{ runner.os }}-${{ hashFiles('ui-tests/yarn.lock') }}
+
+    - name: Install browser
+      working-directory: ui-tests
+      run: jlpm playwright install chromium --only-shell
+
+    - name: Run the JupyterLite smoke tests
+      working-directory: ui-tests
+      run: jlpm test:lite
+
+    - name: Upload the report
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: whybook-jupyterlite-report
+        path: ui-tests/lite/playwright-report
+
   check_links:
     name: Check Links
     runs-on: ubuntu-latest

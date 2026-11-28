@@ -9,6 +9,8 @@ const port = process.env.EPI_UI_TEST_PORT ?? '8877';
 
 module.exports = {
   ...baseConfig,
+  // The JupyterLite smoke tests need a site of their own: lite/playwright.config.js.
+  testIgnore: 'lite/**',
   // Playwright shares out single tests among the workers, and among the
   // shards on CI. Shared out by file, all of view.spec.ts, the longest file
   // by far, would run in one worker while the other workers wait.
