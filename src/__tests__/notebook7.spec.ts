@@ -24,8 +24,10 @@ import { act } from 'react';
 import { addContextMenus } from '../contextmenu';
 import type { EpiModel, EpiSettings } from '../model/epimodel';
 import {
+  cellFromAddress,
   EditorSwitch,
   followMain,
+  notebookOnPageUrl,
   notebookPage,
   notebookPageUrl,
   openInPlace,
@@ -242,6 +244,36 @@ describe('The address of a page', () => {
         base
       )
     ).toBeNull();
+  });
+
+  it("of a notebook's page opens the notebook in Whybook, at a cell", () => {
+    expect(
+      notebookOnPageUrl(
+        'http://localhost:8936/user/me/',
+        'a b/visits.R.ipynb',
+        'Whybook',
+        'c-1'
+      )
+    ).toBe(
+      'http://localhost:8936/user/me/notebooks/a%20b/visits.R.ipynb?factory=Whybook&whybook-cell=c-1'
+    );
+    expect(
+      notebookOnPageUrl('http://localhost:8936/', 'visits.R.ipynb', 'Whybook')
+    ).toBe('http://localhost:8936/notebooks/visits.R.ipynb?factory=Whybook');
+  });
+
+  it('names the cell for Whybook to show once: the address keeps the rest', () => {
+    history.replaceState(
+      null,
+      '',
+      '/notebooks/visits.R.ipynb?factory=Whybook&whybook-cell=c-1#top'
+    );
+    expect(cellFromAddress()).toBe('c-1');
+    const { pathname, search, hash } = window.location;
+    expect(`${pathname}${search}${hash}`).toBe(
+      '/notebooks/visits.R.ipynb?factory=Whybook#top'
+    );
+    expect(cellFromAddress()).toBeNull();
   });
 });
 

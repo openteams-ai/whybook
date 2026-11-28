@@ -35,6 +35,7 @@ import { addKernelMenu } from './kernelmenu';
 import { launcherPlugin } from './launcher';
 import { welcomePlugin } from './welcome';
 import {
+  cellFromAddress,
   EditorSwitch,
   followMain,
   notebookPage,
@@ -241,6 +242,18 @@ const plugin: JupyterFrontEndPlugin<void> = {
       user: app.serviceManager.user
     });
     app.docRegistry.addWidgetFactory(factory);
+    // A page of Notebook 7 that another page opened at a cell, as a link to a
+    // cell of an agent's notebook does (./reproduce.ts), shows the cell.
+    const cellToShow = inPlace ? cellFromAddress() : null;
+    if (cellToShow) {
+      const showCell = (_: unknown, widget: EpiPanel) => {
+        factory.widgetCreated.disconnect(showCell);
+        void widget.context.ready.then(() =>
+          widget.content.model.showCell(cellToShow)
+        );
+      };
+      factory.widgetCreated.connect(showCell);
+    }
     // The Running panel's item of an agent's run opens the Whybook view of
     // the run's notebook, or goes to the one open, on the run's strip.
     if (runs) {

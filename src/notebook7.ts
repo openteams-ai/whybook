@@ -27,6 +27,9 @@ import { Segmented } from './ui/segmented';
 /** The query parameter of a page's address that names its document's widget factory. */
 const FACTORY_PARAM = 'factory';
 
+/** The query parameter of a notebook page's address that names the cell for Whybook to show. */
+const CELL_PARAM = 'whybook-cell';
+
 /**
  * The class of the Trusted indicator, which Notebook 7 adds to its menu bar
  * each time a notebook editor comes into the main area
@@ -85,6 +88,63 @@ export function withFactory(href: string, factory: string | null): string {
     url.searchParams.delete(FACTORY_PARAM);
   }
   return url.href;
+}
+
+/**
+ * The address of the page of the notebook at `path`, which opens the notebook
+ * with a widget factory and shows a cell of it. `base` is the server's base
+ * URL.
+ */
+export function notebookOnPageUrl(
+  base: string,
+  path: string,
+  factory: string,
+  cellId: string | null = null
+): string {
+  const url = new URL(
+    URLExt.join(base, 'notebooks', URLExt.encodeParts(path)),
+    window.location.origin
+  );
+  url.searchParams.set(FACTORY_PARAM, factory);
+  if (cellId) {
+    url.searchParams.set(CELL_PARAM, cellId);
+  }
+  return url.href;
+}
+
+/**
+ * A parameter of the page's address, taken out of the address, so that a
+ * reload does not act on it again. Null when the address has none.
+ */
+function takeParam(
+  name: string,
+  location: Pick<Location, 'pathname' | 'search' | 'hash'>,
+  history: Pick<History, 'state' | 'replaceState'>
+): string | null {
+  const params = new URLSearchParams(location.search);
+  const value = params.get(name);
+  if (value === null) {
+    return null;
+  }
+  params.delete(name);
+  const search = params.toString();
+  history.replaceState(
+    history.state,
+    '',
+    `${location.pathname}${search ? `?${search}` : ''}${location.hash}`
+  );
+  return value;
+}
+
+/**
+ * The cell that a notebook page's address asks Whybook to show, as
+ * `notebookOnPageUrl` writes it. Null when the address names none.
+ */
+export function cellFromAddress(
+  location: Pick<Location, 'pathname' | 'search' | 'hash'> = window.location,
+  history: Pick<History, 'state' | 'replaceState'> = window.history
+): string | null {
+  return takeParam(CELL_PARAM, location, history) || null;
 }
 
 /**
@@ -369,17 +429,9 @@ export async function openSettingsFromAddress(
   location: Pick<Location, 'pathname' | 'search' | 'hash'> = window.location,
   history: Pick<History, 'state' | 'replaceState'> = window.history
 ): Promise<boolean> {
-  const params = new URLSearchParams(location.search);
-  if (!params.has(SETTINGS_PARAM)) {
+  if (takeParam(SETTINGS_PARAM, location, history) === null) {
     return false;
   }
-  params.delete(SETTINGS_PARAM);
-  const search = params.toString();
-  history.replaceState(
-    history.state,
-    '',
-    `${location.pathname}${search ? `?${search}` : ''}${location.hash}`
-  );
   await app.restored;
   if (!app.commands.hasCommand(SETTINGS_COMMAND)) {
     return false;

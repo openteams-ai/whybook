@@ -24,6 +24,7 @@ import {
 import type { EpiModel } from './model/epimodel';
 import type { AgentRuns, INotebookHost } from './model/runs';
 import { IAgentRuns } from './model/runs';
+import { notebookOnPageUrl, notebookPage, openInPlace } from './notebook7';
 import { EpiPanel, FACTORY } from './widgets';
 
 const PLUGIN_ID = 'whybook:reproduce';
@@ -78,6 +79,11 @@ interface ITarget {
  *   + More… for JupyterLab's own dialog, and Reproduce in another kernel.
  *   Off, JupyterLab's dialog opens as before, and the plugin does not touch
  *   the click. The menu does not depend on the Check-up's setting.
+ *
+ * A notebook's page of Jupyter Notebook 7 shows one notebook: the notebook
+ * that a run makes stays open on the first notebook's page, off the page,
+ * and the notebook opens on a page of its own when the analyst asks to see
+ * it (./notebook7.ts).
  */
 export const reproducePlugin: JupyterFrontEndPlugin<void> = {
   id: PLUGIN_ID,
@@ -97,14 +103,57 @@ export const reproducePlugin: JupyterFrontEndPlugin<void> = {
     notebooks: INotebookTracker | null,
     sessionDialogs: ISessionContextDialogs | null
   ): void => {
-    const whybookViews = (): EpiPanel[] =>
-      Array.from(app.shell.widgets('main')).filter(
+    const onePage = notebookPage() === 'notebooks';
+    /** The notebooks that runs made on this page of Notebook 7, by path. */
+    const offPage = new Map<string, EpiPanel>();
+    const whybookViews = (): EpiPanel[] => [
+      ...Array.from(app.shell.widgets('main')).filter(
         (widget): widget is EpiPanel => widget instanceof EpiPanel
-      );
+      ),
+      ...offPage.values()
+    ];
     const viewOf = (path: string): EpiPanel | null =>
       whybookViews().find(
         panel => panel.context.path === path && !panel.isDisposed
       ) ?? null;
+
+    /**
+     * Show a notebook in Notebook 7: the notebook of this page in place, and
+     * another on its own page, in a new browser tab. A notebook that a run
+     * made is saved first, so that its page reads the run's cells. The tab
+     * opens before the save, while the click still allows a new tab.
+     */
+    const showOnItsPage = async (path: string, cellId: string | null) => {
+      const shown = app.shell.currentWidget as
+        (Widget & Partial<IDocumentWidget>) | null;
+      if (shown?.context?.path === path) {
+        const view =
+          shown instanceof EpiPanel
+            ? shown
+            : await openInPlace(app, path, FACTORY);
+        if (view instanceof EpiPanel && cellId) {
+          await view.context.ready;
+          view.content.model.showCell(cellId);
+        }
+        return;
+      }
+      const url = notebookOnPageUrl(
+        app.serviceManager.serverSettings.baseUrl,
+        path,
+        FACTORY,
+        cellId
+      );
+      const tab = window.open('', '_blank');
+      const copy = offPage.get(path);
+      if (copy?.context.model.dirty) {
+        await copy.context.save();
+      }
+      if (tab) {
+        tab.location.href = url;
+      } else {
+        window.open(url, '_blank');
+      }
+    };
 
     const host: INotebookHost = {
       async create({ path, kernel, beside }) {
@@ -126,15 +175,24 @@ export const reproducePlugin: JupyterFrontEndPlugin<void> = {
           path,
           factory: FACTORY,
           kernel: { name: kernel },
-          // A tab after the first notebook's, which keeps the focus.
-          options: {
-            mode: 'tab-after',
-            ref: viewOf(beside)?.id,
-            activate: false
-          }
+          // Notebook 7 opens a notebook in a new browser tab unless the call
+          // says `_noref`, and its main area takes no second notebook: the
+          // notebook stays open off the page. In JupyterLab, a tab after the
+          // first notebook's, which keeps the focus.
+          options: onePage
+            ? { ref: '_noref' }
+            : { mode: 'tab-after', ref: viewOf(beside)?.id, activate: false }
         })) as EpiPanel | undefined;
-        if (!panel) {
+        if (!panel || panel.isDisposed) {
           throw new Error(`JupyterLab did not open ${path}`);
+        }
+        if (onePage) {
+          offPage.set(path, panel);
+          panel.disposed.connect(() => {
+            if (offPage.get(path) === panel) {
+              offPage.delete(path);
+            }
+          });
         }
         await panel.context.ready;
         await panel.context.sessionContext.ready;
@@ -147,6 +205,13 @@ export const reproducePlugin: JupyterFrontEndPlugin<void> = {
         return panel.content.model;
       },
       async show(path, cellId = null, activate = true) {
+        if (onePage) {
+          // A notebook that does not take the focus is open here already.
+          if (activate) {
+            await showOnItsPage(path, cellId);
+          }
+          return;
+        }
         const panel = (await app.commands.execute('docmanager:open', {
           path,
           factory: FACTORY,
@@ -165,7 +230,10 @@ export const reproducePlugin: JupyterFrontEndPlugin<void> = {
       async remove(path) {
         // Every view of the notebook, the Whybook view and JupyterLab's, closes
         // without asking to save: the notebook goes.
-        for (const widget of Array.from(app.shell.widgets('main'))) {
+        for (const widget of [
+          ...Array.from(app.shell.widgets('main')),
+          ...offPage.values()
+        ]) {
           const context = (widget as Widget & Partial<IDocumentWidget>).context;
           if (context?.path === path) {
             context.model.dirty = false;
@@ -370,13 +438,18 @@ export const reproducePlugin: JupyterFrontEndPlugin<void> = {
           return;
         }
         // In JupyterLab's notebook view, the question opens the notebook's
-        // Whybook view, which runs the agent and shows its strip.
+        // Whybook view, which runs the agent and shows its strip: in
+        // Notebook 7, in place of the notebook editor.
         let model = goal.model;
         if (!model) {
-          const panel = (await app.commands.execute('docmanager:open', {
-            path: goal.path,
-            factory: FACTORY
-          })) as EpiPanel | undefined;
+          const panel = (
+            onePage
+              ? await openInPlace(app, goal.path, FACTORY)
+              : await app.commands.execute('docmanager:open', {
+                  path: goal.path,
+                  factory: FACTORY
+                })
+          ) as EpiPanel | null | undefined;
           await panel?.context.ready;
           model = panel?.content.model ?? null;
         }
