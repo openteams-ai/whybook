@@ -30,7 +30,8 @@ def call(name: str, args: Any, program: str | None = None) -> str:
     if program is None:
         program = (KERNEL_CODE / f"{name}.py").read_text()
     source = _json(f"{program}\n_whybook_{name}(_whybook_args)\n")
-    return f'__import__("builtins").exec({source}, {{"_whybook_args": __import__("json").loads({_json(_json(args))})}})\n'
+    # The import that never runs names narwhals for JupyterLite's Pyodide kernel.
+    return f'if False:\n    import narwhals\n__import__("builtins").exec({source}, {{"_whybook_args": __import__("json").loads({_json(_json(args))})}})\n'
 
 
 def run(shell: Any, name: str, args: Any, program: str | None = None) -> Any:

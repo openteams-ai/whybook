@@ -43,11 +43,11 @@ describe('snippetCall', () => {
   it('runs the snippet and its call in globals of their own, which hold the arguments', () => {
     const args = { known: { df: 'x"y' }, names: ["it's", 'a\\b'] };
     const code = snippetCall('inspect_variables', args);
-    // One statement, which names no variable of the notebook: `type =
-    // "linear"` there does not reach the snippet, and the snippet's own
-    // names do not stay there.
+    // An import that never runs, then one statement, which names no variable
+    // of the notebook: `type = "linear"` there does not reach the snippet,
+    // and the snippet's own names do not stay there.
     const match =
-      /^__import__\("builtins"\)\.exec\((".*"), \{"_whybook_args": __import__\("json"\)\.loads\((".*")\)\}\)\n$/.exec(
+      /^if False:\n {4}import narwhals\n__import__\("builtins"\)\.exec\((".*"), \{"_whybook_args": __import__\("json"\)\.loads\((".*")\)\}\)\n$/.exec(
         code
       );
     expect(match).not.toBeNull();
