@@ -512,7 +512,9 @@ function AIItem(props: { current: CurrentModel }): JSX.Element | null {
       className="jp-Epi-status-models"
       title={`${title}\nClick to choose in the settings.`}
     >
-      {aiSummary(status, settings.models)}
+      {model.serverMissing
+        ? 'AI: off · no server'
+        : aiSummary(status, settings.models)}
       {pending ? ` · labelling ${pending}` : ''}
     </span>
   );

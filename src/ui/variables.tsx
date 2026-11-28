@@ -2119,7 +2119,12 @@ export function QuestionsSection(props: { model: EpiModel }): JSX.Element {
           ]}
         />
       </div>
-      {!shown && !armed && (
+      {!shown && !armed && model.serverMissing && (
+        <div className="jp-Epi-caption jp-Epi-unsupported">
+          {model.serverMissing}
+        </div>
+      )}
+      {!shown && !armed && !model.serverMissing && (
         <div className="jp-Epi-instructions">
           {click ? (
             <>

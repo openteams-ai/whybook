@@ -15,6 +15,7 @@ import { Debouncer } from '@lumino/polling';
 import type { ISignal } from '@lumino/signaling';
 import { Signal } from '@lumino/signaling';
 
+import { noServerReason, noWhybookServer } from '../request';
 import type {
   AskedOutcome,
   Detail,
@@ -1279,9 +1280,14 @@ export class EpiModel implements IDisposable {
   /**
    * Why a feature is off in the kernel's language, or null when it is on.
    * Before the kernel answers, the notebook's kernelspec names the language.
+   * Questions are also off where no Whybook server extension answers.
    */
   unsupported(feature: Feature): string | null {
-    return unsupportedIn(feature, this.languageName());
+    const reason = unsupportedIn(feature, this.languageName());
+    if (reason || (feature !== 'questions' && feature !== 'plots')) {
+      return reason;
+    }
+    return this.serverMissing;
   }
 
   /**
@@ -1574,6 +1580,7 @@ export class EpiModel implements IDisposable {
       .status()
       .then(status => {
         this.status = status;
+        this.serverMissing = null;
         // The server's processors set how many branches run at once.
         this.jobs.capacity = this._capacity();
         this._emit();
@@ -1584,8 +1591,11 @@ export class EpiModel implements IDisposable {
         // And reads the signatures that no model has read.
         this._findDefaults();
       })
-      .catch(() => {
+      .catch(error => {
         this.status = null;
+        this.serverMissing = noWhybookServer(error)
+          ? noServerReason('Questions')
+          : null;
         this._emit();
       });
   }
@@ -1626,6 +1636,11 @@ export class EpiModel implements IDisposable {
   private _guardQueue: Promise<unknown> = Promise.resolve();
 
   status: IServerStatus | null = null;
+  /**
+   * Why the questions are off when no Whybook server extension answers, as
+   * in JupyterLite; null while the server answers or has not answered yet.
+   */
+  serverMissing: string | null = null;
   view: ViewKind = 'bench';
   mode: Mode = 'wonder';
   selected: string | null = null;
@@ -9357,7 +9372,7 @@ export class EpiModel implements IDisposable {
    * then a model's (./founddefaults.ts).
    */
   private _findDefaults(): void {
-    if (!this.settings.findDefaults || this._isDisposed) {
+    if (!this.settings.findDefaults || this._isDisposed || this.serverMissing) {
       return;
     }
     const signatures: ISignature[] = [];

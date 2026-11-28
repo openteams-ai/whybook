@@ -12,7 +12,7 @@ import * as React from 'react';
 
 import { databaseIcon } from './icons';
 import type { EpiModel } from './model/epimodel';
-import { requestAPI } from './request';
+import { noServerReason, noWhybookServer, requestAPI } from './request';
 import type { IItem } from './tokens';
 import { setDragItem, useModel } from './ui/common';
 
@@ -69,7 +69,9 @@ function Databases(props: {
     try {
       setListing(await requestAPI<IListing>('databases', props.settings));
     } catch (reason) {
-      setError(String(reason));
+      setError(
+        noWhybookServer(reason) ? noServerReason('Databases') : String(reason)
+      );
     }
   };
   React.useEffect(() => {
