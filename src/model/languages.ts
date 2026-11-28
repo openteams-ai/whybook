@@ -104,7 +104,9 @@ export const PYTHON: ILanguage = {
       `${code}\n_whybook_${name}(_whybook_args)\n`
     );
     const payload = JSON.stringify(JSON.stringify(args));
-    return `__import__("builtins").exec(${program}, {"_whybook_args": __import__("json").loads(${payload})})\n`;
+    // JupyterLite's Pyodide kernel installs the packages that a request's
+    // code imports, and finds none in a string: this import never runs.
+    return `if False:\n    import narwhals\n__import__("builtins").exec(${program}, {"_whybook_args": __import__("json").loads(${payload})})\n`;
   },
   column: (frame, label, key) =>
     `${frame}[${pythonKey(key) ?? pythonString(label)}]`,
