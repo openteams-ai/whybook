@@ -16,7 +16,9 @@
  * its own (with new settings, the screen "Three ways to use models" shows
  * when Whybook first opens, and the script presses "Decide later"), and no
  * model: a data folder of its own (WHYBOOK_DATA_DIR) and
- * --Whybook.describe_tables=False. Notebook 7.6 or later:
+ * --Whybook.describe_tables=False. JupyterLab's server extension answers the
+ * requests for settings on a Notebook 7 server too, so the --LabApp options
+ * keep the page's settings out of the user's own. Notebook 7.6 or later:
  *
  *   DEMO=$(mktemp -d)
  *   cp -r examples/pain_diary "$DEMO/demo"
@@ -26,6 +28,8 @@
  *     --ServerApp.root_dir="$DEMO/demo" \
  *     --JupyterNotebookApp.user_settings_dir="$DEMO/settings" \
  *     --JupyterNotebookApp.workspaces_dir="$DEMO/workspaces" \
+ *     --LabApp.user_settings_dir="$DEMO/settings" \
+ *     --LabApp.workspaces_dir="$DEMO/workspaces" \
  *     --Whybook.describe_tables=False \
  *     --Whybook.claude_cli_path=/nonexistent/claude &
  *   EPI_APP=notebook7 EPI_URL=http://localhost:8936 \
