@@ -326,7 +326,7 @@ export class CurrentModel {
   private _changed = new Signal<this, EpiModel | null>(this);
 }
 
-function useCurrent(current: CurrentModel): EpiModel | null {
+export function useCurrent(current: CurrentModel): EpiModel | null {
   const [model, setModel] = React.useState(current.model);
   React.useEffect(() => {
     const update = (_: CurrentModel, value: EpiModel | null) => setModel(value);

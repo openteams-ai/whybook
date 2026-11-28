@@ -24,6 +24,27 @@ export const agentRunIcon = new LabIcon({
     '<svg xmlns="http://www.w3.org/2000/svg" width="16" viewBox="0 0 22 22" fill="none"><g stroke="#616161" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="jp-icon3"><path d="M6.7 4.7H4.2v12.6h2.5M15.3 4.7h2.5v12.6h-2.5"/><path d="M8.9 8.4a2.1 2.1 0 1 1 3.1 1.8c-.7.4-1.1.9-1.1 1.7v.3"/></g><circle cx="10.9" cy="15" r="1.15" fill="#616161" class="jp-icon3"/></svg>'
 });
 
+/**
+ * A line that splits into three, in the grey of the status bar's icons: the
+ * branches that run at once, in the menu bar of Jupyter Notebook 7.
+ */
+export const parallelIcon = new LabIcon({
+  name: 'whybook:parallel',
+  svgstr:
+    '<svg xmlns="http://www.w3.org/2000/svg" width="16" viewBox="0 0 24 24"><g fill="none" stroke="#616161" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" class="jp-icon3"><path d="M12 21v-7M12 14 5.5 8V3.5M12 14V3.5M12 14l6.5-6V3.5"/></g></svg>'
+});
+
+/**
+ * Three squares filled and one empty, as the Exploration panel draws one
+ * square for each column and fills those that the cells use: the columns
+ * explored, in the menu bar of Jupyter Notebook 7.
+ */
+export const exploredIcon = new LabIcon({
+  name: 'whybook:explored',
+  svgstr:
+    '<svg xmlns="http://www.w3.org/2000/svg" width="16" viewBox="0 0 24 24"><g fill="#616161" class="jp-icon3"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/></g><rect x="13.9" y="13.9" width="6.2" height="6.2" rx="1" fill="none" stroke="#616161" stroke-width="1.8" class="jp-icon3"/></svg>'
+});
+
 export const variablesIcon = new LabIcon({
   name: 'whybook:variables',
   svgstr:

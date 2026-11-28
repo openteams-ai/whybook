@@ -20,3 +20,70 @@
   padding: 0 8px;
   border-radius: 3px;
 }
+
+/*
+ * Whybook's status in the same menu bar, before the switch
+ * (src/ui/menustatus.tsx): icons and numbers in the size of Notebook's own
+ * menu labels, with the words in their tooltips. When the bar is short of
+ * room, the status gives up its room before the menus: an item that does not
+ * fit wraps to a second line, which the bar's height hides.
+ */
+.jp-Epi-menustatus {
+  display: flex;
+  flex: 0 1000 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  align-self: center;
+  column-gap: 12px;
+  min-width: 0;
+  height: 18px;
+  margin: 0 6px;
+  overflow: hidden;
+  font-size: var(--jp-ui-font-size1);
+  color: var(--jp-ui-font-color1);
+  white-space: nowrap;
+}
+
+.jp-Epi-menustatus-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+}
+
+button.jp-Epi-menustatus-item {
+  cursor: pointer;
+}
+
+button.jp-Epi-menustatus-item:hover {
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-Epi-menustatus-icon {
+  display: inline-flex;
+}
+
+.jp-Epi-menustatus-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.jp-Epi-menustatus .jp-Epi-progress {
+  width: 40px;
+}
+
+/* The dot of the AI models: green while a model answers, grey while none does. */
+.jp-Epi-menustatus-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--jp-layout-color3);
+}
+
+.jp-Epi-menustatus-ai.jp-mod-ready .jp-Epi-menustatus-dot {
+  background: var(--jp-success-color1);
+}

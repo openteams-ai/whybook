@@ -454,14 +454,16 @@ const plugin: JupyterFrontEndPlugin<void> = {
       });
     });
 
+    // The status's count of the columns explored opens the Exploration panel.
+    const explore = () => {
+      current.model?.setRightTab('explore');
+      if (right.isAttached) {
+        app.shell.activateById(right.id);
+      }
+    };
     if (statusBar) {
       statusBar.registerStatusItem('whybook:status', {
-        item: new StatusWidget(current, () => {
-          current.model?.setRightTab('explore');
-          if (right.isAttached) {
-            app.shell.activateById(right.id);
-          }
-        }),
+        item: new StatusWidget(current, explore),
         align: 'left',
         rank: 5,
         isActive: () => current.model !== null
@@ -661,6 +663,21 @@ const plugin: JupyterFrontEndPlugin<void> = {
         }),
         'menu',
         { rank: 10500 }
+      );
+      // Notebook 7 has no status bar: Whybook's status goes before the
+      // switch, as icons and numbers.
+      void import('./ui/menustatus').then(({ MenuStatus }) =>
+        app.shell.add(
+          new MenuStatus({
+            shell: app.shell,
+            current,
+            runs,
+            isWhybook: whybookShows,
+            onExplore: explore
+          }),
+          'menu',
+          { rank: 10400 }
+        )
       );
     }
     app.commands.addCommand(CommandIDs.toggleInteraction, {
