@@ -16,6 +16,10 @@ whybook/_version.py
 ui-tests/test-results/
 ui-tests/playwright-report/
 ui-tests/blob-report/
+ui-tests/lite/_output/
+.jupyterlite.doit.db
+ui-tests/lite/test-results/
+ui-tests/lite/playwright-report/
 
 # Created by https://www.gitignore.io/api/python
 # Edit at https://www.gitignore.io/?templates=python

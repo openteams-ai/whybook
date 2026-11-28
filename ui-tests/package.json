@@ -6,7 +6,9 @@
   "scripts": {
     "start": "jupyter lab --config jupyter_server_test_config.py",
     "test": "jlpm playwright test",
-    "test:update": "jlpm playwright test --update-snapshots"
+    "test:update": "jlpm playwright test --update-snapshots",
+    "build:lite": "jupyter lite build --lite-dir lite --output-dir lite/_output",
+    "test:lite": "jlpm playwright test --config lite/playwright.config.js"
   },
   "devDependencies": {
     "@jupyterlab/galata": "^5.0.5",

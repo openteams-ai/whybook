@@ -36,7 +36,9 @@ export default defineConfig([
     '**/*.js',
     '**/*.d.ts',
     '.venv',
-    'src/kernelCode.ts'
+    'src/kernelCode.ts',
+    // The JupyterLite site that `jlpm build:lite` writes.
+    'ui-tests/lite/_output'
   ]),
   {
     linterOptions: {

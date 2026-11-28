@@ -122,6 +122,11 @@ ui-tests = [
     "polars",
     "scikit-learn",
 ]
+# The JupyterLite site of the smoke tests in ui-tests/lite, with the Pyodide kernel.
+ui-tests-lite = [
+    "jupyterlite-core>=0.8.7,<0.9",
+    "jupyterlite-pyodide-kernel>=0.8.7,<0.9",
+]
 
 # The kernel in a sandbox (whybook/sandbox/), which the kernelspec
 # "Python 3 (sandboxed)" names in metadata.kernel_provisioner.
