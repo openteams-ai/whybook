@@ -1,4 +1,5 @@
 import { PathExt } from '@jupyterlab/coreutils';
+import { removeMath } from '@jupyterlab/rendermime';
 
 import { numbersIn } from './claims';
 import { languageOf } from './languages';
@@ -291,7 +292,9 @@ export function introText(options: {
       `# ${title}, in ${kernel.label}`,
       '',
       `Whybook's agent made this notebook for the question "${question}", asked in ${PathExt.basename(first)}. The cells after this one are the agent's, and ${kernel.displayName} runs them.`
-    ].join('\n')
+    ].join('\n'),
+    // The new notebook goes into the folder of the first.
+    first
   );
 }
 
@@ -305,31 +308,293 @@ export function introText(options: {
  *
  * An image at a path relative to the notebook stays, such as
  * `![plot](figures/plot.png)` or `<img src="plot.png" width="300">`, since the
- * notebook's own server sends it. So do the tags that load nothing, such as
- * `<span style="color: #c00">`, `<sub>`, `<br>` and `<details>`, with
- * attributes that load nothing, and a link written as `<https://...>`. Any
- * other image shows as its text, `!\[x](...)`, and any other tag as its text,
- * `&lt;img ...>`. A tag stays only in the plain form that every HTML parser
- * reads the same way: `<img/src=...>`, which a browser reads as an image with
- * a source, shows as text. Links, code, bold, lists and tables render as
- * before; in a code span, a tag that does not stay shows its `&lt;`.
+ * notebook's own server sends it: its path goes up with `..` only as far as
+ * `notebook`, the notebook's path from the server's root, is deep. So do the
+ * tags that load nothing, such as `<span style="color: #c00">`, `<sub>`,
+ * `<br>` and `<details>`, with attributes that load nothing, no class and a
+ * style that can neither place nor hide the tag, and a link written as
+ * `<https://...>`. Any other image shows as its text, `!\[x](...)`, and any
+ * other tag as its text, `&lt;img ...>`. A tag stays only in the plain form
+ * that every HTML parser reads the same way: `<img/src=...>`, which a browser
+ * reads as an image with a source, shows as text. Links, code, bold, lists and
+ * tables render as before; in a code span, a tag that does not stay shows its
+ * `&lt;`.
+ *
+ * The filter reads the text that marked reads in JupyterLab, which takes the
+ * math out first and puts it back into the HTML, so formulas stay as written.
+ * A piece of math with a `"`, or inside a tag that stays, would add to an
+ * attribute there, so it goes back as text, which marked escapes. The words
+ * after a code fence, which JupyterLab writes into a class, are cut to the
+ * first. JupyterLab draws a mermaid block in the page, so one that could load
+ * an address or style the page, and one in a list or a quote, shows as code.
  */
-export function inertMarkdown(text: string): string {
+export function inertMarkdown(text: string, notebook = ''): string {
+  const depth = folderDepth(notebook);
+  let source = plainFences(text.replace(/\r\n?/g, '\n'));
+  for (let round = 0; round < MATH_ROUNDS; round++) {
+    const { text: plain, math } = removeMath(source);
+    const { text: shown, kept } = inertTags(plain, depth);
+    const asText = piecesAsText(plain, math, kept);
+    if (!asText.size) {
+      const output = putBack(shown, math);
+      return readAlike(output, shown, math)
+        ? output
+        : withoutMath(source, depth);
+    }
+    source = putBack(plain, math, asText);
+  }
+  return withoutMath(source, depth);
+}
+
+/** The rounds in which pieces of math go back as text before all of them do. */
+const MATH_ROUNDS = 3;
+
+/** A marker of removeMath for a piece of math, as replaceMath finds it. */
+const MARKERS = /@@(\d+)@@/g;
+
+/** A piece that removeMath keeps for text that looks like its own marker. */
+const LITERAL_MARKER = /^@@\d+@@$/;
+
+/** The escapes that removeMath writes into a piece of math. */
+const MATH_ESCAPES: Record<string, string> = { lt: '<', gt: '>', amp: '&' };
+
+/**
+ * The text with each image and tag that would load shown as its text, and
+ * the start and end of each tag that stays.
+ */
+function inertTags(
+  text: string,
+  depth: number
+): { text: string; kept: [number, number][] } {
   const parts: string[] = [];
+  const kept: [number, number][] = [];
   let done = 0;
   const start = /!\[|<(?=[A-Za-z/!?])/g;
   for (let found = start.exec(text); found; found = start.exec(text)) {
     const at = found.index;
-    const kept = found[0] === '<' ? keptTag(text, at) : keptImage(text, at);
-    if (kept) {
-      start.lastIndex = at + kept;
+    const tag = found[0] === '<';
+    const annotation = tag ? classAnnotation(text, at) : 0;
+    if (annotation) {
+      start.lastIndex = at + annotation;
       continue;
     }
-    parts.push(text.slice(done, at), found[0] === '<' ? '&lt;' : '!\\[');
+    const length = tag ? keptTag(text, at, depth) : keptImage(text, at, depth);
+    if (length) {
+      if (tag) {
+        kept.push([at, at + length]);
+      }
+      start.lastIndex = at + length;
+      continue;
+    }
+    parts.push(text.slice(done, at), tag ? '&lt;' : '!\\[');
     done = at + found[0].length;
   }
   parts.push(text.slice(done));
-  return parts.join('');
+  return { text: parts.join(''), kept };
+}
+
+/** The annotations of a class in a mermaid diagram: <<interface>>. */
+const CLASS_ANNOTATION = /^<(?:interface|abstract|service|enumeration)>>/i;
+
+/**
+ * The length of a class's annotation whose second `<` is at `at`, or 0. As
+ * HTML it is an element that no browser knows, with no attribute, so it
+ * loads nothing where marked does not read the block as a diagram.
+ */
+function classAnnotation(text: string, at: number): number {
+  if (text[at - 1] !== '<') {
+    return 0;
+  }
+  return CLASS_ANNOTATION.exec(text.slice(at, at + 16))?.[0].length ?? 0;
+}
+
+/**
+ * The pieces of math that go back as text: one with a `"`, which would end an
+ * attribute that marked writes, and one inside a tag that stays, where its
+ * spaces and quotes would add attributes.
+ */
+function piecesAsText(
+  plain: string,
+  math: string[],
+  kept: [number, number][]
+): Set<number> {
+  const asText = new Set<number>();
+  const isMath = (index: number) =>
+    math[index] !== undefined && !LITERAL_MARKER.test(math[index]);
+  math.forEach((piece, index) => {
+    if (isMath(index) && piece.includes('"')) {
+      asText.add(index);
+    }
+  });
+  let tag = 0;
+  for (const marker of plain.matchAll(MARKERS)) {
+    const at = marker.index ?? 0;
+    while (tag < kept.length && kept[tag][1] <= at) {
+      tag++;
+    }
+    const index = Number(marker[1]);
+    if (tag < kept.length && kept[tag][0] <= at && isMath(index)) {
+      asText.add(index);
+    }
+  }
+  return asText;
+}
+
+/**
+ * The text with each marker of removeMath replaced by its piece of math as it
+ * was written, or as text for the pieces of `asText`.
+ */
+function putBack(
+  text: string,
+  math: string[],
+  asText: Set<number> = new Set()
+): string {
+  const written: string[] = [];
+  const piece = (index: number): string => {
+    if (written[index] === undefined) {
+      // A piece holds the markers of text that looked like one, kept before it.
+      const own = math[index]
+        .replace(/&(lt|gt|amp);/g, (_, name: string) => MATH_ESCAPES[name])
+        .replace(MARKERS, (marker, inner: string) =>
+          Number(inner) < index ? piece(Number(inner)) : marker
+        );
+      written[index] = asText.has(index) ? mathAsText(own) : own;
+    }
+    return written[index];
+  };
+  return text.replace(MARKERS, (marker, found: string) =>
+    math[Number(found)] === undefined ? marker : piece(Number(found))
+  );
+}
+
+/**
+ * Math as text in which removeMath finds no math and that marked shows as
+ * written: `\$` for each dollar sign, `\\&#40;` for `\\(` and `\begin\{` for
+ * `\begin{`.
+ */
+function mathAsText(math: string): string {
+  return math
+    .replace(/\$/g, () => '\\$')
+    .replace(
+      /\\\\([()[\]])/g,
+      (_, bracket: string) => `\\\\&#${bracket.charCodeAt(0)};`
+    )
+    .replace(/\\(begin|end)\{/gi, (_, word: string) => `\\${word}\\{`);
+}
+
+/** Whether JupyterLab's removeMath splits the output where the filter did. */
+function readAlike(output: string, shown: string, math: string[]): boolean {
+  const again = removeMath(output);
+  return (
+    again.text === shown &&
+    again.math.length === math.length &&
+    again.math.every((piece, index) => piece === math[index])
+  );
+}
+
+/** The text filtered with every piece of math as text. */
+function withoutMath(source: string, depth: number): string {
+  const { text: plain, math } = removeMath(mathAsText(source));
+  return putBack(inertTags(plain, depth).text, math);
+}
+
+/** How many folders deep a notebook is, from its path from the server's root. */
+function folderDepth(notebook: string): number {
+  return PathExt.dirname(notebook)
+    .split('/')
+    .filter(part => part && part !== '.' && part !== '..').length;
+}
+
+/** The marks of a list or a quote that may stand before a code fence: `> `, `1. `. */
+const BEFORE_FENCE = /(?:[ \t]*(?:>|[-*+]|\d{1,9}[.)]))*[ \t]*/.source;
+
+/** A line that opens or closes a code fence: what stands before it, the fence, and its words. */
+const FENCE_LINE = new RegExp(`^(${BEFORE_FENCE})(\`{3,}|~{3,})(.*)$`, 'gm');
+
+/**
+ * The text with the words after each code fence cut to the first, and with
+ * `text` for a mermaid block that JupyterLab should not draw.
+ */
+function plainFences(text: string): string {
+  // Text made to slow the check down: past this many characters read, a diagram shows as code.
+  let unread = 4 * text.length;
+  const drawn = (from: number, fence: string): boolean => {
+    if (unread <= 0) {
+      return false;
+    }
+    const diagram = diagramText(text, from, fence);
+    unread -= diagram.length;
+    return plainDiagram(diagram);
+  };
+  return text.replace(
+    FENCE_LINE,
+    (
+      line: string,
+      before: string,
+      fence: string,
+      words: string,
+      at: number
+    ) => {
+      // Marked reads backticks after a fence of backticks as code, not as a fence.
+      if (fence[0] === '`' && words.includes('`')) {
+        return line;
+      }
+      let word = /^[ \t]*([A-Za-z0-9_+-]*)/.exec(words)?.[1] ?? '';
+      // In a list or a quote, where a block ends depends on what stands before it.
+      if (
+        word === 'mermaid' &&
+        (before || !drawn(at + line.length + 1, fence))
+      ) {
+        word = 'text';
+      }
+      return word === words.trim() ? line : `${before}${fence}${word}`;
+    }
+  );
+}
+
+/**
+ * The text of a mermaid block of the top level that starts at `from`, up to
+ * its closing fence as marked finds it, or to the end of the text.
+ */
+function diagramText(text: string, from: number, fence: string): string {
+  const mark = fence[0] === '~' ? '~' : '`';
+  const closing = new RegExp(`^ {0,3}${mark}{${fence.length},} *$`, 'gm');
+  closing.lastIndex = from;
+  const end = closing.exec(text);
+  return text.slice(from, end ? end.index : text.length);
+}
+
+/**
+ * What shows a diagram as code: what can make mermaid load an address or
+ * style the page while JupyterLab draws the diagram, at JupyterLab's strict
+ * security level.
+ */
+const DIAGRAM_REFUSED = [
+  // An init directive or a front matter sets the diagram's CSS.
+  /%%\{/,
+  /^\s*---/,
+  /url\(/i,
+  // An address: http://, or // for the page's own scheme.
+  /\/\//,
+  // Links, image shapes and an actor's icon in a sequence diagram.
+  /\b(?:click|href|callback|img|icon)\b/i,
+  // An HTML tag in a label, which mermaid's sanitizer keeps.
+  /<[A-Za-z/!?]/,
+  // An escape of CSS, JSON or YAML, which can spell any of these.
+  /\\/
+];
+
+/**
+ * The two tags of a diagram that load nothing: a line break in a label,
+ * with no attribute, and the annotation of a class, such as <<interface>>.
+ */
+const DIAGRAM_PLAIN_TAGS =
+  /<br\s*\/?>|<<(?:interface|abstract|service|enumeration)>>/gi;
+
+/** Whether a diagram loads nothing when mermaid draws it. */
+function plainDiagram(diagram: string): boolean {
+  const checked = diagram.replace(DIAGRAM_PLAIN_TAGS, ' ');
+  return DIAGRAM_REFUSED.every(rule => !rule.test(checked));
 }
 
 /** The HTML tags that load nothing by themselves. */
@@ -406,7 +671,8 @@ const INERT_TAGS = new Set([
 /**
  * The attributes that load nothing. An image's `src`, a link's `href` and
  * `style` have checks of their own; any other attribute, such as `srcset`,
- * `poster` or `background`, makes its tag show as text.
+ * `poster` or `background`, makes its tag show as text. So does `class`,
+ * since a class of the page can place a tag over it.
  */
 const INERT_ATTRIBUTES = new Set([
   'abbr',
@@ -416,7 +682,6 @@ const INERT_ATTRIBUTES = new Set([
   'border',
   'cellpadding',
   'cellspacing',
-  'class',
   'color',
   'colspan',
   'datetime',
@@ -439,22 +704,71 @@ const INERT_ATTRIBUTES = new Set([
   'width'
 ]);
 
-/** The CSS functions of colours and lengths, which load nothing. */
+/** The CSS functions of colours, which load nothing. */
 const CSS_FUNCTIONS = new Set([
-  'calc',
-  'clamp',
   'hsl',
   'hsla',
   'hwb',
   'lab',
   'lch',
-  'max',
-  'min',
   'oklab',
   'oklch',
   'rgb',
   'rgba'
 ]);
+
+/**
+ * The style properties that can neither place nor hide a tag: colours, fonts,
+ * text decoration and alignment, borders, padding, margins and sizes.
+ */
+const STYLE_PROPERTIES = new Set([
+  'background',
+  'background-color',
+  'border',
+  'border-bottom',
+  'border-collapse',
+  'border-color',
+  'border-left',
+  'border-radius',
+  'border-right',
+  'border-spacing',
+  'border-style',
+  'border-top',
+  'border-width',
+  'color',
+  'font',
+  'font-family',
+  'font-size',
+  'font-style',
+  'font-variant',
+  'font-weight',
+  'height',
+  'margin',
+  'margin-bottom',
+  'margin-left',
+  'margin-right',
+  'margin-top',
+  'max-height',
+  'max-width',
+  'min-height',
+  'min-width',
+  'padding',
+  'padding-bottom',
+  'padding-left',
+  'padding-right',
+  'padding-top',
+  'text-align',
+  'text-decoration',
+  'text-decoration-color',
+  'text-decoration-line',
+  'text-decoration-style',
+  'text-decoration-thickness',
+  'vertical-align',
+  'width'
+]);
+
+/** A value of a style property with no escape, character reference, comment or rule. */
+const STYLE_VALUE = /^[A-Za-z0-9_\s#.,%()/+!'"-]*$/;
 
 // HTML's own spaces: a parser reads any other character, such as a no-break
 // space, as part of a name. A value without quotes ends where HTML ends it.
@@ -477,8 +791,44 @@ const IMAGE =
  */
 const RELATIVE = /^(?![/\\])[A-Za-z0-9._~%!$+,;=@?#/-]+$/;
 
+/** A marker of removeMath in an address, which a piece of math would replace. */
+const MARKER = /@@\d+@@/;
+
+/**
+ * Whether an image's address is a file of the notebook's server: a relative
+ * path whose `..` go up only as far as the notebook's folder is deep. The path
+ * is decoded once, as JupyterLab's resolver decodes it before it joins the
+ * path to `/files/`.
+ */
+function localAddress(address: string, depth: number): boolean {
+  if (!RELATIVE.test(address) || MARKER.test(address)) {
+    return false;
+  }
+  let path: string;
+  try {
+    path = decodeURIComponent(address.split(/[?#]/)[0]);
+  } catch {
+    return false;
+  }
+  if (/[\\\p{Cc}]/u.test(path)) {
+    return false;
+  }
+  let level = depth;
+  for (const part of path.split('/')) {
+    if (part === '..') {
+      level--;
+      if (level < 0) {
+        return false;
+      }
+    } else if (part && part !== '.') {
+      level++;
+    }
+  }
+  return true;
+}
+
 /** The length of the tag at `at` when it loads nothing, else 0. */
-function keptTag(text: string, at: number): number {
+function keptTag(text: string, at: number, depth: number): number {
   AUTOLINK.lastIndex = at;
   const link = AUTOLINK.exec(text);
   if (link) {
@@ -501,7 +851,7 @@ function keptTag(text: string, at: number): number {
     const inert =
       INERT_ATTRIBUTES.has(attribute) ||
       (attribute === 'href' && name === 'a') ||
-      (attribute === 'src' && name === 'img' && RELATIVE.test(value)) ||
+      (attribute === 'src' && name === 'img' && localAddress(value, depth)) ||
       (attribute === 'style' && inertStyle(value));
     if (!inert) {
       return 0;
@@ -510,25 +860,38 @@ function keptTag(text: string, at: number): number {
   return tag[0].length;
 }
 
-/** The length of the image at `at` when its address is relative, else 0. */
-function keptImage(text: string, at: number): number {
+/** The length of the image at `at` when its address is a local file, else 0. */
+function keptImage(text: string, at: number, depth: number): number {
   IMAGE.lastIndex = at;
   const image = IMAGE.exec(text);
-  return image && RELATIVE.test(image[1]) ? image[0].length : 0;
+  return image && localAddress(image[1], depth) ? image[0].length : 0;
 }
 
 /**
- * Whether a style loads nothing: no escape, no character reference, and no
- * function but those of colours and lengths, so no `url()` or `image-set()`.
+ * Whether a style loads nothing and can neither place nor hide its tag: each
+ * property is one of STYLE_PROPERTIES, with no escape or character reference,
+ * no function but those of colours, so no `url()` or `calc()`, and no
+ * negative margin.
  */
 function inertStyle(style: string): boolean {
-  return (
-    !/[\\&<>@]/.test(style) &&
-    (style.match(/[A-Za-z0-9_-]*\(/g) ?? []).every(call => {
-      const name = call.slice(0, -1).toLowerCase();
-      return !name || CSS_FUNCTIONS.has(name);
-    })
-  );
+  return style.split(';').every(declaration => {
+    if (!declaration.trim()) {
+      return true;
+    }
+    const colon = declaration.indexOf(':');
+    const property = declaration.slice(0, colon).trim().toLowerCase();
+    const value = declaration.slice(colon + 1);
+    return (
+      colon > 0 &&
+      STYLE_PROPERTIES.has(property) &&
+      STYLE_VALUE.test(value) &&
+      (value.match(/[A-Za-z0-9_-]*\(/g) ?? []).every(call => {
+        const name = call.slice(0, -1).toLowerCase();
+        return !name || CSS_FUNCTIONS.has(name);
+      }) &&
+      !(property.startsWith('margin') && /-[\d.]/.test(value))
+    );
+  });
 }
 
 /** What a kernel has, as its kernel_facts program says, for the agent. */
@@ -1021,5 +1384,5 @@ export function comparisonMarkdown(options: {
   if (answer) {
     lines.push('', `**The agent's answer.** ${answer}`);
   }
-  return inertMarkdown(lines.join('\n'));
+  return inertMarkdown(lines.join('\n'), first.path);
 }
