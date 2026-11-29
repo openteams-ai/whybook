@@ -1257,7 +1257,7 @@ async def run_events(request: AgentRequest, config: Whybook, driver: Driver | No
 
     settings = guard.settings_of(config)
     connected = connection.load(config)
-    to, local = connected.label(config), connected.local
+    to, local = connected.label(config), connection.prompts_stay_here(connected)
     # Keys, tokens and passwords leave the question and the notebook, and each tool result, whatever the guard's mode.
     masker = None if local else masking.Masker.for_config(config)
     if masker is not None:

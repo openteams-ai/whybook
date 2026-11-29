@@ -283,6 +283,17 @@ def runs_locally(config: Whybook | None = None) -> bool:
     return connection.local
 
 
+def prompts_stay_here(connection: Connection) -> bool:
+    """Whether the prompts to the connection stay on this machine or in its network, so that the masking of secrets and the privacy guard leave them as written.
+
+    That a server runs here is the analyst's word, or a provider's, such as
+    vLLM's, which runs here by default: the address of its URL decides too
+    (``network.on_network``), so the analyst's word sends no prompt unmasked
+    to a server outside.
+    """
+    return connection.local and network.on_network(connection.url)
+
+
 def for_request(config: Whybook, body: Any) -> Whybook:
     """The config for the calls of one request, with what the view chose for them.
 
@@ -398,13 +409,14 @@ async def structured_call(
         return
     from . import guard, masking
 
-    if not connection.local:
+    here = prompts_stay_here(connection)
+    if not here:
         # Keys, tokens and passwords leave the prompt before the guard reads it, whatever the guard's mode.
         prompt, masked = masking.Masker.for_config(config).text(prompt)
         if masked:
             yield masking.progress(masked)
     settings = guard.settings_of(config)
-    if settings.checks_prompts and not connection.local:
+    if settings.checks_prompts and not here:
         # The privacy guard reads the prompt before it leaves this machine.
         held: list[guard.Outcome] = []
         async for event in guard.events(lambda emit: guard.check_prompt(prompt, settings, emit, to=connection.label(config), threads=config.local_threads), held):
