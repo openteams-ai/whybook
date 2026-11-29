@@ -4937,6 +4937,16 @@ button.jp-Epi-textoutput:hover,
   font-style: italic;
 }
 
+/* Selected, a variable from the last run takes the selected row's colours: grey is unreadable on blue. */
+.jp-Epi-variable.jp-mod-stale.jp-mod-selected .jp-Epi-item-name {
+  color: var(--jp-ui-inverse-font-color1);
+}
+
+.jp-Epi-variable.jp-mod-stale.jp-mod-selected .jp-Epi-item-type,
+.jp-Epi-variable.jp-mod-stale.jp-mod-selected .jp-Epi-item-shape {
+  color: var(--jp-ui-inverse-font-color2);
+}
+
 .jp-Epi-stale-note {
   padding: 6px 10px;
   border-left: 2px solid var(--epi-warn-line);

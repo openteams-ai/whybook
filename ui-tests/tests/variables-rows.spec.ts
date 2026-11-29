@@ -11,6 +11,9 @@
  *   kernel. Run all", and offered a run that had already started. It now
  *   reads "Running all cells" until the names are listed, and does not
  *   offer Run all again in between.
+ * - A selected variable from the last run kept the grey of such rows on
+ *   the blue of the selection. Its name, type and size now take the
+ *   colours of a selected row.
  */
 import type { IJupyterLabPageFixture } from '@jupyterlab/galata';
 import type { Locator } from '@playwright/test';
@@ -289,4 +292,48 @@ test('reads "Running all cells" in the note of Variables during Run all, and doe
     'Running all cells...',
     null
   ]);
+});
+
+test('shows a selected variable from the last run in the colours of a selected row', async ({
+  page,
+  tmpPath
+}) => {
+  const file = `${tmpPath}/kept-selected.ipynb`;
+  await newNotebook(page, file, ['diary = [1, 2, 3]'], {
+    variables: [
+      {
+        name: 'diary',
+        label: 'diary',
+        kind: 'other',
+        type: 'builtins.list',
+        length: 3,
+        cell: 'cell-0'
+      }
+    ]
+  });
+  await openInWhybook(page, file);
+  await row(page, 'diary').click();
+  await expect(row(page, 'diary')).toHaveClass(/jp-mod-selected/);
+  await expect(row(page, 'diary')).toHaveClass(/jp-mod-stale/);
+  const { shown, selected } = await row(page, 'diary').evaluate(node => {
+    const colour = (element: Element) => getComputedStyle(element).color;
+    // A theme variable resolves only on an element.
+    const themed = (value: string) => {
+      const probe = document.createElement('span');
+      probe.style.color = value;
+      document.body.appendChild(probe);
+      const computed = colour(probe);
+      probe.remove();
+      return computed;
+    };
+    const name = themed('var(--jp-ui-inverse-font-color1)');
+    const detail = themed('var(--jp-ui-inverse-font-color2)');
+    return {
+      shown: ['name', 'type', 'shape'].map(part =>
+        colour(node.querySelector(`.jp-Epi-item-${part}`)!)
+      ),
+      selected: [name, detail, detail]
+    };
+  });
+  expect(shown).toEqual(selected);
 });
