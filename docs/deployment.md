@@ -37,6 +37,14 @@ c.Whybook.way_to_use_models = "all-local"
 
 Whybook refuses every model whose server has an address outside the machine and its network: the address must be a loopback, private or link-local one, or a host name with only such addresses. Decision models then run only through TypeSafe's API at such an address. The code that a model writes is as good as the local model.
 
+Your own model servers can have other addresses: global IPv6 addresses, public IPv4 addresses, or the addresses of a VPN. Name those networks, and a server there counts as running in your network:
+
+```python
+c.Whybook.inside_networks = ["2001:db8:1::/48", "100.64.0.0/10"]
+```
+
+The same rule decides, with any of the settings above, whether a model server that a user marks as running on this machine gets prompts as they are written. At an address outside your network, its prompts are masked and read by the review guard, as for a hosted model.
+
 ### A team on JupyterHub or Nebari, with OpenRouter
 
 Each user signs in with OpenRouter in the AI models panel, and the key stays in their own data folder.
@@ -60,6 +68,7 @@ The server's settings that decide what leaves the machine, and what the models m
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `way_to_use_models` | `""` | Locks the way to use models for every user: `"remote"`, `"data-stays-here"` or `"all-local"`. Empty, each user chooses. |
+| `inside_networks` | `[]` | The networks of your organisation that count as this machine's network, besides the loopback, private and link-local ranges, such as `["2001:db8:1::/48"]`. |
 | `keep_data_local` | `False` | Keeps the data on this machine for every user, as the setting "Keep data on this machine" does. |
 | `openrouter_zdr` | `False` | Turns zero data retention on OpenRouter on for every user. |
 | `openrouter_zdr_only` | `False` | Turns zero data retention on for every user, and skips the providers that keep requests to detect abuse (Safety Retention), as OpenRouter's privacy setting "ZDR only" does. |

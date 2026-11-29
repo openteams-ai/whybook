@@ -2,8 +2,10 @@
 
 import os
 
-from traitlets import Bool, Enum, Float, Int, Unicode, default
+from traitlets import Bool, Enum, Float, Int, List, TraitError, Unicode, default, validate
 from traitlets.config import Configurable
+
+from . import network
 
 EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"]
 
@@ -224,6 +226,30 @@ class Whybook(Configurable):
             " chooses on that screen or in the settings."
         ),
     ).tag(config=True)
+
+    inside_networks = List(
+        Unicode(),
+        default_value=[],
+        help=(
+            "The networks of your organisation that count as this machine's network,"
+            " besides the loopback, private and link-local ranges: a list such as"
+            " ['2001:db8:1::/48', '100.64.0.0/10']. A model server at an address in"
+            " one of them counts as running in this machine's network: for"
+            " 'all-local', for the data that stays on this machine, and for the"
+            " prompts that the review guard and the masking of secrets leave as"
+            " written. Name them when your own model servers have global IPv6"
+            " addresses, public IPv4 addresses or the addresses of a VPN."
+        ),
+    ).tag(config=True)
+
+    @validate("inside_networks")
+    def _valid_networks(self, proposal):
+        for value in proposal["value"]:
+            try:
+                network.parse(value)
+            except ValueError as error:
+                raise TraitError(f"c.Whybook.inside_networks: {value!r} is no network such as '2001:db8:1::/48' ({error})") from error
+        return proposal["value"]
 
     @property
     def data_stays_here(self) -> bool:
