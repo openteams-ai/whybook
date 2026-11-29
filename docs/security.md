@@ -57,6 +57,10 @@ OpenRouter sends each request to one of the companies that serve the model. With
 
 Some of these companies keep the prompt and the answer to detect abuse, which OpenRouter calls Safety Retention: Google does so for its Gemini models on Vertex. "Allow Safety Retention (OpenRouter)" is on by default, as Safety Retention is for a self-serve OpenRouter account. With it off, Whybook skips those companies, and a model that only they serve cannot answer. The labels and titles, whose default model is Gemini 3.5 Flash-Lite, then come from the connected model.
 
+In JupyterLab's Settings Editor, both settings are under Whybook:
+
+![JupyterLab's Settings Editor, searched for "Retention", shows two settings of Whybook: "Zero data retention (OpenRouter)" and "Allow Safety Retention (OpenRouter)", both on.](img/security-settings-retention.png)
+
 Your OpenRouter account has privacy settings of its own, which apply to every request of your key, from Whybook or from anywhere else:
 
 - In Settings, Privacy, the choice "ZDR only" for Google models and for all other models leaves out Safety Retention for every request.
@@ -67,11 +71,19 @@ OpenRouter's lists give what OpenRouter knows of each company's policy. Whybook 
 
 ## The review guard
 
-The review guard reads every prompt before it goes to a model outside the machine, for identifiers, personal details, small counts and keys. It also reads the code that a model wrote before it runs, for network access, reading secrets, deleting files and other risky steps. Its mode decides what happens to what it flags:
+The review guard reads every prompt before it goes to a model outside the machine, for identifiers, personal details, small counts and keys. It also reads the code that a model wrote before it runs, for network access, reading secrets, deleting files and other risky steps. The guard reads text: a picture that goes with a request, such as a plot in which you picked a point, is not read. Its mode decides what happens to what it flags:
 
 - Ask shows what the guard flagged, and waits for your answer.
 - Reject holds back what the guard flagged, and the work goes on.
 - None checks nothing.
+
+Before a prompt leaves the machine, Ask shows the text with the flagged parts marked:
+
+![During an agent's run, the review guard asks "Send this to a model on another machine?" before the result of cell 7 goes to the connected model. In that result, the patient ID P289 and the columns age and stage are marked, and the buttons are "Don't send", "Send as it is" and "Send without the marked parts".](img/security-guard-prompt.png)
+
+Before a cell that the AI wrote runs, Ask shows its code with the flagged parts marked:
+
+![During an agent's run, the review guard asks "Run this cell?" before a cell that the AI wrote runs in a kernel outside the sandbox. The call that reads a CSV file from a web address is marked, with "Should not run: reaches the network", and the buttons are "Don't run" and "Run anyway".](img/security-guard-cell.png)
 
 The sensitivity, under the mode, decides how much the guard asks:
 
@@ -81,6 +93,8 @@ The sensitivity, under the mode, decides how much the guard asks:
 
 A guard model on this machine can also read the prompts and the code, in addition to the rules. You choose the mode and the sensitivity in the AI models panel. An administrator can lock the mode for every user with `c.Whybook.review_guard`, and "Low" then counts as "Balanced".
 
+![The AI models panel, with the review guard on Ask and its sensitivity on Balanced. Under "Data privacy" and "Execution safety", the boxes that check every prompt and the code that the AI wrote are ticked.](img/security-guard-panel.png)
+
 ## The sandboxed kernel
 
 The kernel "Python 3 (sandboxed)" sees the notebook's folder and no network, under bubblewrap on Linux and Seatbelt on macOS, and holds no secrets in its environment. `python -m whybook.sandbox <kernel name>` makes a sandboxed copy of another kernel, such as R. The review guard asks about less in the sandbox, since code there cannot reach the network or the files outside the folder.
@@ -89,7 +103,13 @@ The folder's `.git` is read-only in the sandbox: a cell can read the repository,
 
 An agent of a notebook in the sandbox keeps its work there. When it needs another language, as for "Would I get the same results in R?", it takes the sandboxed kernel of that language. Where the language has none, Whybook asks you before a kernel starts outside the sandbox; `python -m whybook.sandbox <kernel name>` makes the sandboxed copy that avoids the question.
 
+![In a notebook on the kernel "Python 3 (sandboxed)", Whybook asks "Start a kernel outside the sandbox?", because the AI asks for the kernel R 4.4.3 (xr) and R has no sandboxed kernel. The question gives the command python -m whybook.sandbox xr, and the buttons are "Don't start" and "Start outside the sandbox".](img/security-sandbox-kernel.png)
+
 The sandbox bounds the kernel's process. An output of a cell is drawn in the page, and its scripts run there with your Jupyter session, as in any notebook; [jupyterlab/jupyterlab#20569](https://github.com/jupyterlab/jupyterlab/issues/20569) proposes to isolate them. The setting "Untrusted outputs of a sandboxed kernel" draws the outputs of a sandboxed kernel without their scripts, so that a Plotly chart or a widget shows as its picture or its text.
+
+In JupyterLab's Settings Editor, the setting is under Whybook:
+
+![JupyterLab's Settings Editor, searched for "Untrusted outputs", shows the setting of Whybook "Untrusted outputs of a sandboxed kernel", off.](img/security-settings-sandbox-outputs.png)
 
 ## Report a security problem
 
