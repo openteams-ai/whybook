@@ -171,6 +171,17 @@ def test_a_server_on_this_machine_or_in_its_network_is_known_by_its_address(reso
     assert [url for url in outside if network.on_network(url)] == []
 
 
+def test_a_name_that_ends_in_localhost_with_an_address_outside_is_outside(monkeypatch):
+    looked_up = []
+
+    def addresses(host, port):
+        looked_up.append(host)
+        return ["203.0.113.7"]
+
+    monkeypatch.setattr(network, "addresses", addresses)
+    assert (network.on_network("https://anything.localhost/v1"), looked_up) == (False, ["anything.localhost"])
+
+
 def test_the_answer_for_a_host_name_holds_for_five_minutes(resolver, monkeypatch):
     resolver["llm.lab.example"] = ["10.2.0.15"]
     assert network.on_network("http://llm.lab.example/v1")

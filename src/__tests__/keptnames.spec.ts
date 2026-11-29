@@ -64,7 +64,7 @@ function frame(name: string, cell: string, columns: string[]) {
 const VISITS = frame('visits', 'cell-1', ['patient_id', 'week', 'pain']);
 
 /**
- * The notebook of the security pass's proof (make_notebook.py): two cells
+ * A notebook as someone else can send it: two cells
  * that build two tables, the decisions that cell 1 keeps, with its kept
  * analysis or without it, and the variables that the notebook keeps.
  */

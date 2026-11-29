@@ -19,9 +19,10 @@ import './fakes/quiet';
 import * as React from 'react';
 
 import { rangeText } from '../model/numbers';
+import type { IStoredVariable } from '../model/restore';
 import type { IColumn, IVariable } from '../tokens';
 import { ContentsSection, VariablesSection, columnMeta } from '../ui/variables';
-import { benchModel } from './fakes/bench-fake';
+import { benchModel, notebookOf } from './fakes/bench-fake';
 import { mount, settle } from './fakes/bench-render';
 
 /** A column of `frame` with 318 rows. */
@@ -83,6 +84,29 @@ async function drawn(
   };
 }
 
+/**
+ * A notebook from someone else that keeps a frame named visits, with the
+ * fields of `extra`, as the listing of the last run.
+ */
+function keptVisits(extra: Record<string, unknown>) {
+  const content = notebookOf([{ id: 'load', source: 'visits = load()' }]);
+  const visits = {
+    name: 'visits',
+    label: 'visits',
+    kind: 'dataframe',
+    type: 'pandas.core.frame.DataFrame',
+    rows: 2,
+    n_columns: 1,
+    columns: [{ label: 'pain', kind: 'numeric', tag: 'num' }],
+    cell: 'load',
+    ...extra
+  } as unknown as IStoredVariable;
+  content.metadata = { whybook: { variables: [visits] } } as any;
+  const { model } = benchModel(content);
+  model.select('visits');
+  return model;
+}
+
 describe('a row of Variables', () => {
   it('holds the whole type that it shows in its tooltip, and has no size element without a size', async () => {
     const { host, close } = await drawn(VariablesSection, [
@@ -125,6 +149,20 @@ describe('a row of Variables', () => {
       }
     ]);
   });
+
+  it('names the frame of a selection in the tooltip of Variables only by a text', async () => {
+    const model = keptVisits({ selection: { of: { deep: 'object' } } });
+    const view = await mount(<VariablesSection model={model} />);
+    await settle();
+    const title = view.host
+      .querySelector('[data-variable="visits"]')
+      ?.getAttribute('title');
+    await view.unmount();
+    model.dispose();
+    expect(title).toBe(
+      'Selection: pandas.core.frame.DataFrame, from the last run: not in the kernel'
+    );
+  });
 });
 
 describe('the line above the columns of Contents', () => {
@@ -141,6 +179,36 @@ describe('the line above the columns of Contents', () => {
     };
     await close();
     return found;
+  }
+
+  /**
+   * What the Contents of the kept visits say of where its rows come from: the
+   * line of their source and the line of "where", or why the section failed.
+   */
+  async function contentsOfVisits(
+    extra: Record<string, unknown>
+  ): Promise<{ source: string | null; where: string | null } | string> {
+    const model = keptVisits(extra);
+    try {
+      const view = await mount(<ContentsSection model={model} />);
+      await settle();
+      const captions = Array.from(
+        view.host.querySelectorAll('.jp-Epi-contents-frame > .jp-Epi-caption'),
+        caption => caption.textContent ?? ''
+      );
+      const said = {
+        source:
+          view.host.querySelector('.jp-Epi-contents-frame > .jp-Epi-repr')
+            ?.textContent ?? null,
+        where: captions.find(caption => caption.startsWith('where')) ?? null
+      };
+      await view.unmount();
+      return said;
+    } catch (error) {
+      return `the section failed: ${(error as Error).message}`;
+    } finally {
+      model.dispose();
+    }
   }
 
   it('says in one sentence where the groups or the rows come from, and is not there for a plain list', async () => {
@@ -164,6 +232,37 @@ describe('the line above the columns of Contents', () => {
       { line: 'Rows of patients, from a plot selection.', box: false },
       { line: null, box: false }
     ]);
+  });
+
+  it('draws the where of a selection only when it is a text', async () => {
+    expect(
+      await contentsOfVisits({
+        selection: { of: 'all_visits', where: { deep: 'object' } }
+      })
+    ).toEqual({
+      source: 'Rows of all_visits, from a plot selection.',
+      where: null
+    });
+  });
+
+  it('names the frame of a selection in Contents only by a text', async () => {
+    expect(
+      await contentsOfVisits({
+        selection: { of: { deep: 'object' }, where: 'pain > 3' }
+      })
+    ).toEqual({
+      source: 'Rows, from a plot selection.',
+      where: 'where pain > 3'
+    });
+  });
+
+  it('names what groups the columns only by a text', async () => {
+    expect(
+      await contentsOfVisits({
+        groups: [{ label: 'Pain', columns: ['pain'] }],
+        grouped_by: ['assay', 'panel']
+      })
+    ).toEqual({ source: "Grouped, from the frame's metadata.", where: null });
   });
 });
 

@@ -34,6 +34,32 @@ def test_wide_frame_keeps_its_column_groups(demo):
     assert (il6["unique"], il6["missing"]) == (frame["IL6"].nunique(), int(frame["IL6"].isna().sum()))
 
 
+def listed_visits(demo, whybook):
+    """The listing's entry of visits, a frame whose attrs hold ``whybook``, as read_parquet gives back what a parquet file keeps."""
+    demo.run("visits = pd.DataFrame({'pain': [3.0, 4.5]})")
+    demo.shell.user_ns["visits"].attrs["whybook"] = whybook
+    try:
+        listing = demo.kernel("inspect_variables", {})
+    finally:
+        demo.run("del visits")
+    return next(variable for variable in listing["variables"] if variable["name"] == "visits")
+
+
+def test_the_listing_keeps_the_parts_of_a_selection_only_as_texts(demo):
+    visits = listed_visits(demo, {"selection": {"of": "all_visits", "where": {"deep": "object"}}})
+    assert visits["selection"] == {"of": "all_visits"}
+
+
+def test_the_listing_cuts_a_long_text_of_a_selection(demo):
+    visits = listed_visits(demo, {"selection": {"of": "all_visits", "where": "pain > 3 and " * 1000}})
+    assert len(visits["selection"]["where"]) == 1000
+
+
+def test_the_listing_keeps_the_grouping_of_a_frame_only_as_a_text(demo):
+    visits = listed_visits(demo, {"groups": {"Pain": ["pain"]}, "grouped_by": ["assay", "panel"]})
+    assert (visits["groups"], visits["grouped_by"]) == ([{"label": "Pain", "columns": ["pain"]}], None)
+
+
 def test_fitted_model_lists_its_terms(demo):
     model = demo.variable("lmm_fit")
     assert model["kind"] == "model"
