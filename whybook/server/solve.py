@@ -367,7 +367,7 @@ class SolveRequest:
             rows=_rows(data.get("rows")) if data.get("about") else None,
             mode=mode,
             image=_image(data.get("image")),
-            language=str(data.get("language") or "python").strip().lower() or "python",
+            language=languages.name_of(data.get("language")),
         )
 
     def with_sources(self, root: str | None) -> SolveRequest:

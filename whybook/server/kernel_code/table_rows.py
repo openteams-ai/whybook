@@ -16,10 +16,35 @@ it must not import the whybook package.
 
 
 def _whybook_table_rows(args):
+    import importlib
+    import importlib.machinery
     import math
+    import os
+    import sys
 
     from IPython import get_ipython
     from IPython.display import display
+
+    def installed(name):
+        """The module ``name``: from sys.modules, else imported as installed.
+
+        The kernel finds modules in the working folder before the installed
+        ones, and the notebook's folder can come from someone else. When the
+        folder holds a module of that name, the import runs with the folder
+        off sys.path; only then, since a cell that runs in the main shell at
+        the same time imports from the folder too.
+        """
+        top = name.partition(".")[0]
+        folder = os.path.realpath(os.getcwd())
+        here = [entry for entry in sys.path if isinstance(entry, str) and os.path.realpath(entry) == folder]
+        if top in sys.modules or not here or importlib.machinery.PathFinder.find_spec(top, here) is None:
+            return importlib.import_module(name)
+        kept = sys.path[:]
+        sys.path[:] = [entry for entry in kept if entry not in here]
+        try:
+            return importlib.import_module(name)
+        finally:
+            sys.path[:] = kept
 
     def done(result):
         display({"application/vnd.whybook.result+json": result}, raw=True)
@@ -36,10 +61,10 @@ def _whybook_table_rows(args):
         import datetime
 
         try:
-            import narwhals.stable.v2 as nw
+            nw = installed("narwhals.stable.v2")
         except ImportError:
             try:
-                import narwhals as nw
+                nw = installed("narwhals")
             except ImportError:
                 done({"error": "narwhals is not installed in the kernel"})
                 return
@@ -252,8 +277,7 @@ def _whybook_table_rows(args):
             if mask_code is not None:
                 try:
                     # The code must pick the same rows, or the questions offer none.
-                    import polars as pl
-
+                    pl = installed("polars")
                     native = nw.to_native(df)
                     got = native.select(eval(mask_code, {"pl": pl}).alias(place)).to_series().fill_null(False)
                     same = len(got) == height and bool((got == nw.to_native(mask)).all())
@@ -381,18 +405,17 @@ def _whybook_table_rows(args):
         done(result)
 
     try:
-        import pandas as pd
+        pd = installed("pandas")
     except ImportError:
         pd = None
     if pd is None or args.get("positions") or type(frame).__module__.split(".")[0] == "polars":
         by_place_or_value()
         return
-    import numpy as np
+    np = installed("numpy")
 
     if not isinstance(frame, pd.DataFrame):
         try:
-            import narwhals as nw
-
+            nw = installed("narwhals")
             frame = nw.from_native(frame, eager_only=True).to_pandas()
         except Exception:
             done({"error": f"{name} is not a data frame"})

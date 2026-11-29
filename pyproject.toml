@@ -62,7 +62,8 @@ kernel = [
 demo = [
     "numpy",
     "pandas",
-    "pyarrow",
+    # Older versions unpickle a type that a parquet file names in its schema (CVE-2023-47248).
+    "pyarrow>=14.0.1",
     "statsmodels",
 ]
 # The documentation book, with the research reports: myst.yml.
@@ -104,7 +105,8 @@ test = [
     "numpy",
     "pandas",
     "pillow",
-    "pyarrow",
+    # Older versions unpickle a type that a parquet file names in its schema (CVE-2023-47248).
+    "pyarrow>=14.0.1",
     "scikit-learn",
     "statsmodels",
     "pytest",

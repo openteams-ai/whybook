@@ -4,7 +4,7 @@ With ``c.Whybook.way_to_use_models = "all-local"`` the server refuses every
 model that runs anywhere else (``connection.py``, ``decision_models.py``). The
 address of a server's URL decides:
 
-- the host ``localhost``, or a name that ends in ``.localhost``;
+- the host ``localhost``;
 - an IP address in a loopback, private or link-local range: 127.0.0.0/8,
   10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, ::1, fc00::/7 or
   fe80::/10;
@@ -73,7 +73,7 @@ def on_network(url: str | None) -> bool:
     if parts.scheme not in ("http", "https") or not host:
         return False
     host = host.rstrip(".").lower()
-    if host == "localhost" or host.endswith(".localhost"):
+    if host == "localhost":
         return True
     try:
         ipaddress.ip_address(host.split("%", 1)[0])

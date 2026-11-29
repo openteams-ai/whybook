@@ -79,6 +79,14 @@ function counted(count: number, one: string, many: string): string {
   return `${count.toLocaleString()} ${count === 1 ? one : many}`;
 }
 
+/**
+ * A text of a frame's metadata, or undefined for a value that is no text: a
+ * data file brings the metadata of its frame, and a notebook keeps it.
+ */
+function textOf(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
 function shortType(variable: IVariable): string {
   if (variable.selection) {
     return 'Selection';
@@ -98,7 +106,7 @@ function fullType(variable: IVariable): string {
   if (!variable.selection) {
     return type;
   }
-  const of = variable.selection.of;
+  const of = textOf(variable.selection.of);
   return `${shortType(variable)}${of ? ` of ${of}` : ''}: ${type}`;
 }
 
@@ -736,9 +744,11 @@ function FrameContents(props: {
   }
   // Where the groups or the rows come from, in one line of text. A plain
   // list of columns has none: the caption under the search counts them.
-  const of = variable.selection?.of;
+  const of = textOf(variable.selection?.of);
+  const groupedBy = textOf(variable.grouped_by);
+  const where = textOf(variable.selection?.where);
   const source = variable.groups
-    ? `${variable.grouped_by ? `Grouped by ${variable.grouped_by}` : 'Grouped'}, from the frame's metadata.`
+    ? `${groupedBy ? `Grouped by ${groupedBy}` : 'Grouped'}, from the frame's metadata.`
     : variable.selection
       ? `Rows${of ? ` of ${of}` : ''}, from a plot selection.`
       : null;
@@ -775,9 +785,7 @@ function FrameContents(props: {
         onChange={event => setQuery(event.target.value)}
       />
       {source && <div className="jp-Epi-repr">{source}</div>}
-      {variable.selection?.where && (
-        <div className="jp-Epi-caption">where {variable.selection.where}</div>
-      )}
+      {where && <div className="jp-Epi-caption">where {where}</div>}
       {variable.groups && (
         <div className="jp-Epi-groups">
           {variable.groups.map(g => {

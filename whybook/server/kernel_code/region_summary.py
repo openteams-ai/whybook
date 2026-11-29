@@ -6,8 +6,34 @@ it must not import the whybook package.
 
 
 def _whybook_region_summary(args):
+    import importlib
+    import importlib.machinery
+    import os
+    import sys
+
     from IPython import get_ipython
     from IPython.display import display
+
+    def installed(name):
+        """The module ``name``: from sys.modules, else imported as installed.
+
+        The kernel finds modules in the working folder before the installed
+        ones, and the notebook's folder can come from someone else. When the
+        folder holds a module of that name, the import runs with the folder
+        off sys.path; only then, since a cell that runs in the main shell at
+        the same time imports from the folder too.
+        """
+        top = name.partition(".")[0]
+        folder = os.path.realpath(os.getcwd())
+        here = [entry for entry in sys.path if isinstance(entry, str) and os.path.realpath(entry) == folder]
+        if top in sys.modules or not here or importlib.machinery.PathFinder.find_spec(top, here) is None:
+            return importlib.import_module(name)
+        kept = sys.path[:]
+        sys.path[:] = [entry for entry in kept if entry not in here]
+        try:
+            return importlib.import_module(name)
+        finally:
+            sys.path[:] = kept
 
     ns = get_ipython().user_ns
     frame = ns.get(args["frame"])
@@ -15,8 +41,9 @@ def _whybook_region_summary(args):
         display({"application/vnd.whybook.result+json": {"error": f"no variable named {args['frame']}"}}, raw=True)
         return
     if not hasattr(frame, "loc"):
-        import narwhals as nw
-
+        nw = installed("narwhals")
+        # The frame's library imports pandas for the conversion: it is in sys.modules then.
+        installed("pandas")
         frame = nw.from_native(frame, eager_only=True).to_pandas()
     x, values = args["x"], args.get("values")
     y, by, unit = args.get("y"), args.get("by"), args.get("unit")
@@ -30,8 +57,7 @@ def _whybook_region_summary(args):
         """
         import datetime
 
-        import pandas as pd
-
+        pd = installed("pandas")
         series = frame[column]
         if series.dtype == object:
             present = series.dropna()

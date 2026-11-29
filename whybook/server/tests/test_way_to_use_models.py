@@ -140,6 +140,7 @@ def test_a_server_on_this_machine_or_in_its_network_is_known_by_its_address(reso
     resolver["gpu.lab.example"] = ["10.2.0.16", "fd00::16"]
     resolver["mixed.example"] = ["10.2.0.17", "203.0.113.17"]
     resolver["api.example"] = ["203.0.113.5"]
+    resolver["ollama.localhost"] = ["127.0.0.1", "::1"]
     inside = [
         "http://localhost:11434/v1",
         "http://ollama.localhost/v1",

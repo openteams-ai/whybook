@@ -27,17 +27,29 @@ export function pyNumber(value: number): string {
 }
 
 /**
+ * U+2028, U+2029 and U+0085: IPython splits a cell into lines at them, and
+ * Python reads them inside a line.
+ */
+const LINE_SEPARATORS = new RegExp(
+  `[${String.fromCharCode(0x2028, 0x2029, 0x85)}]`,
+  'g'
+);
+
+/**
  * A comment of Python code: `# ` before each line of the text, so that a
  * line break in a name cannot end the comment and start code. A control
- * character becomes a space: Python refuses a null byte in its source.
+ * character becomes a space: Python refuses a null byte in its source. So
+ * does a line separator of IPython, as in the server's codegen.comment.
  */
 export function pyComment(text: string): string {
   // A question's text goes in without the backticks of its names and values.
   return plainText(text)
     .split(/\r\n|\r|\n/)
     .map(line =>
-      // eslint-disable-next-line no-control-regex
-      `# ${line.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ' ')}`.trimEnd()
+      `# ${line
+        // eslint-disable-next-line no-control-regex
+        .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ' ')
+        .replace(LINE_SEPARATORS, ' ')}`.trimEnd()
     )
     .join('\n');
 }

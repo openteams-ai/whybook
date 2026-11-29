@@ -2,12 +2,14 @@
 
 The kernel's language_info.name picks the entry. A language without an entry
 gets one made from its name: the model writes in that language and keeps to
-its conventions.
+its conventions. A text that is no name of a language reads as Python.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -85,12 +87,28 @@ R = Language(
 
 LANGUAGES = {"python": PYTHON, "r": R}
 
+# The name of a language without an entry, such as C++, F# or Wolfram Language.
+LANGUAGE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9+#. -]{0,39}")
+
+
+def name_of(value: Any) -> str:
+    """A kernel's language_info.name, as a request gives it, in lower case; "python" for a value that is no name of a language.
+
+    The name goes into the system prompts, which neither the masker nor the
+    privacy guard reads, and before a kernel answers, the view takes it from
+    the notebook's metadata.
+    """
+    text = value.strip() if isinstance(value, str) else ""
+    if text.lower() in LANGUAGES or LANGUAGE_NAME.fullmatch(text):
+        return text.lower()
+    return "python"
+
 
 def language(name: str | None) -> Language:
-    """The entry for a kernel's language_info.name, or one made from the name; Python without a name."""
-    key = (name or "").strip().lower() or "python"
+    """The entry for a kernel's language_info.name, or one made from the name; Python without a name, or for a text that is no name of a language."""
+    key = name_of(name)
     found = LANGUAGES.get(key)
     if found is not None:
         return found
-    shown = (name or "").strip()
+    shown = str(name).strip()
     return Language(name=shown[:1].upper() + shown[1:])

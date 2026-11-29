@@ -4,6 +4,7 @@ import * as React from 'react';
 
 import type {
   IConnectionState,
+  IDeviceSignIn,
   IListedModels,
   ILocalServer,
   IProviderInfo,
@@ -655,21 +656,8 @@ export function ConnectionSection(props: {
               {signIns.huggingFace && (
                 <div className="jp-Epi-devicecode" role="status">
                   Approve the code <code>{signIns.huggingFace.user_code}</code>{' '}
-                  at{' '}
-                  <a
-                    href={
-                      signIns.huggingFace.verification_uri_complete ??
-                      signIns.huggingFace.verification_uri
-                    }
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    {signIns.huggingFace.verification_uri.replace(
-                      /^https:\/\//,
-                      ''
-                    )}
-                  </a>
-                  . This panel notices when it is done.
+                  at <ApproveAt flow={signIns.huggingFace} />. This panel
+                  notices when it is done.
                 </div>
               )}
               {keyForm(huggingFace)}
@@ -770,6 +758,25 @@ export function ConnectionSection(props: {
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * The address at which the analyst approves Hugging Face's code: a link
+ * when it starts with https://, else text. The address comes from
+ * huggingface.co through the server.
+ */
+function ApproveAt(props: { flow: IDeviceSignIn }): JSX.Element {
+  const shown = String(props.flow.verification_uri);
+  const complete = props.flow.verification_uri_complete;
+  const address = typeof complete === 'string' ? complete : shown;
+  if (!address.startsWith('https://')) {
+    return <>{shown}</>;
+  }
+  return (
+    <a href={address} target="_blank" rel="noopener noreferrer">
+      {shown.replace(/^https:\/\//, '')}
+    </a>
   );
 }
 

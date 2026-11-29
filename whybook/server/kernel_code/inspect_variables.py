@@ -13,6 +13,7 @@ a 4 812-column panel from being summarised again after every cell.
 
 
 def _whybook_inspect_variables(args):
+    import importlib.machinery
     import importlib.metadata
     import importlib.util
     import math
@@ -25,8 +26,29 @@ def _whybook_inspect_variables(args):
     from IPython import get_ipython
     from IPython.display import display
 
+    def installed(name):
+        """The module ``name``: from sys.modules, else imported as installed.
+
+        The kernel finds modules in the working folder before the installed
+        ones, and the notebook's folder can come from someone else. When the
+        folder holds a module of that name, the import runs with the folder
+        off sys.path; only then, since a cell that runs in the main shell at
+        the same time imports from the folder too.
+        """
+        top = name.partition(".")[0]
+        folder = os.path.realpath(os.getcwd())
+        here = [entry for entry in sys.path if isinstance(entry, str) and os.path.realpath(entry) == folder]
+        if top in sys.modules or not here or importlib.machinery.PathFinder.find_spec(top, here) is None:
+            return importlib.import_module(name)
+        kept = sys.path[:]
+        sys.path[:] = [entry for entry in kept if entry not in here]
+        try:
+            return importlib.import_module(name)
+        finally:
+            sys.path[:] = kept
+
     try:
-        import narwhals as nw
+        nw = installed("narwhals")
     except ImportError:
         nw = None
 
@@ -232,8 +254,8 @@ def _whybook_inspect_variables(args):
         narwhals builds one expression per column, which takes seconds on a
         frame with thousands of columns.
         """
-        import numpy as np
-        import pandas as pd
+        np = installed("numpy")
+        pd = installed("pandas")
 
         frame = native[labels]
         rows = len(frame)
@@ -298,6 +320,14 @@ def _whybook_inspect_variables(args):
             stats[label] = entry
         return stats
 
+    def text_of(value):
+        """A text of a frame's attrs, cut to 1,000 characters; None for a value that is no text.
+
+        A data file brings the attrs of its frame, as a parquet file does, and
+        the view draws these values as texts.
+        """
+        return value[:1000] if isinstance(value, str) else None
+
     def frame_metadata(value, columns):
         attrs = getattr(value, "attrs", None)
         meta = attrs.get("whybook") if isinstance(attrs, dict) else None
@@ -310,7 +340,13 @@ def _whybook_inspect_variables(args):
             if kept:
                 groups.append({"label": str(label), "columns": kept})
         selection = meta.get("selection")
-        return groups or None, meta.get("grouped_by"), selection if isinstance(selection, dict) else None
+        parts = {}
+        if isinstance(selection, dict):
+            for key in ("of", "where"):
+                found = text_of(selection.get(key))
+                if found is not None:
+                    parts[key] = found
+        return groups or None, text_of(meta.get("grouped_by")), parts or None
 
     def missing_counts(value, frame):
         """The missing values of each column, as bytes, over at most 16 million cells at a time."""
@@ -357,8 +393,7 @@ def _whybook_inspect_variables(args):
         detailed = rows * len(labels) <= detail_limit
         native = nw.to_native(frame)
         try:
-            import pandas as pd
-
+            pd = installed("pandas")
             is_pandas = isinstance(native, pd.DataFrame)
         except ImportError:
             is_pandas = False

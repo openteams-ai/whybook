@@ -313,11 +313,21 @@ export const reproducePlugin: JupyterFrontEndPlugin<void> = {
       // In a toolbar with no room for it, the name is in the overflow menu,
       // a popup on the page's body: the menu opens from the toolbar of the
       // panel in front, which a click on its "..." button made current.
-      const widget = node.closest('.jp-Toolbar-responsive-popup')
+      const popup = node.closest('.jp-Toolbar-responsive-popup');
+      const widget = popup
         ? app.shell.currentWidget
         : Array.from(app.shell.widgets('main')).find(item =>
             item.node.contains(node)
           );
+      // A cell's markdown or output can hold an element of the same class.
+      const inToolbar = popup
+        ? popup.parentElement === document.body
+        : !!(widget as IDocumentWidget | undefined)?.toolbar?.node.contains(
+            node
+          );
+      if (!inToolbar) {
+        return null;
+      }
       if (widget instanceof EpiPanel) {
         return {
           path: widget.context.path,
