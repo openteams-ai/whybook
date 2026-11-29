@@ -33,13 +33,26 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 from typing import Any
+from urllib.parse import urlsplit
 
 # The shortest value that is masked wherever it appears: a shorter one would also mask ordinary words.
 # Rule 3 masks a value of any length where its name stands.
 MIN_KNOWN = 8
 
 PLACEHOLDER = "[secret: {}]"
+# What a placeholder's name drops, and its length: a name from a file or a prompt cannot end the placeholder, or the JSON string around it.
+NOT_IN_NAMES = re.compile(r"[^A-Za-z0-9_ .-]")
+NAME_CHARS = 60
+# The name of a line of a .env file, as a shell takes a variable's name.
+DOTENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def placeholder(name: str) -> str:
+    """``[secret: <name>]``, with the name cut to 60 characters of letters, digits, ``_``, ``-``, ``.`` and spaces."""
+    return PLACEHOLDER.format(NOT_IN_NAMES.sub("", name)[:NAME_CHARS])
+
 
 # What the server extension registers when it starts (__init__.py): the token and the root folder of the Jupyter server.
 _server: dict[str, str] = {}
@@ -99,12 +112,25 @@ def _distinct(value: str) -> bool:
     return _secret_value(value, MIN_KNOWN) and (not value.isalpha() or len(value) >= 16)
 
 
+def _open_nonblocking(path: str, flags: int) -> int:
+    # Windows has neither O_NONBLOCK nor FIFOs in folders.
+    return os.open(path, flags | getattr(os, "O_NONBLOCK", 0))
+
+
 def _dotenv(folder: str | None) -> dict[str, str]:
-    """The secrets of the ``.env`` file in a folder, by value: its lines ``NAME=value`` whose name is a secret's."""
+    """The secrets of the ``.env`` file in a folder, by value: its lines ``NAME=value`` whose name is a secret's.
+
+    Only a regular file is read. The file is tested once it is open, since a
+    FIFO can take its place between a test and the open. The open does not
+    wait, since a FIFO's open waits for a writer, and the masker runs on the
+    event loop.
+    """
     if not folder:
         return {}
     try:
-        with open(os.path.join(folder, ".env"), encoding="utf-8") as handle:
+        with open(os.path.join(folder, ".env"), encoding="utf-8", opener=_open_nonblocking) as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return {}
             lines = handle.read(1_000_000).splitlines()
     except (OSError, UnicodeDecodeError):
         return {}
@@ -117,9 +143,23 @@ def _dotenv(folder: str | None) -> dict[str, str]:
             continue
         name, _, value = line.partition("=")
         name, value = name.strip(), value.strip().strip("'\"")
-        if secret_name(name) and _distinct(value):
+        if DOTENV_NAME.fullmatch(name) and secret_name(name) and _distinct(value):
             found.setdefault(value, name)
     return found
+
+
+def _key_label(name: str) -> str:
+    """A kept key's name for its placeholder: the provider, and for a server's key the host of its URL.
+
+    A server's key is kept as "vllm http://host:8000/v1" (connection.key_name),
+    and such a URL can hold a user and a password.
+    """
+    provider, _, url = name.partition(" ")
+    try:
+        host = urlsplit(url).hostname if url else None
+    except ValueError:
+        host = None
+    return f"{provider} {host}" if host else provider
 
 
 def known_values(extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -135,7 +175,7 @@ def known_values(extra: dict[str, str] | None = None) -> dict[str, str]:
         for field in SECRETS:
             value = entry.get(field) if isinstance(entry, dict) else None
             if isinstance(value, str) and _distinct(value):
-                found.setdefault(value, f"{provider} {'key' if field == 'key' else 'token'}")
+                found.setdefault(value, f"{_key_label(provider)} {'key' if field == 'key' else 'token'}")
     token = _server.get("token")
     if token and _distinct(token):
         found.setdefault(token, "Jupyter token")
@@ -267,7 +307,7 @@ class Masker:
                     self.known.setdefault(value, label)
                 found.add(value)
                 start, end = match.span("value")
-                return match.group(0)[: start - match.start()] + PLACEHOLDER.format(label) + match.group(0)[end - match.start() :]
+                return match.group(0)[: start - match.start()] + placeholder(label) + match.group(0)[end - match.start() :]
 
             text = pattern.sub(replace, text)
         return text
@@ -285,7 +325,7 @@ class Masker:
         def replace(match: re.Match[str]) -> str:
             value, name = forms[match.group(0)]
             found.add(value)
-            return PLACEHOLDER.format(name)
+            return placeholder(name)
 
         return pattern.sub(replace, text)
 
