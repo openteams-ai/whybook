@@ -753,6 +753,12 @@ class AgentFileHandler(BaseHandler):
     notebook's record. The answer holds the text that the file held before,
     or null. Jupyter's contents API follows links, and this route does not
     (agent_files.py). On a 501, the view writes through the contents API.
+
+    Internal: the route is for Whybook's own page alone, under
+    ``whybook/internal/``, and no other program may depend on it. It goes
+    when Jupyter Server's contents API can refuse a link, and the page then
+    writes through that API again. See:
+    https://github.com/jupyter-server/jupyter_server/issues/1742
     """
 
     @tornado.web.authenticated
@@ -1192,7 +1198,8 @@ def setup_route_handlers(web_app, config: Whybook):
         (("agent",), AgentHandler),
         (("agent", "result"), AgentResultHandler),
         (("agent", "stop"), AgentStopHandler),
-        (("agent", "file"), AgentFileHandler),
+        # Internal, to drop when the contents API can refuse a link (AgentFileHandler).
+        (("internal", "agent", "file"), AgentFileHandler),
         (("guard", "answer"), GuardAnswerHandler),
         (("guard", "session"), GuardSessionHandler),
         (("databases",), DatabasesHandler),

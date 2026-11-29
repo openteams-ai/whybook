@@ -1,7 +1,7 @@
 /**
  * The module that an agent writes beside the notebook (src/model/epimodel.ts,
  * _agentFile). Jupyter's contents API follows a link, so the view asks the
- * server's route `whybook/agent/file`, which refuses a link on the path. A
+ * server's route `whybook/internal/agent/file`, which refuses a link on the path. A
  * server without the route, or one that cannot write this way, gets the
  * module through the contents API. No kernel runs.
  */

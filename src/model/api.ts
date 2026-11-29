@@ -583,6 +583,8 @@ export class Api {
    * no link leads out of it: whybook/server/agent_files.py. `name` is the
    * path from the notebook's folder; without `replace`, a file of that name
    * is refused. The answer holds the text that the file held before, or null.
+   * The route is internal, and goes when Jupyter Server's contents API can
+   * refuse a link.
    */
   agentFile(body: {
     notebook: string;
@@ -590,7 +592,7 @@ export class Api {
     content: string;
     replace: boolean;
   }): Promise<{ status: string; previous: string | null }> {
-    return requestAPI('agent/file', this._settings, {
+    return requestAPI('internal/agent/file', this._settings, {
       method: 'POST',
       body: JSON.stringify(body)
     });

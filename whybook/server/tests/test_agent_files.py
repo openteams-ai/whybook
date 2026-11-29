@@ -32,7 +32,7 @@ async def write(jp_fetch, name, content="x = 1\n", replace=False, notebook="stud
     """The status of the answer, and its JSON or None."""
     body = {"notebook": notebook, "name": name, "content": content, "replace": replace}
     try:
-        response = await jp_fetch("whybook", "agent", "file", method="POST", body=json.dumps(body))
+        response = await jp_fetch("whybook", "internal", "agent", "file", method="POST", body=json.dumps(body))
     except HTTPClientError as error:
         response = error.response
     try:
