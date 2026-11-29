@@ -106,7 +106,7 @@ class Finding:
     """What the guards found in one text or one cell. The strictest flag decides."""
 
     flags: tuple[Flag, ...] = ()
-    # Why the guards let something go that they did not read, such as a cell that does not compile.
+    # Why the rules read nothing of a text: code that does not compile, which the review sends back to the model.
     note: str = ""
 
     @property
@@ -1455,12 +1455,19 @@ class _CodeVisitor(ast.NodeVisitor):
         self.literals: dict[int, list[str]] = {}
 
     def note(self, kind: str, node: ast.AST | str, names: bool = True) -> None:
-        text = node if isinstance(node, str) else (ast.get_source_segment(self.source, node) or "")
+        text = node if isinstance(node, str) else (_segment(self.source, node) or "")
         self.found.append((kind, " ".join(text.split()), names))
 
     def visit_Module(self, node: ast.Module) -> None:
         self.literals = _literals(node)
-        self.generic_visit(node)
+        for statement in node.body:
+            loops = self.loops
+            try:
+                self.visit(statement)
+            except RecursionError:
+                # Python runs a sum of 800 terms, and the walk of its tree is deeper than Python's stack.
+                self.loops = loops
+                self.note("unreadable", statement, names=False)
 
     def literal(self, value: ast.AST) -> list[str] | None:
         """The strings of an argument that the code writes as they are: a string, a list or a tuple of strings, or a name that stands for one (_literals)."""
@@ -1642,7 +1649,7 @@ class _CodeVisitor(ast.NodeVisitor):
         last = name.rsplit(".", 1)[-1]
         first = node.args[0] if node.args else None
         literal = first.value if isinstance(first, ast.Constant) and isinstance(first.value, str) else None
-        segment = ast.get_source_segment(self.source, node) or ""
+        segment = _segment(self.source, node) or ""
         home = "expanduser" in segment or "Path.home" in segment or "HOME" in segment
         # The text of a flag of this call names its risk when the call and its receivers take only literal arguments.
         constant = all(_constant(value) for value in _arguments(node)) and _receivers_literal(node)
@@ -1736,7 +1743,7 @@ class _CodeVisitor(ast.NodeVisitor):
         elif method in ("system", "system_raw", "system_piped", "getoutput"):
             if texts[0] is None:
                 # A command that the cell builds, read as os.system(command) is.
-                self.command(" ".join(_strings(node)) or ast.get_source_segment(self.source, node) or method, names=False)
+                self.command(" ".join(_strings(node)) or _segment(self.source, node) or method, names=False)
             else:
                 self.expanded(texts[0])
                 self.command(texts[0])
@@ -1890,6 +1897,30 @@ def _strings(node: ast.AST) -> list[str]:
     return [child.value for child in ast.walk(node) if isinstance(child, ast.Constant) and isinstance(child.value, str)]
 
 
+# A line as Python's parser counts it: a form feed ends no line.
+SOURCE_LINE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+")
+
+
+@functools.lru_cache(maxsize=8)
+def _source_lines(source: str) -> tuple[bytes, ...]:
+    """The lines of code in UTF-8, in whose bytes a node's columns count."""
+    return tuple(line.encode("utf-8", "surrogatepass") for line in SOURCE_LINE.findall(source))
+
+
+def _segment(source: str, node: ast.AST) -> str | None:
+    """The code of a node, as ast.get_source_segment gives it, which splits the whole source at each call."""
+    first, last = getattr(node, "lineno", None), getattr(node, "end_lineno", None)
+    start, end = getattr(node, "col_offset", None), getattr(node, "end_col_offset", None)
+    lines = _source_lines(source)
+    if first is None or last is None or start is None or end is None or not 0 < first <= last <= len(lines):
+        return None
+    if first == last:
+        code = lines[first - 1][start:end]
+    else:
+        code = lines[first - 1][start:] + b"".join(lines[first:last - 1]) + lines[last - 1][:end]
+    return code.decode("utf-8", "surrogatepass")
+
+
 def _strings_of(node: ast.AST) -> list[str] | None:
     """The strings of a literal string, or of a list or a tuple of literal strings; None for any other code."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -1962,23 +1993,50 @@ def _literals(module: ast.Module) -> dict[int, list[str]]:
     statement that runs more than once, such as a loop, or another binding of the name, leaves it a variable.
     """
     bound = _bound(module)
+    body = module.body
+    # Each statement is walked once: a walk for each binding takes a minute for a cell of 4,000 assignments.
+    names: list[dict[str, list[ast.Name]]] = []
+    calls: list[list[ast.Call]] = []
+    for statement in body:
+        named: dict[str, list[ast.Name]] = {}
+        called: list[ast.Call] = []
+        for node in ast.walk(statement):
+            if isinstance(node, ast.Name):
+                named.setdefault(node.id, []).append(node)
+            elif isinstance(node, ast.Call):
+                called.append(node)
+        names.append(named)
+        calls.append(sorted(called, key=_position))
+    # From each place, the next statement that calls anything or may run its code more than once.
+    stops = [len(body)] * (len(body) + 1)
+    for index in range(len(body) - 1, -1, -1):
+        stops[index] = index if calls[index] or not isinstance(body[index], SIMPLE_STATEMENTS) else stops[index + 1]
+    used: dict[str, list[int]] = {}
+    for index, named in enumerate(names):
+        for name in named:
+            used.setdefault(name, []).append(index)
+    # For each statement, the arguments that its first call takes directly; None where one of them calls in turn.
+    taken: dict[int, set[int] | None] = {}
     found: dict[int, list[str]] = {}
-    for index, statement in enumerate(module.body):
+    for index, statement in enumerate(body):
         target = statement.targets[0] if isinstance(statement, ast.Assign) and len(statement.targets) == 1 else None
         words = _strings_of(statement.value) if isinstance(target, ast.Name) and bound[target.id] == 1 else None
         if words is None:
             continue
-        for later in module.body[index + 1 :]:
-            uses = [node for node in ast.walk(later) if isinstance(node, ast.Name) and node.id == target.id]
-            calls = sorted((node for node in ast.walk(later) if isinstance(node, ast.Call)), key=_position)
-            if not uses and not calls and isinstance(later, SIMPLE_STATEMENTS):
-                continue
-            if uses and calls and isinstance(later, SIMPLE_STATEMENTS):
-                arguments = _arguments(calls[0])
-                inside = [node for argument in arguments for node in ast.walk(argument) if isinstance(node, ast.Call)]
-                if not inside and all(any(use is argument for argument in arguments) for use in uses):
-                    found.update((id(use), words) for use in uses)
-            break
+        places = used[target.id]
+        next_use = bisect_right(places, index)
+        # The first statement after the binding that calls anything, uses the name, or is not a simple one.
+        at = min(stops[index + 1], places[next_use] if next_use < len(places) else len(body))
+        uses = names[at].get(target.id, []) if at < len(body) else []
+        if not uses or not calls[at] or not isinstance(body[at], SIMPLE_STATEMENTS):
+            continue
+        if at not in taken:
+            arguments = _arguments(calls[at][0])
+            calling = any(isinstance(node, ast.Call) for argument in arguments for node in ast.walk(argument))
+            taken[at] = None if calling else {id(argument) for argument in arguments}
+        direct = taken[at]
+        if direct is not None and all(id(use) in direct for use in uses):
+            found.update((id(use), words) for use in uses)
     return found
 
 
@@ -2024,10 +2082,13 @@ def check_code(code: str, sandboxed: bool = False, language: str = "python") -> 
         found.extend(_escaped_lines(code))
         found.extend(_text_code(code))
     else:
-        python, unrun = _ipython_cell(code)
+        try:
+            python, unrun = _ipython_cell(code)
+        except RecursionError:
+            python, unrun = [("unreadable", "code nested more deeply than the guard reads", False)], ""
         if unrun:
-            # The kernel sends back Python's error, which the agent reads and fixes: the next cell is read again.
-            return Finding(note=f"the cell does not compile ({unrun}), so it runs no line")
+            # The rules have no code to read: the review sends the code back to the model with this error (review.check_code).
+            return Finding(note=f"the code does not compile ({unrun})")
         found.extend(python)
     flags = [flag for flag in (code_flag(kind, text, sandboxed, names) for kind, text, names in found) if flag]
     return Finding(tuple(dict.fromkeys(flags)))
@@ -2040,9 +2101,10 @@ def _ipython_cell(code: str, aliases: dict[str, str] | None = None, depth: int =
     ! line into a call of get_ipython(), which the visitor reads by what the
     magic does, and it removes an indentation that every line shares. A cell
     of one line also goes through automagic, which runs "sx ls" as %sx ls. A
-    cell that IPython cannot parse runs no line: the kernel sends back the
-    SyntaxError. ``aliases`` are the names that the code around a magic's
-    code imports, in the namespace that both run in.
+    cell that the server's Python cannot parse runs no line in a kernel of the
+    same Python; a kernel of a newer Python may compile it, so the review does
+    not send it to a kernel. ``aliases`` are the names that the code around a
+    magic's code imports, in the namespace that both run in.
     """
     escapes = sum(1 for line in code.splitlines() if ESCAPE_LINE.search(line))
     if escapes * len(code) > TRANSFORM_BUDGET:
@@ -2059,7 +2121,8 @@ def _ipython_cell(code: str, aliases: dict[str, str] | None = None, depth: int =
     if tree is None:
         magic = _automagic(transformed, compiles=False) if one_line else None
         if magic is None:
-            return [], f"{type(error).__name__}: {error.msg}"  # type: ignore[union-attr]
+            line = f", line {error.lineno}" if error.lineno else ""  # type: ignore[union-attr]
+            return [], f"{type(error).__name__}: {error.msg}{line}"  # type: ignore[union-attr]
         visitor.line_magic(*magic)
         return visitor.found, ""
     changed = transformed.rstrip("\n") != code.rstrip("\n")

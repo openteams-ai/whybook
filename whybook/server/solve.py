@@ -500,7 +500,12 @@ async def solve(request: SolveRequest, config: Whybook) -> AsyncIterator[claude.
                     ):
                         yield step
                     if not held[0].go:
-                        why = "You did not run the cell that the AI wrote" if held[0].by == "analyst" else f"The review guard held back the cell that the AI wrote: {held[0].reason}"
+                        if held[0].by == "syntax":
+                            why = f"The cell that the AI wrote did not run: {held[0].reason}"
+                        elif held[0].by == "analyst":
+                            why = "You did not run the cell that the AI wrote"
+                        else:
+                            why = f"The review guard held back the cell that the AI wrote: {held[0].reason}"
                         yield {"type": "error", "message": f"{why}.", "guard": True, "code": code, "cost_usd": event.get("cost_usd"), "model": event.get("model")}
                         return
             yield event

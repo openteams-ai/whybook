@@ -1158,8 +1158,8 @@ class Run:
     def code_language(self, name: str, tool_input: dict[str, Any]) -> str:
         """The language of the kernel that runs a tool's code, for the guard's rules: a module's by its extension, a cell's by its notebook.
 
-        Read as Python, R code does not compile, and the rules let a cell go that runs no line, so an R cell or module
-        would reach its kernel unread.
+        Read as Python, R code does not compile, and the guard sends code that does not compile back to the model,
+        so no R cell or module would reach its kernel.
         """
         if name == "write_file":
             return "R" if str(tool_input.get("path") or "").lower().endswith(".r") else "Python"
@@ -1199,6 +1199,10 @@ class Run:
         outcome = await guard.review_code(code, settings, self.emit, what=what, threads=self.threads, review=self.review, cells=cells)
         if outcome.go:
             return None
+        if outcome.by == "syntax":
+            # Python's error, as a kernel would send it: the model fixes the code, and nobody is asked.
+            done = "written" if name == "write_file" else "run"
+            return {"status": "refused", "error": f"not {done}: {outcome.reason}. Fix the code, and call {name} again."}
         if outcome.by == "analyst":
             return {"status": "refused", "reason": f"The analyst did not run it. {outcome.finding.reasons()}."}
         return {"status": "refused", "reason": f"held back by the review guard: {outcome.reason}. Do it another way, or finish with what you have."}

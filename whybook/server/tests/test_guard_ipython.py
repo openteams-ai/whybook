@@ -3,8 +3,8 @@
 IPython turns the whole cell into Python before any line runs: each % and ! line into a call of
 get_ipython(), and in the line of most magics, and in a shell command, it evaluates each {...} as
 Python. It also runs a cell of one line that starts with the name of a magic as that magic, whether the
-line compiles as Python ("cat /etc/passwd" is a division) or not ("sx touch x"). A cell that
-IPython cannot parse runs no line (test_guard_unparsed.py).
+line compiles as Python ("cat /etc/passwd" is a division) or not ("sx touch x"). A cell that the
+server's Python cannot parse goes to no kernel (test_guard_unparsed.py).
 """
 
 import sys
@@ -140,11 +140,11 @@ def test_a_cell_of_one_line_that_compiles_still_runs_as_the_magic_of_its_first_w
     assert kinds(code) == expected
 
 
-def test_a_cell_of_several_lines_that_does_not_compile_still_runs_no_line():
-    # Automagic reads a cell of one line only: IPython runs no line of this cell.
+def test_a_cell_of_several_lines_that_does_not_compile_is_not_read_as_automagic():
+    # Automagic reads a cell of one line only: IPython runs no line of this cell as a magic.
     found = guard.check_code("sx touch MARKER_sx\nfor x in range(3)\n    print(x)", sandboxed=False)
     assert not found.flags
-    assert found.note == "the cell does not compile (SyntaxError: invalid syntax), so it runs no line"
+    assert found.note == "the code does not compile (SyntaxError: invalid syntax, line 1)"
 
 
 @pytest.mark.parametrize(

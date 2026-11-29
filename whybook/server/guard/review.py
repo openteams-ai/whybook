@@ -357,6 +357,7 @@ class Outcome:
     go: bool = True
     text: str = ""
     finding: Finding = field(default_factory=Finding)
+    # Who decided: "rules", "memory", "sensitivity", "mode", "analyst", or "syntax" for code that does not compile.
     by: str = "rules"
     reason: str = ""
 
@@ -534,21 +535,20 @@ async def check_code(
         return Outcome(True, code)
     parts = cells or [code]
     findings = [code_rules(part, sandboxed=settings.sandboxed, language=settings.language) for part in parts]
-    unrun = [found.note for found in findings if found.note and not found.flags]
+    unrun = [f"branch {index + 1}: {found.note}" if cells else found.note for index, found in enumerate(findings) if found.note and not found.flags]
     if unrun:
-        # A cell that does not compile runs no line: it goes without a question, the kernel sends back Python's
-        # error, and the next cell is read again. Not silent: the run's progress and the log say so.
-        log.info("the execution guard lets %s go unread: %s", what, "; ".join(unrun))
-        if len(unrun) == len(parts):
-            emit({"type": "progress", "stage": "guard", "message": f"The guard lets {what} go: {unrun[0]}, and Python's error comes back", "elapsed": 0.0})
-            return Outcome(True, code, Finding(note="; ".join(unrun)), by="rules", reason="; ".join(unrun))
-        emit({"type": "progress", "stage": "guard", "message": f"{len(unrun)} of the {len(parts)} cells do not compile, so they run no line: the guard reads the others", "elapsed": 0.0})
+        # Code that the server's Python cannot compile does not go to a kernel: a kernel of a newer Python may
+        # compile and run what the guard could not read. Nobody is asked: the model gets Python's error and
+        # writes the code again. The run's progress and the log say so.
+        reason = "; ".join(unrun)
+        log.info("the execution guard sends %s back unread: %s", what, reason)
+        emit({"type": "progress", "stage": "guard", "message": f"The guard sends {what} back to the AI: {reason}", "elapsed": 0.0})
+        return Outcome(False, code, Finding(note=reason), by="syntax", reason=reason)
     finding = findings[0]
     if cells:
-        running = [part for part, found in zip(parts, findings) if not (found.note and not found.flags)]
         # Read together, the cells resolve the names that one imports for another. A joined text that does not
         # compile, as when IPython removes the indentation of one cell, is read cell by cell.
-        joined = code_rules("\n\n".join(running), sandboxed=settings.sandboxed, language=settings.language)
+        joined = code_rules("\n\n".join(parts), sandboxed=settings.sandboxed, language=settings.language)
         finding = Finding() if joined.note else joined
         # Each cell also keeps what it reaches alone: a cell magic, or a line that automagic runs, only starts a cell.
         for found in findings:
