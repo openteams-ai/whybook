@@ -21,37 +21,40 @@ interface IExecuted {
  * tab of that file (jupyterlab-contrib/jupyterlab-unfold#70). JupyterLab
  * writes the path of the current document there, a Whybook view's too, so
  * each reload opens the notebook of the current Whybook view a second time,
- * in JupyterLab's notebook view, and the URL's route then shows that tab in
- * place of the view.
+ * in JupyterLab's notebook view, in front. On JupyterLab 4.6 the URL's route
+ * then shows a notebook view of the file again, and 4.7 runs no route for a
+ * file that the layout restored.
  *
- * This closes that second tab and shows the Whybook view again. When the
- * layout that the page restores had the file open in the notebook view too,
- * the reload opens a second notebook view beside it, and that one closes.
- * Drop this when jupyterlab-unfold opens the file with `openOrReveal`.
+ * This closes each tab of the file that opens after the restore without the
+ * analyst asking for it, and shows the tab that the layout made current
+ * again. Drop this when jupyterlab-unfold leaves the file of the URL to
+ * JupyterLab and Whybook needs JupyterLab 4.7.
  */
 export function closeReloadCopy(
   app: JupyterFrontEnd,
-  factory: string,
   findView: (path: string) => Widget | undefined,
   treePath: string = PageConfig.getOption('treePath')
 ): void {
   if (!treePath) {
     return;
   }
-  // The layout restorer opens each widget it restores with its factory, and
-  // the URL's route opens the file with none.
-  let otherView = false;
-  let routed: Promise<unknown> | null = null;
-  let noticeRoute: () => void = () => undefined;
+  // The layout restorer and the analyst open a tab of the file with a
+  // factory, and the URL's route of JupyterLab 4.6 with none.
+  let asked = 0;
+  const routes: Promise<unknown>[] = [];
+  let routed = (result: Promise<unknown>) => void routes.push(result);
   const watch = (_: unknown, executed: IExecuted) => {
     if (executed.id !== 'docmanager:open' || executed.args.path !== treePath) {
       return;
     }
-    if (!executed.args.factory) {
-      routed = routed ?? executed.result;
-      noticeRoute();
-    } else if (executed.args.factory !== factory) {
-      otherView = true;
+    if (executed.args.factory) {
+      asked += 1;
+      const done = () => {
+        asked -= 1;
+      };
+      executed.result.then(done, done);
+    } else {
+      routed(executed.result);
     }
   };
   // The registry's own type of its arguments is looser than this one.
@@ -61,65 +64,46 @@ export function closeReloadCopy(
   };
   signal.connect(watch);
   void app.restored
-    .then(async () => {
-      // The widget that the layout made current, before the route's copy.
-      const shown = app.shell.currentWidget;
-      if (!routed) {
-        await new Promise<void>(resolve => {
-          noticeRoute = resolve;
-          window.setTimeout(resolve, ROUTE_WAIT);
-        });
-      }
-      signal.disconnect(watch);
+    .then(() => {
       const view = findView(treePath);
-      if (!routed || !view) {
+      // The tab that the layout made current, and the tabs that it restored.
+      const shown = app.shell.currentWidget;
+      const restored = new Set(app.shell.widgets('main'));
+      if (!view || !shown) {
+        signal.disconnect(watch);
         return;
       }
-      const opened = await routed;
-      if (
-        !(opened instanceof DocumentWidget) ||
-        opened === view ||
-        opened.context.path !== treePath
-      ) {
-        return;
-      }
-      // The widget that already shows what the reload opened: the Whybook
-      // view, or a notebook view that the layout restored.
-      const twin = otherView
-        ? Array.from(app.shell.widgets('main')).find(
-            widget =>
-              widget !== opened &&
-              widget instanceof DocumentWidget &&
-              widget.context.path === treePath &&
-              widget.constructor === opened.constructor
-          )
-        : view;
-      if (twin) {
-        // The widget that was current shows at once. The copy closes once its
-        // cells are drawn: JupyterLab's notebook keeps drawing them while the
-        // browser is idle, and throws when it has closed in the meantime.
-        app.shell.activateById(
-          shown && shown !== opened && !shown.isDisposed ? shown.id : view.id
-        );
-        await opened.revealed;
-        const started = Date.now();
-        const drawn = () =>
-          (
-            (opened.content as { widgets?: { isPlaceholder(): boolean }[] })
-              .widgets ?? []
-          ).every(cell => !cell.isPlaceholder());
-        const close = () => {
-          if (opened.isDisposed) {
-            return;
-          }
-          if (drawn() || Date.now() - started > COPY_WAIT) {
-            window.setTimeout(() => opened.close(), 500);
-          } else {
-            window.setTimeout(close, 250);
-          }
-        };
-        close();
-      }
+      const closing = new Set<Widget>();
+      const isCopy = (widget: unknown): widget is DocumentWidget =>
+        widget instanceof DocumentWidget &&
+        widget.context.path === treePath &&
+        !restored.has(widget);
+      const settle = (widget: unknown) => {
+        if (!shown.isDisposed && app.shell.currentWidget !== shown) {
+          app.shell.activateById(shown.id);
+        }
+        if (isCopy(widget) && !closing.has(widget)) {
+          closing.add(widget);
+          void closeWhenDrawn(widget);
+        }
+      };
+      // jupyterlab-unfold opens the copy with the document manager, with no
+      // command, and the shell makes it current.
+      const changed = (_: unknown, args: { newValue: Widget | null }) => {
+        const widget = args.newValue;
+        if (asked === 0 && isCopy(widget)) {
+          // The shell is still adding the copy.
+          window.setTimeout(() => settle(widget), 0);
+        }
+      };
+      const current = app.shell.currentChanged;
+      current?.connect(changed);
+      routed = result => void result.then(settle, () => undefined);
+      routes.forEach(routed);
+      window.setTimeout(() => {
+        signal.disconnect(watch);
+        current?.disconnect(changed);
+      }, ROUTE_WAIT);
     })
     .catch(reason => {
       signal.disconnect(watch);
@@ -128,4 +112,30 @@ export function closeReloadCopy(
         reason
       );
     });
+}
+
+/**
+ * Close the copy once its cells are drawn: JupyterLab's notebook keeps drawing
+ * them while the browser is idle, and throws when it has closed in the
+ * meantime.
+ */
+async function closeWhenDrawn(copy: DocumentWidget): Promise<void> {
+  await copy.revealed;
+  const started = Date.now();
+  const drawn = () =>
+    (
+      (copy.content as { widgets?: { isPlaceholder(): boolean }[] }).widgets ??
+      []
+    ).every(cell => !cell.isPlaceholder());
+  const close = () => {
+    if (copy.isDisposed) {
+      return;
+    }
+    if (drawn() || Date.now() - started > COPY_WAIT) {
+      window.setTimeout(() => copy.close(), 500);
+    } else {
+      window.setTimeout(close, 250);
+    }
+  };
+  close();
 }

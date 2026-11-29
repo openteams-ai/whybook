@@ -277,7 +277,8 @@ test('the menu of the head of Variables explored changes the order, with a check
     node.scrollTop = node.scrollHeight;
   });
   await expect.poll(async () => (await scrolled(list)).top).toBeGreaterThan(0);
-  await menu.getByRole('menuitem', { name: 'By name' }).click();
+  // JupyterLab 4.7 gives the unchecked item the role menuitemcheckbox.
+  await menu.getByText('By name', { exact: true }).click();
   await expect(menu).toBeHidden();
   await expect.poll(names).toEqual([...AUTO].sort());
   await expect.poll(async () => (await scrolled(list)).top).toBe(0);

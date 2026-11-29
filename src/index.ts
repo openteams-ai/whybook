@@ -305,7 +305,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
     }
     // A reload opened the notebook of the current view a second time, in
     // JupyterLab's notebook view, from the path that the page's URL keeps.
-    closeReloadCopy(app, FACTORY, path =>
+    closeReloadCopy(app, path =>
       tracker.find(widget => widget.context.path === path)
     );
 

@@ -1,7 +1,8 @@
 const jestJupyterLab = require('@jupyterlab/testutils/lib/jest-config');
 
 // JupyterLab's own list, with @jupyterlab/: the tests of the view model load
-// @jupyterlab/notebook, whose widgets load the web components.
+// @jupyterlab/notebook, whose widgets load the web components. In JupyterLab
+// 4.7, @jupyterlab/apputils imports htmlparser2 and the packages it loads.
 const esModules = [
   '@codemirror',
   '@marijn',
@@ -11,7 +12,13 @@ const esModules = [
   '@jupyter/ydoc',
   '@jupyterlab/',
   'color',
+  'dom-serializer',
+  'domelementtype',
+  'domhandler',
+  'domutils',
+  'entities',
   'exenv-es6',
+  'htmlparser2',
   'lib0',
   'marked',
   'nanoid',
@@ -33,5 +40,9 @@ module.exports = {
   ],
   coverageReporters: ['lcov', 'text'],
   testRegex: 'src/.*/.*.spec.ts[x]?$',
-  transformIgnorePatterns: [`/node_modules/(?!${esModules}).+`]
+  // The innermost package of the path decides, as in JupyterLab 4.7: a
+  // listed package is installed inside an unlisted one too.
+  transformIgnorePatterns: [
+    `/node_modules/(?!${esModules})(?:@[^/]+/)?[^/]+(?!.*/node_modules/)`
+  ]
 };

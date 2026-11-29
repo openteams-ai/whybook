@@ -128,12 +128,11 @@ describe('the layout menu button', () => {
     for (const item of items()) {
       expect(item.querySelector('.lm-Menu-itemIcon svg')).not.toBeNull();
     }
-    expect(items().map(item => item.getAttribute('role'))).toEqual([
-      'menuitemcheckbox',
-      'menuitem',
-      'menuitem'
-    ]);
-    expect(items()[0].getAttribute('aria-checked')).toBe('true');
+    // Lumino 2.10 gives the role menuitemcheckbox to the unchecked items too.
+    expect(items()[0].getAttribute('role')).toBe('menuitemcheckbox');
+    expect(
+      items().map(item => item.getAttribute('aria-checked') === 'true')
+    ).toEqual([true, false, false]);
     expect(
       items()[0].querySelector('.lm-Menu-itemShortcut svg')
     ).not.toBeNull();

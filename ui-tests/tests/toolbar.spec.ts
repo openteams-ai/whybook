@@ -360,10 +360,10 @@ async function settledState(
 async function menuWidths(
   page: IJupyterLabPageFixture
 ): Promise<Record<string, number>> {
+  // A background tab has no lm-mod-hidden class in JupyterLab 4.7.
   const opener = page
-    .locator(
-      '.jp-MainAreaWidget:not(.lm-mod-hidden) .jp-Toolbar-responsive-opener'
-    )
+    .locator('.jp-MainAreaWidget .jp-Toolbar-responsive-opener')
+    .filter({ visible: true })
     .first();
   if (!(await opener.isVisible())) {
     return {};
