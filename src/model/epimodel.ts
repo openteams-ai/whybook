@@ -370,6 +370,12 @@ export class EpiSettings {
    */
   guard: IGuardSettings = { ...DEFAULT_GUARD };
   /**
+   * What the view runs in a sandboxed kernel keeps its outputs untrusted, in
+   * the notebook and in a preview, so that their scripts do not run in the
+   * page (design iteration 1.149): off unless the analyst turns it on.
+   */
+  untrustedSandboxOutputs = false;
+  /**
    * JupyterLab's editor options for notebook cells, from its notebook
    * settings: the view's editors follow them, line numbers included.
    */
@@ -516,6 +522,7 @@ export class EpiSettings {
         | 'exploredOrder'
         | 'cellEditors'
         | 'guard'
+        | 'untrustedSandboxOutputs'
       >
     >
   ): void {
@@ -872,6 +879,11 @@ export interface IPreview extends IProgress {
   meta?: Partial<IEpiCellMeta>;
   /** Starts an answer held at the notebook's cap. */
   start?: () => Promise<void>;
+  /**
+   * Whether its outputs draw as trusted, as the kernel that ran its code
+   * allowed then (EpiModel.trustsOutputs); trusted when it is not set.
+   */
+  trusted?: boolean;
 }
 
 /**
@@ -981,7 +993,8 @@ export class EpiModel implements IDisposable {
       rendermime: this.rendermime,
       capacity: this._capacity(),
       // The first figure a cell draws has the hooks' additions too.
-      prepare: () => this.plotHooks.ready()
+      prepare: () => this.plotHooks.ready(),
+      trustOutputs: () => this.trustsOutputs
     });
     this.tableNotes = new TableNotes({
       api: this.api,
@@ -1148,6 +1161,15 @@ export class EpiModel implements IDisposable {
     const name = this._kernelName();
     return !!this._kernelChoices().find(choice => choice.name === name)
       ?.sandboxed;
+  }
+
+  /**
+   * Whether what the view runs now trusts its outputs, so that their scripts
+   * run in the page: not in a sandboxed kernel while the setting
+   * untrustedSandboxOutputs is on (design iteration 1.149).
+   */
+  get trustsOutputs(): boolean {
+    return !(this.settings.untrustedSandboxOutputs && this.sandboxed);
   }
 
   /**
@@ -8987,6 +9009,8 @@ export class EpiModel implements IDisposable {
         preview.started = Date.now();
         this._emit();
       }
+      // Kept with the outputs, so that a later change of kernel cannot trust them.
+      preview.trusted = this.trustsOutputs;
       const execution = await this.bridge.execute(preview.code);
       preview.outputs = execution.outputs;
       preview.error = execution.error;

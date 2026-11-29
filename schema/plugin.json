@@ -400,6 +400,12 @@
       "type": "string",
       "default": ""
     },
+    "untrustedSandboxOutputs": {
+      "title": "Untrusted outputs of a sandboxed kernel",
+      "description": "Outputs of cells that Whybook runs in a sandboxed kernel stay untrusted, so their scripts do not run. A Plotly chart or a widget shows as its picture or text; JupyterLab's notebook view still trusts what it runs.",
+      "type": "boolean",
+      "default": false
+    },
     "zeroDataRetention": {
       "title": "Zero data retention (OpenRouter)",
       "description": "Requests through OpenRouter go only to providers that keep neither the prompt nor the answer, or that keep them only to detect abuse while Allow Safety Retention is on. A model with no such provider cannot answer.",

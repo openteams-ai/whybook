@@ -41,7 +41,8 @@ describe('readSettings', () => {
       rankingPrompt: 'next',
       findDefaults: true,
       exploredOrder: 'auto',
-      guard: DEFAULT_GUARD
+      guard: DEFAULT_GUARD,
+      untrustedSandboxOutputs: false
     });
   });
 

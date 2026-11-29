@@ -69,6 +69,7 @@ export class JobManager implements IDisposable {
     this._sessionContext = options.sessionContext;
     this._rendermime = options.rendermime;
     this._prepare = options.prepare ?? null;
+    this._trustOutputs = options.trustOutputs ?? (() => true);
     this._capacity = options.capacity ?? 8;
     this._sessionContext.kernelChanged.connect(this._onKernelChanged, this);
     this._sessionContext.statusChanged.connect((_, status) => {
@@ -297,9 +298,10 @@ export class JobManager implements IDisposable {
     });
     // The saved outputs are cleared first, or the trust runs their scripts.
     cell.outputs.clear();
-    // Running a cell trusts its outputs, as it does in the notebook: widgets
-    // and charts with scripts draw only for trusted outputs.
-    cell.trusted = true;
+    // Running a cell trusts its outputs, as it does in the notebook, unless
+    // the view keeps them untrusted: widgets and charts with scripts draw
+    // only for trusted outputs.
+    cell.trusted = this._trustOutputs();
     try {
       const future = connection.requestExecute(
         { code: cell.sharedModel.getSource(), stop_on_error: stopOnError },
@@ -486,6 +488,7 @@ export class JobManager implements IDisposable {
   private _sessionContext: ISessionContext;
   private _rendermime: IRenderMimeRegistry;
   private _prepare: (() => Promise<unknown>) | null;
+  private _trustOutputs: () => boolean;
   private _jobs = new Map<string, IJob>();
   private _slots: {
     connection: Kernel.IKernelConnection;
@@ -511,5 +514,10 @@ export namespace JobManager {
     capacity?: number;
     /** Awaited before each cell runs; it must not reject. */
     prepare?: () => Promise<unknown>;
+    /**
+     * Whether a cell that runs trusts its outputs, so that their scripts run
+     * in the page; read at each run. Without it, every run trusts them.
+     */
+    trustOutputs?: () => boolean;
   }
 }

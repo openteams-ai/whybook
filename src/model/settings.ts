@@ -55,6 +55,7 @@ interface IPluginSettings {
   guardExecutionModel?: unknown;
   guardRemoteReview?: unknown;
   privacyPolicy?: unknown;
+  untrustedSandboxOutputs?: unknown;
 }
 
 /**
@@ -117,7 +118,9 @@ export function readSettings(
     findDefaults: all.findDefaults !== false,
     exploredOrder: exploredOrder(all.exploredOrder).id,
     // Ask, with both guards and the rules alone, unless the analyst chose otherwise.
-    guard: readGuard(all)
+    guard: readGuard(all),
+    // Off, unless the analyst turns it on.
+    untrustedSandboxOutputs: all.untrustedSandboxOutputs === true
   };
 }
 

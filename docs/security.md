@@ -89,6 +89,8 @@ The folder's `.git` is read-only in the sandbox: a cell can read the repository,
 
 An agent of a notebook in the sandbox keeps its work there. When it needs another language, as for "Would I get the same results in R?", it takes the sandboxed kernel of that language. Where the language has none, Whybook asks you before a kernel starts outside the sandbox; `python -m whybook.sandbox <kernel name>` makes the sandboxed copy that avoids the question.
 
+The sandbox bounds the kernel's process. An output of a cell is drawn in the page, and its scripts run there with your Jupyter session, as in any notebook; [jupyterlab/jupyterlab#20569](https://github.com/jupyterlab/jupyterlab/issues/20569) proposes to isolate them. The setting "Untrusted outputs of a sandboxed kernel" draws the outputs of a sandboxed kernel without their scripts, so that a Plotly chart or a widget shows as its picture or its text.
+
 ## Report a security problem
 
 Report a security problem privately, never in a public issue, as [the security policy](https://github.com/openteams-ai/whybook/blob/main/.github/SECURITY.md) describes.

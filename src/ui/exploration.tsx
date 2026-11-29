@@ -799,6 +799,7 @@ function PreviewPane(props: {
         outputs={preview.outputs}
         rendermime={model.rendermime}
         width={room}
+        trusted={preview.trusted ?? true}
       />
       {preview.status === 'done' && (
         <div className="jp-Epi-preview-actions">

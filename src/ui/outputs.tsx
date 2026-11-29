@@ -602,12 +602,14 @@ function FullOutputBody(props: {
 }
 
 /**
- * Plain nbformat outputs, as a preview holds them.
+ * Plain nbformat outputs, as a preview holds them. Untrusted, they draw
+ * without their scripts.
  */
 export function PlainOutputs(props: {
   outputs: nbformat.IOutput[];
   rendermime: IRenderMimeRegistry;
   width: number;
+  trusted: boolean;
 }): JSX.Element {
   return (
     <div className="jp-Epi-plain-outputs">
@@ -631,7 +633,7 @@ export function PlainOutputs(props: {
           // A stream or an error has none.
           metadata:
             (output.metadata as nbformat.OutputMetadata | undefined) ?? {},
-          trusted: true
+          trusted: props.trusted
         };
         return (
           <FullOutput
