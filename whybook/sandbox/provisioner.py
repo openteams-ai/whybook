@@ -159,6 +159,24 @@ def make_private_folder() -> Path:
     )
 
 
+def clear_connection_file(path: Path) -> None:
+    """Removes the connection file at `path` in a private folder, or a link or a FIFO that the kernel left there.
+
+    os.unlink removes a link without following it. At a restart jupyter_client
+    puts the target of a link there into the kernel's command, and opens a
+    FIFO there on the server's event loop.
+    """
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        raise SandboxUnavailable(
+            f"The sandboxed kernel cannot start: {path} cannot be removed to write its connection file again "
+            f"({error.strerror})."
+        ) from error
+
+
 class SandboxProvisioner(LocalProvisioner):
     """Runs the kernelspec's command under bubblewrap on Linux and under Seatbelt on macOS.
 
@@ -234,13 +252,16 @@ class SandboxProvisioner(LocalProvisioner):
             km.cache_ports = False
             km.connection_file = str(private / "kernel.json")
             km.ip = str(private / "k")
+        # Where the kernel sees the private folder: at a short path under bubblewrap.
+        inside = backend.PRIVATE_INSIDE or private
+        if inside != private:
+            # jupyter_client then writes kernel.json again from what it holds.
+            clear_connection_file(private / "kernel.json")
         kwargs = await super().pre_launch(**kwargs)
         cmd: list[str] = kwargs["cmd"]
         server_env: dict[str, str] = kwargs.get("env") or {}
         # The sandbox has a PATH of its own, so the command starts from its full path.
         executable = cmd[0] = self._executable(cmd[0], server_env)
-        # Where the kernel sees the private folder: at a short path under bubblewrap.
-        inside = backend.PRIVATE_INSIDE or private
 
         cache = Path(self.cache_dir).expanduser()
         (cache / "matplotlib").mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -300,16 +321,32 @@ class SandboxProvisioner(LocalProvisioner):
         host, for the Jupyter server and any other client outside the sandbox.
         A Unix socket is found by its file, so the kernel's socket at
         /run/kernel/k-1 is the server's at <private folder>/k-1.
+
+        The kernel can write any file in the private folder. So its own file
+        comes from the connection information that the kernel manager holds,
+        and is written in the folder above, which the sandbox does not mount,
+        then renamed into place: a rename replaces a link or a FIFO that the
+        kernel left there, and does not follow or open it.
         """
-        host = private / "kernel.json"
-        info = json.loads(host.read_text())
+        info = dict(self.connection_info)
+        key = info.get("key", b"")
+        info["key"] = key.decode() if isinstance(key, bytes) else key
         info["ip"] = str(inside / Path(info["ip"]).name)
         own = private / INSIDE_CONNECTION_FILE
-        descriptor = os.open(own, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(descriptor, "w") as file:
-            json.dump(info, file, indent=2)
+        descriptor, written = tempfile.mkstemp(prefix=f".{private.name}-", suffix=".json", dir=private.parent)
+        try:
+            with os.fdopen(descriptor, "w") as file:
+                json.dump(info, file, indent=2)
+            os.replace(written, own)
+        except OSError as error:
+            raise SandboxUnavailable(
+                f"The sandboxed kernel cannot start: its connection file cannot be written at {own} ({error.strerror})."
+            ) from error
+        finally:
+            Path(written).unlink(missing_ok=True)
+        host = str(private / "kernel.json")
         seen = str(inside / INSIDE_CONNECTION_FILE)
-        return [arg.replace(os.path.realpath(host), seen).replace(str(host), seen) for arg in cmd]
+        return [arg.replace(host, seen) for arg in cmd]
 
     def _executable(self, command: str, server_env: dict[str, str]) -> str:
         """The full path of the kernel's command, found on the server's PATH when the kernelspec names it alone."""

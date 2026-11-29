@@ -52,6 +52,22 @@ def find(configured: str) -> str:
     return found
 
 
+def folders_between(path: Path, writable: list[Path]) -> list[Path]:
+    """The folders strictly between `path` and the nearest writable folder that holds it, parents first.
+
+    Each is bound onto itself before `path`'s read-only bind: a mount point
+    cannot be renamed, so the kernel cannot move `path` away and put files of
+    its own where the provisioner, outside the sandbox, runs the kernelspec's
+    command. pixi keeps an environment two folders deep in a project's folder,
+    in .pixi/envs/default.
+    """
+    roots = [root for root in writable if root != path and is_within(path, root)]
+    if not roots:
+        return []
+    root = max(roots, key=lambda item: len(item.parts))
+    return [folder for folder in reversed(path.parents) if root in folder.parents]
+
+
 def command(bwrap: str, policy: Policy) -> list[str]:
     """The bubblewrap arguments that go before the kernel's own command."""
     argv = [bwrap, "--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL"]
@@ -79,7 +95,14 @@ def command(bwrap: str, policy: Policy) -> list[str]:
     if policy.private_inside is not None:
         read_write = [path for path in read_write if resolved(path) != resolved(policy.private)]
     binds = plan_binds(read_write, policy.read_only, tuple(system))
+    writable = [path for path, mode in binds if mode == "rw"]
+    pinned: set[Path] = set()
     for path, mode in binds:
+        if mode == "ro":
+            for folder in folders_between(path, writable):
+                if folder not in pinned:
+                    argv += ["--bind", str(folder), str(folder)]
+                    pinned.add(folder)
         argv += ["--bind" if mode == "rw" else "--ro-bind", str(path), str(path)]
     if policy.private_inside is not None:
         argv += ["--bind", str(policy.private), str(policy.private_inside)]
