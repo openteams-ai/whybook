@@ -209,6 +209,10 @@ export function newNotebookPath(
   first: string,
   requested: string
 ): { path: string } | { error: string } {
+  // The name goes into the first line of each module that the agent writes.
+  if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(requested)) {
+    return { error: 'the name must have no line break or control character' };
+  }
   const name = requested.trim();
   if (!name.endsWith('.ipynb') || name === '.ipynb') {
     return { error: 'the name must end in .ipynb' };

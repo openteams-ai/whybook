@@ -687,6 +687,59 @@ export function stepNotes(
   return notes;
 }
 
+/** The arguments of the agent's tools that the view reads as text. */
+const TEXT_ARGUMENTS = [
+  'code',
+  'path',
+  'content',
+  'notebook',
+  'kernel',
+  'name',
+  'fix',
+  'title',
+  'why'
+];
+
+/** The text arguments that name a file, a notebook or a kernel. */
+const NAME_ARGUMENTS = ['path', 'notebook', 'kernel', 'name'];
+
+/** An argument that the view reads as text: a string, or none. */
+function isText(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === 'string';
+}
+
+/**
+ * Why the view refuses a tool call for its arguments, or null. The server's
+ * guard reads an argument's text only when it is a string, and a name as it
+ * comes: each argument that the view reads as text, the code of each branch
+ * too, is a string when given, and a name has no space at either end.
+ */
+export function toolArgumentsError(input: unknown): string | null {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return 'the arguments must be an object';
+  }
+  const args = input as Record<string, unknown>;
+  for (const key of TEXT_ARGUMENTS) {
+    if (!isText(args[key])) {
+      return `${key} must be a string`;
+    }
+  }
+  const branches = Array.isArray(args.branches) ? args.branches : [];
+  for (const branch of branches) {
+    const code = (branch as { code?: unknown } | null)?.code;
+    if (!isText(code)) {
+      return 'the code of each branch must be a string';
+    }
+  }
+  for (const key of NAME_ARGUMENTS) {
+    const value = args[key];
+    if (typeof value === 'string' && value !== value.trim()) {
+      return `${key} must have no space or line break at either end`;
+    }
+  }
+  return null;
+}
+
 /**
  * Where a module that the agent asks to write goes: a path from the server's
  * root, inside the notebook's folder, or why not. Each part of the path is a
@@ -711,7 +764,8 @@ export function agentFilePath(
   }
   const file = parts[parts.length - 1] ?? '';
   const extension = language === 'R' ? '.R' : '.py';
-  if (!file.endsWith(extension)) {
+  // The whole path, as the server's guard reads it: helpers.py/ is no module.
+  if (!name.endsWith(extension)) {
     return {
       error:
         language === 'R'
@@ -750,7 +804,9 @@ export function markedFile(
     ? lines.slice(1).join('\n')
     : content;
   const by = model ? `Whybook's agent, ${model}` : "Whybook's agent";
-  return `${AI_FILE_MARK} (${by}) for ${notebook} on ${at.slice(0, 10)}.\n${body}`;
+  const mark = `${AI_FILE_MARK} (${by}) for ${notebook} on ${at.slice(0, 10)}.`;
+  // A line break in a name would end the comment, and the rest would run.
+  return `${mark.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ')}\n${body}`;
 }
 
 /** "1 cell", "3 cells". */

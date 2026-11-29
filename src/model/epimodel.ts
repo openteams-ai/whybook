@@ -140,7 +140,8 @@ import {
   FILE_CHARS,
   markedFile,
   runCap,
-  stepType
+  stepType,
+  toolArgumentsError
 } from './agent';
 import type {
   IComparedCell,
@@ -7170,6 +7171,11 @@ export class EpiModel implements IDisposable {
     event: IAgentToolEvent
   ): Promise<Record<string, unknown>> {
     const input = event.input;
+    // The view runs and writes only the text that the server's guard read.
+    const invalid = toolArgumentsError(input);
+    if (invalid) {
+      return { status: 'refused', reason: invalid };
+    }
     if (event.name === 'new_notebook') {
       return this._agentNotebook(run, question, event);
     }

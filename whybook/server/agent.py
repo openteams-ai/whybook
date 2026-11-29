@@ -29,6 +29,12 @@ of finish loses any markup of a tool call that the model left in its text,
 and a parameter that the markup holds fills the argument the call left out
 (``finish_arguments``).
 
+The server also refuses a tool call that the view would read as other text
+than the guard reads (``malformed``): an argument that breaks the tool's
+schema, such as code as a list, a name with white space at either end or
+with a control or format character, and a module whose path ends in neither
+.py nor .R.
+
 A cell of the run that fails stays failed until the agent fixes it in place,
 run_cell with ``fix``, which rewrites that cell and runs it again, or removes
 it with remove_cell (design iteration 1.103). The server notes each cell that
@@ -57,6 +63,7 @@ import posixpath
 import re
 import secrets
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Awaitable, Callable
 
@@ -793,6 +800,39 @@ def notebook_key(value: Any) -> str:
     return posixpath.basename(str(value or "").strip())
 
 
+# The arguments that name a file, a notebook, a kernel or a cell: the view trims them.
+NAMES = ("path", "notebook", "kernel", "name", "fix")
+# The characters that no name holds, by their Unicode category: Zl and Zp are U+2028 and U+2029 alone.
+HIDDEN = {"Cc": "a control character", "Cf": "a format character", "Zl": "a line separator", "Zp": "a paragraph separator"}
+
+
+def malformed(name: str, tool_input: Any) -> str | None:
+    """Why a tool call is refused before the guard reads it, or None for a call that the view runs as the guard reads it.
+
+    The view runs ``String()`` of a value, which turns a list of one string
+    into that string, and trims a name with JavaScript's ``trim()``, which
+    removes U+FEFF where Python's ``strip()`` keeps it. So the arguments must
+    match the tool's schema, a name must have no white space at either end and
+    no control or format character, and a module's path must end in .py or .R,
+    as the view asks. A name is not repaired: the agent sends it again.
+    """
+    problems = claude.matches(tool_input, TOOLS[name]["schema"], name)
+    if problems:
+        return f"{problems[0]}: send each argument as the schema of {name} gives it"
+    for key in NAMES:
+        value = tool_input.get(key)
+        if not isinstance(value, str):
+            continue
+        if value != value.strip():
+            return f"the {key} starts or ends with white space: send it again, trimmed"
+        hidden = next((char for char in value if unicodedata.category(char) in HIDDEN), None)
+        if hidden is not None:
+            return f"the {key} holds U+{ord(hidden):04X}, {HIDDEN[unicodedata.category(hidden)]}: send it again without that character"
+    if name == "write_file" and not tool_input["path"].endswith((".py", ".R")):
+        return "only a module: a path ending in .py, or in .R in a notebook with an R kernel"
+    return None
+
+
 def cited_labels(text: str, languages: dict[str, str]) -> set[tuple[str, str]]:
     """The cells that a text cites, by notebook and label: [7] and [7, 9] in the analyst's notebook, R [2] in the notebook that the run made with R."""
     by_language = {language.lower(): name for name, language in languages.items() if language}
@@ -982,6 +1022,9 @@ class Run:
                 return {"status": "refused", "error": refused}
             self.answer = tool_input
             return {"status": "ok"}
+        refused = malformed(name, tool_input) if name in TOOLS else None
+        if refused:
+            return {"status": "refused", "error": refused}
         # The failed cell that a fix or a removal acts on: it adds no cell.
         fixing: tuple[str, str] | None = None
         if name == "remove_cell" or (name == "run_cell" and tool_input.get("fix")):
@@ -1074,8 +1117,15 @@ class Run:
 
     async def guard_code(self, name: str, tool_input: dict[str, Any]) -> dict[str, Any] | None:
         """The execution guard on the code of a tool before the view runs it: None lets it run, else what the agent reads instead."""
-        if not self.guard_settings.checks_code:
+        if not self.guard_settings.checks_code or name not in ("run_cell", "explore", "write_file"):
             return None
+        # The guard reads code by its notebook's kernel, and a name that no notebook of the run has reads as the analyst's.
+        notebook = tool_input.get("notebook")
+        if notebook and notebook_key(notebook) not in self.languages:
+            return {
+                "status": "refused",
+                "error": f"no notebook {str(notebook)[:120]} in this run: leave out notebook to act in the analyst's notebook, or give the name that new_notebook gave",
+            }
         cells: list[str] | None = None
         if name == "run_cell":
             code, what = str(tool_input.get("code") or ""), "a cell"
@@ -1085,10 +1135,8 @@ class Run:
             cells = [str(branch.get("code") or "") for branch in branches if isinstance(branch, dict)]
             code = "\n\n".join(cells)
             what = "the branches of a cell"
-        elif name == "write_file" and str(tool_input.get("path") or "").lower().endswith((".py", ".r")):
-            code, what = str(tool_input.get("content") or ""), f"the file {str(tool_input.get('path'))[:120]}"
         else:
-            return None
+            code, what = str(tool_input.get("content") or ""), f"the file {str(tool_input.get('path'))[:120]}"
         if not code.strip():
             return None
         settings = dataclasses.replace(self.guard_settings, language=self.code_language(name, tool_input))
