@@ -16,6 +16,7 @@ import stat
 from typing import Any
 
 from . import agent
+from .guard import rules
 
 # A part of the path as agentFilePath in src/model/agent.ts takes it: a Python name.
 PART = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -62,6 +63,10 @@ def parts_of(name: Any) -> list[str]:
     stem = parts[-1][: -len(extension)]
     if not all(PART.fullmatch(part) for part in [*parts[:-1], stem]):
         raise AgentFileError("each part of the path must be a Python name: letters, digits and _", 400)
+    # A kernel that starts in the folder imports its modules first: pandas.py, json/__init__.py or sitecustomize.py would run in place of Python's.
+    module = parts[-2] if stem == "__init__" and len(parts) > 1 else stem
+    if extension == ".py" and rules.shadows(module):
+        raise AgentFileError(f"{module} is the name of a module that Python runs or imports, and a kernel that starts in this folder would run this file in its place: choose another name", 400)
     return parts
 
 

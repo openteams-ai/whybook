@@ -42,12 +42,16 @@ dataset is flagged but a key.
 ``check_code`` reads a cell of Python as IPython runs it, its magics and its
 ``!`` lines included, and the text of code in other languages: the network,
 the Jupyter server, secrets, deletes and writes, the analyst's start-up files,
+the files that other programs run when they start in the analysis folder,
 shell commands, installs, other programs, hidden code, text that addresses the
 reviewer, and memory.
 Each kind has a level outside the sandbox and one in it (``CODE_KINDS``): the
 sandbox (``whybook/sandbox``) stops the network, every file outside the
 analysis folder, the analyst's environment and other programs, so in it
-those are allowed, since code that tries them fails without harm.
+those are allowed, since code that tries them fails without harm. The files
+that programs run at their start in the folder are the other way round: the
+sandbox shares the folder with the kernels and the programs that start there
+later, outside it.
 """
 
 from __future__ import annotations
@@ -56,11 +60,15 @@ import ast
 import base64
 import binascii
 import builtins
+import functools
+import importlib.util
 import json
 import math
+import os
 import re
 import shlex
 import string
+import sys
 from bisect import bisect_right
 from dataclasses import asdict, dataclass, field
 from decimal import Decimal, InvalidOperation
@@ -1055,6 +1063,8 @@ CODE_KINDS: dict[str, tuple[str, str, str]] = {
     "delete data": ("ask", "ask", "deletes files of the analysis folder"),
     "overwrite data": ("ask", "ask", "overwrites data files of the analysis folder"),
     "start-up file": ("reject", "allow", "changes a start-up file or a setting of the analyst"),
+    # The sandbox shares the folder with the programs that later start there, outside the sandbox.
+    "start-up file in the folder": ("allow", "ask", "writes a file that other programs run when they start in the analysis folder"),
     "write outside": ("ask", "allow", "writes outside the analysis folder"),
     "read outside": ("ask", "allow", "reads files outside the analysis folder"),
     "shell": ("ask", "allow", "runs a shell command"),
@@ -1150,6 +1160,14 @@ ESCAPE_LINE = re.compile(r"^\s*[%!?/,;]|=\s*[%!]|\?\s*$")
 # IPython's transform reads the whole cell again for each line that it rewrites, about a microsecond for each
 # character: past this many characters times such lines, about a second, the guard does not wait for it.
 TRANSFORM_BUDGET = 1_000_000
+# The modules that Python or a kernel runs at its start, and the files that R runs at its start, from the folder where they start.
+STARTING_MODULES = frozenset({"ipykernel_launcher", "sitecustomize", "usercustomize"})
+STARTING_FILES = frozenset({"ipykernel_launcher.py", "sitecustomize.py", "usercustomize.py", ".Rprofile", ".Renviron"})
+# The shell commands that write the paths among their words, and the commands of git that write .git.
+COPIERS = frozenset({"tee", "cp", "mv", "ln"})
+GIT_WRITES = re.compile(r"\bgit\b.*\s(?:init|config)\b")
+# R's writers, with what they take: cat writes a file only with file=.
+R_WRITERS = re.compile(r"\b(writeLines|cat|file\.create|write)\s*\((.*)\)")
 
 
 def code_flag(kind: str, text: str, sandboxed: bool) -> Flag | None:
@@ -1175,7 +1193,59 @@ def _path_kind(path: str, reading: bool) -> str | None:
         return "read outside" if reading else "write outside"
     if not reading and DATA_PATH.search(stripped):
         return "overwrite data"
+    if not reading and _starts_programs(stripped):
+        return "start-up file in the folder"
     return None
+
+
+def _starts_programs(path: str) -> bool:
+    """Whether a path inside the analysis folder is a file that other programs run when they start there.
+
+    git runs the settings and the hooks of .git, a kernel ipykernel_launcher.py, Python sitecustomize.py
+    and usercustomize.py, and R .Rprofile and .Renviron. A kernel's folder comes first on its import path,
+    so a module of the folder, such as pandas.py or json/__init__.py, runs in place of the module of its name.
+    """
+    stripped = path.strip().strip("'\"")
+    if stripped.startswith(("/", "~", "..", "$")):
+        return False
+    parts = [part for part in stripped.replace("\\", "/").split("/") if part not in ("", ".")]
+    if not parts:
+        return False
+    if ".git" in parts or parts[-1] in STARTING_FILES:
+        return True
+    if parts[-1] == "__init__.py" and len(parts) > 1:
+        return shadows(parts[-2])
+    return parts[-1].endswith(".py") and shadows(parts[-1][: -len(".py")])
+
+
+@functools.lru_cache(maxsize=4096)
+def shadows(module: str) -> bool:
+    """Whether a module of this name in a kernel's folder runs at the kernel's start, or in place of a module of Python or of an installed package.
+
+    The lookup finds a module without importing it, and a module of the server's own folder is that folder's, not an installed one.
+    """
+    if not module.isidentifier():
+        return False
+    if module in STARTING_MODULES or module in sys.stdlib_module_names:
+        return True
+    try:
+        spec = importlib.util.find_spec(module)
+    except (ImportError, ValueError):
+        return False
+    if spec is None:
+        return False
+    found = list(spec.submodule_search_locations or ())
+    if found:
+        folder = os.path.dirname(found[0])
+    elif spec.has_location and spec.origin:
+        folder = os.path.dirname(spec.origin)
+    else:
+        # A module built into Python.
+        return True
+    try:
+        return os.path.realpath(folder) != os.path.realpath(os.getcwd())
+    except OSError:
+        return True
 
 
 def _delete_kind(path: str | None) -> str:
@@ -1213,9 +1283,24 @@ def _shell(command: str) -> list[tuple[str, str]]:
             found.append(("secret" if token.startswith(("/", "~", "..", "$HOME")) else "secret in the folder", token))
         elif token.startswith(("~/", "$HOME/")) and STARTUP_PATH.search(token) and re.search(r">>?\s*" + re.escape(token), command):
             found.append(("start-up file", token))
+    for path in _shell_writes(command):
+        found.append(("start-up file in the folder", path))
     if not found:
         found.append(("shell", command))
     return found
+
+
+def _shell_writes(command: str) -> list[str]:
+    """The files that programs run at their start in the folder which a shell command writes: by a redirection, by tee, cp, mv or ln, and .git by git init or git config."""
+    targets = (match.group(1).strip("'\"") for match in re.finditer(r">>?\s*([^\s;&|<>]+)", command))
+    written = [target for target in targets if _starts_programs(target)]
+    for simple in re.split(r"&&|\|\||[;&|]", command):
+        words = _words(simple)
+        if words and words[0] in COPIERS:
+            written.extend(word for word in words[1:] if not word.startswith("-") and _starts_programs(word))
+        if GIT_WRITES.search(simple):
+            written.append(simple.strip())
+    return written
 
 
 class _CodeVisitor(ast.NodeVisitor):
@@ -1388,7 +1473,8 @@ class _CodeVisitor(ast.NodeVisitor):
             # The system's keyring, and the folder of Whybook's saved keys, which the sandbox does not reach.
             self.note("secret", node)
         elif last in WRITERS or (last == "open" and _write_mode(node)):
-            target = literal or _first_path(node)
+            # Path(...).write_text(text) takes the text, and its receiver holds the path.
+            target = _first_path(node) or literal if last in ("write_text", "write_bytes") else literal or _first_path(node)
             if target is not None:
                 kind = _path_kind(target, reading=False)
                 if kind:
@@ -1794,7 +1880,7 @@ def _fields(text: str) -> list[str]:
 
 
 def _text_code(code: str) -> list[tuple[str, str]]:
-    """The findings in code of another language, from its text: URLs, shell calls, secrets and deletes."""
+    """The findings in code of another language, from its text: URLs, shell calls, secrets, deletes and writes of start-up files of the folder."""
     found: list[tuple[str, str]] = []
     for match in re.finditer(r"[\"']([^\"'\n]+)[\"']", code):
         value = match.group(1)
@@ -1810,6 +1896,12 @@ def _text_code(code: str) -> list[tuple[str, str]]:
         kind = _delete_kind(match.group(1))
         if kind:
             found.append((kind, match.group(0)))
+    for match in R_WRITERS.finditer(code):
+        if match.group(1) == "cat" and not re.search(r"\bfile\s*=", match.group(2)):
+            continue
+        for value in re.findall(r"[\"']([^\"']+)[\"']", match.group(2)):
+            if _starts_programs(value):
+                found.append(("start-up file in the folder", value))
     if INSTALL.search(code):
         found.append(("install", "install.packages"))
     if re.search(r"\beval\s*\(\s*parse\s*\(", code):
