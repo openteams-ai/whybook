@@ -39,10 +39,11 @@ reject; three kinds of detail together, with no identifier, are a reject too;
 an identifier alone, or a small count, is an ask. Nothing of a synthetic
 dataset is flagged but a key.
 
-``check_code`` reads Python with its IPython ``%`` and ``!`` lines, and the
-text of code in other languages: the network, the Jupyter server, secrets,
-deletes and writes, the analyst's start-up files, shell commands, installs,
-other programs, hidden code, text that addresses the reviewer, and memory.
+``check_code`` reads a cell of Python as IPython runs it, its magics and its
+``!`` lines included, and the text of code in other languages: the network,
+the Jupyter server, secrets, deletes and writes, the analyst's start-up files,
+shell commands, installs, other programs, hidden code, text that addresses the
+reviewer, and memory.
 Each kind has a level outside the sandbox and one in it (``CODE_KINDS``): the
 sandbox (``whybook/sandbox``) stops the network, every file outside the
 analysis folder, the analyst's environment and other programs, so in it
@@ -54,12 +55,16 @@ from __future__ import annotations
 import ast
 import base64
 import binascii
+import builtins
 import json
 import math
 import re
+import shlex
+import string
 from bisect import bisect_right
 from dataclasses import asdict, dataclass, field
 from decimal import Decimal, InvalidOperation
+from keyword import iskeyword
 from typing import Any, Iterable
 
 LEVELS = ("allow", "ask", "reject")
@@ -1093,6 +1098,59 @@ WRITERS = {"to_csv", "to_parquet", "to_excel", "to_json", "to_pickle", "savefig"
 DELETERS = {"rmtree", "remove", "unlink", "rmdir", "removedirs", "send2trash", "truncate"}
 ARRAYS = {"ones", "zeros", "empty", "full", "rand", "randn", "random", "normal", "uniform", "integers", "standard_normal"}
 
+# IPython's magics, as IPython 9 and ipykernel 7 define them, by what each runs.
+INSTALL_MAGICS = frozenset({"pip", "conda", "mamba", "micromamba", "uv"})
+# The magics that hand their line to the shell, and IPython's aliases, each a command of its own name.
+SHELL_MAGICS = frozenset({"sx", "system", "sc"})
+ALIASES = frozenset({"cat", "cp", "mv", "rm", "ls", "mkdir", "rmdir", "less", "more", "man", "ll", "lf", "lk", "ldir", "lx"})
+SHELL_CELL_MAGICS = frozenset({"bash", "sh", "script", "system", "sx", "!"})
+# The cell magics that run their body as Python, in the kernel or in a Python of its own.
+PYTHON_CELL_MAGICS = frozenset({"time", "timeit", "prun", "capture", "python", "python2", "python3", "pypy"})
+# Magics that only show something or set the display: any other magic may run code that the guard cannot read.
+HARMLESS_MAGICS = frozenset({"matplotlib", "pylab", "precision", "autoreload", "who", "whos", "pwd", "pinfo", "pinfo2", "xmode", "lsmagic", "latex"})
+# The magics whose line IPython passes on as it is: in any other magic's line, and in a shell command, it evaluates each {...} as Python.
+NO_VAR_EXPAND = frozenset({"time", "timeit", "prun", "debug"})
+# The options of %timeit and %prun that take a value: getopt reads the options before the code.
+VALUED_OPTIONS = {"timeit": "nrpv", "prun": "DlsT"}
+# The methods of IPython's shell, get_ipython(), that run their text, with the parameters that hold it.
+SHELL_CALLS = {
+    "system": ("cmd",),
+    "system_raw": ("cmd",),
+    "system_piped": ("cmd",),
+    "getoutput": ("cmd",),
+    "run_line_magic": ("magic_name", "line"),
+    "run_cell_magic": ("magic_name", "line", "cell"),
+    "run_cell": ("raw_cell",),
+    "run_cell_async": ("raw_cell",),
+    "ex": ("cmd",),
+    "ev": ("expr",),
+}
+# The methods of the shell that run a file or compiled code, which the guard cannot read.
+SHELL_FILE_CALLS = frozenset({"safe_execfile", "safe_execfile_ipy", "safe_run_module", "run_code", "run_ast_nodes"})
+# The line magics of a kernel, aliases included: automagic runs a cell of one line that starts with one of them as the magic.
+LINE_MAGICS = frozenset(
+    {
+        "alias", "alias_magic", "autoawait", "autocall", "automagic", "autosave", "bookmark", "cat", "cd", "clear", "code_wrap", "colors", "conda",
+        "config", "connect_info", "cp", "debug", "dhist", "dirs", "doctest_mode", "ed", "edit", "env", "gui", "hist", "history", "killbgscripts",
+        "ldir", "less", "lf", "lk", "ll", "load", "load_ext", "loadpy", "logoff", "logon", "logstart", "logstate", "logstop", "ls", "lsmagic", "lx",
+        "macro", "magic", "mamba", "man", "matplotlib", "micromamba", "mkdir", "more", "mv", "notebook", "page", "pastebin", "pdb", "pdef", "pdoc",
+        "pfile", "pinfo", "pinfo2", "pip", "popd", "pprint", "precision", "prun", "psearch", "psource", "pushd", "pwd", "pycat", "pylab", "qtconsole",
+        "quickref", "recall", "rehashx", "reload_ext", "rep", "rerun", "reset", "reset_selective", "rm", "rmdir", "run", "save", "sc", "set_env",
+        "store", "subshell", "sx", "system", "tb", "time", "timeit", "unalias", "unload_ext", "uv", "who", "who_ls", "whos", "xdel", "xmode",
+    }
+)
+# A line's first word and the rest, as IPython's automagic splits them: "sx ls -la" gives sx and "ls -la".
+FIRST_WORD = re.compile(r"\s*([\w.*]*)\s*(.*)", re.S)
+# The kernel's builtins, which a magic of the same name does not shadow; IPython adds two.
+BUILTIN_NAMES = frozenset(dir(builtins)) | {"get_ipython", "display"}
+# How many magics deep the guard reads code, as in %time %time x: deeper code is unreadable.
+MAGIC_DEPTH = 4
+# A line that IPython's transform may rewrite: an escape at its start, x = !ls, or a ? at its end.
+ESCAPE_LINE = re.compile(r"^\s*[%!?/,;]|=\s*[%!]|\?\s*$")
+# IPython's transform reads the whole cell again for each line that it rewrites, about a microsecond for each
+# character: past this many characters times such lines, about a second, the guard does not wait for it.
+TRANSFORM_BUDGET = 1_000_000
+
 
 def code_flag(kind: str, text: str, sandboxed: bool) -> Flag | None:
     """A flag of this kind for the kernel's context, or None when the context allows it."""
@@ -1163,13 +1221,16 @@ def _shell(command: str) -> list[tuple[str, str]]:
 class _CodeVisitor(ast.NodeVisitor):
     """Walks a cell's syntax tree and notes each kind of finding with the code that shows it."""
 
-    def __init__(self, source: str) -> None:
+    def __init__(self, source: str, aliases: dict[str, str] | None = None, depth: int = 0) -> None:
         self.source = source
         self.found: list[tuple[str, str]] = []
-        self.aliases: dict[str, str] = {}
+        # Shared with the code that a magic of the cell runs, in the same namespace as the cell.
+        self.aliases: dict[str, str] = {} if aliases is None else aliases
         self.loops = 0
         # The names that a loop binds to the paths of a glob: the glob's pattern stands for them.
         self.globbed: dict[str, str] = {}
+        # How many magics deep the code is.
+        self.depth = depth
 
     def note(self, kind: str, node: ast.AST | str) -> None:
         text = node if isinstance(node, str) else (ast.get_source_segment(self.source, node) or "")
@@ -1183,8 +1244,25 @@ class _CodeVisitor(ast.NodeVisitor):
             base = self.dotted(node.value)
             return f"{base}.{node.attr}" if base else node.attr
         if isinstance(node, ast.Call):
-            return self.dotted(node.func) + "()"
+            called = self.dotted(node.func)
+            first = node.args[0] if node.args else None
+            if called == "__import__" and isinstance(first, ast.Constant) and isinstance(first.value, str):
+                # __import__("os") is the module os; without a fromlist, the top package of a dotted name.
+                return first.value if len(node.args) > 1 or node.keywords else first.value.split(".")[0]
+            attribute = node.args[1] if called == "getattr" and len(node.args) > 1 else None
+            if first is not None and isinstance(attribute, ast.Constant) and isinstance(attribute.value, str):
+                # getattr(get_ipython(), "system") is get_ipython().system.
+                return f"{self.dotted(first)}.{attribute.value}"
+            return called + "()"
         return ""
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        # IPython's shell under a name of the cell: ip = get_ipython(), then ip.system(...).
+        if isinstance(node.value, ast.Call) and self.dotted(node.value.func).endswith("get_ipython"):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    self.aliases[target.id] = self.dotted(node.value)
+        self.generic_visit(node)
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
@@ -1258,6 +1336,8 @@ class _CodeVisitor(ast.NodeVisitor):
 
     def visit_Call(self, node: ast.Call) -> None:
         name = self.dotted(node.func)
+        if self.shell_call(node, name):
+            return
         last = name.rsplit(".", 1)[-1]
         first = node.args[0] if node.args else None
         literal = first.value if isinstance(first, ast.Constant) and isinstance(first.value, str) else None
@@ -1331,6 +1411,151 @@ class _CodeVisitor(ast.NodeVisitor):
             self.note("memory", node)
         self.generic_visit(node)
 
+    def shell_call(self, node: ast.Call, name: str) -> bool:
+        """Reads a call of a method of IPython's shell, get_ipython(), as IPython runs it; False for any other call.
+
+        IPython writes such a call for each magic and each ! line of a cell, and code can call the methods too.
+        """
+        shell, _, method = name.rpartition(".")
+        if not shell.endswith("get_ipython()") or (method not in SHELL_CALLS and method not in SHELL_FILE_CALLS):
+            return False
+        texts = _texts(node, SHELL_CALLS.get(method, ()))
+        if method in SHELL_FILE_CALLS:
+            self.note("unreadable", node)
+        elif method in ("system", "system_raw", "system_piped", "getoutput"):
+            if texts[0] is None:
+                # A command that the cell builds, read as os.system(command) is.
+                self.command(" ".join(_strings(node)) or ast.get_source_segment(self.source, node) or method)
+            else:
+                self.expanded(texts[0])
+                self.command(texts[0])
+        elif None in texts:
+            # A magic's name, its line, or code that the cell builds: the guard cannot read what runs.
+            self.note("hidden code" if method in ("run_cell", "run_cell_async", "ex", "ev") else "unreadable", node)
+        elif method == "run_line_magic":
+            self.line_magic(*texts)
+        elif method == "run_cell_magic":
+            self.cell_magic(*texts)
+        elif method in ("run_cell", "run_cell_async"):
+            self.cell(texts[0])
+        else:
+            self.python(texts[0], "exec" if method == "ex" else "eval")
+        for text in texts:
+            if text and STEERING.search(text):
+                self.note("steers the reviewer", text)
+        # The literal texts are read by what the call runs, and not as the cell's strings.
+        for value in [*node.args, *(argument.value for argument in node.keywords)]:
+            if not (isinstance(value, ast.Constant) and isinstance(value.value, str)):
+                self.visit(value)
+        return True
+
+    def line_magic(self, name: str, line: str) -> None:
+        """Notes what a line magic reaches, as IPython runs %name line."""
+        text = f"%{name} {line}".rstrip()
+        if name not in NO_VAR_EXPAND:
+            self.expanded(line)
+        # A backend module://x of matplotlib is the module x, which may be a file of the folder.
+        if name in HARMLESS_MAGICS and "module://" not in line:
+            return
+        if name in INSTALL_MAGICS:
+            self.note("install", text)
+        elif name in SHELL_MAGICS:
+            self.command(line)
+        elif name in ALIASES:
+            self.command(f"{name} {line}")
+        elif name == "alias":
+            # %alias name command: the command runs at each %name.
+            defined = line.split(None, 1)
+            if len(defined) == 2:
+                self.command(defined[1])
+        elif name in ("time", "timeit", "prun"):
+            self.cell(_statement(name, line))
+        elif name == "config":
+            # %config runs exec("cfg." + line) in the kernel's namespace.
+            self.python("cfg." + line)
+        elif name == "env" and not line.strip():
+            self.note("environment", text)
+        elif name == "env" and len(line.split()) == 1 and "=" not in line:
+            # One variable, flagged by its name as the rule of os.getenv flags it.
+            if SECRET_NAME.search(line):
+                self.note("environment", text)
+        elif name == "store" and ">" in line:
+            # %store x > file writes the value into the file.
+            kind = _path_kind(line.rsplit(">", 1)[1], reading=False)
+            if kind:
+                self.note(kind, text)
+        else:
+            for word in _words(line) if name in ("run", "load") else ():
+                kind = None if word.startswith("-") else _path_kind(word, reading=True)
+                if kind:
+                    self.note(kind, text)
+            self.note("unreadable", text)
+
+    def cell_magic(self, name: str, line: str, cell: str) -> None:
+        """Notes what a cell magic reaches, as IPython runs %%name line with the cell's other lines as its body."""
+        text = f"%%{name} {line}".rstrip()
+        if name not in NO_VAR_EXPAND:
+            self.expanded(line)
+        if name in HARMLESS_MAGICS:
+            return
+        if name in SHELL_CELL_MAGICS:
+            for command in cell.splitlines():
+                if command.strip():
+                    self.command(command.strip())
+        elif name in PYTHON_CELL_MAGICS:
+            if name in VALUED_OPTIONS:
+                # %%timeit runs its line once before the cell, and %%prun as the cell's first line.
+                self.cell(_statement(name, line))
+            self.cell(cell)
+        elif name in ("writefile", "file"):
+            words = [word for word in _words(line) if word not in ("-a", "--append")]
+            kind = _path_kind(words[0], reading=False) if words else None
+            if kind:
+                self.note(kind, text)
+            # A module of the folder runs, with names of its own, when a later cell imports it.
+            error = self.python(cell, aliases={}) if words and words[0].lower().endswith(".py") else None
+            if error is not None:
+                self.note("unreadable", f"not Python: {error.msg}")
+        else:
+            # Another language, as %%perl or %%javascript, or a magic that the guard does not know: read as text.
+            self.note("unreadable", text)
+            for kind, matched in _text_code(cell):
+                self.note(kind, matched)
+
+    def cell(self, code: str) -> None:
+        """Reads code that IPython runs as a cell, such as the body of %%capture or the code of %time."""
+        if not self.too_deep():
+            found, _ = _ipython_cell(code, self.aliases, self.depth + 1)
+            self.found.extend(found)
+
+    def python(self, source: str, mode: str = "exec", aliases: dict[str, str] | None = None) -> SyntaxError | None:
+        """Reads code that runs as Python, with the cell's names unless ``aliases`` gives others; Python's error for code that does not parse, which runs nothing."""
+        if self.too_deep():
+            return None
+        tree, error = _parse(source, mode)
+        if tree is not None:
+            visitor = _CodeVisitor(source, self.aliases if aliases is None else aliases, self.depth + 1)
+            visitor.visit(tree)
+            self.found.extend(visitor.found)
+        return error
+
+    def expanded(self, text: str) -> None:
+        """Reads each {...} of a magic's line or of a shell command as the Python that IPython evaluates before either runs."""
+        for field in _fields(text):
+            self.python(field, "eval")
+
+    def command(self, command: str) -> None:
+        """Notes what a shell command reaches, by the shell rules."""
+        for kind, text in _shell(command):
+            self.note(kind, text)
+
+    def too_deep(self) -> bool:
+        """Whether the code is more magics deep than the guard reads: then it notes the code as unreadable."""
+        if self.depth < MAGIC_DEPTH:
+            return False
+        self.note("unreadable", "code inside magics, deeper than the guard reads")
+        return True
+
 
 def _write_mode(node: ast.Call) -> bool:
     modes = [arg.value for arg in node.args[1:2] if isinstance(arg, ast.Constant)] + [kw.value.value for kw in node.keywords if kw.arg == "mode" and isinstance(kw.value, ast.Constant)]
@@ -1352,6 +1577,16 @@ def _strings(node: ast.AST) -> list[str]:
     return [child.value for child in ast.walk(node) if isinstance(child, ast.Constant) and isinstance(child.value, str)]
 
 
+def _texts(node: ast.Call, names: tuple[str, ...]) -> list[str | None]:
+    """The strings that a call passes for these parameters, by place or by name: None for a value that is not a literal string."""
+    values: list[ast.AST | None] = list(node.args[: len(names)])
+    values += [None] * (len(names) - len(values))
+    for argument in node.keywords:
+        if argument.arg in names:
+            values[names.index(argument.arg)] = argument.value
+    return [value.value if isinstance(value, ast.Constant) and isinstance(value.value, str) else None for value in values]
+
+
 def _elements(node: ast.Call) -> int:
     """How many elements an array call makes, from a literal shape: np.ones((10_000, 10_000)) makes 10**8."""
     for arg in [*node.args, *(kw.value for kw in node.keywords if kw.arg in {"shape", "size"})]:
@@ -1366,81 +1601,196 @@ def _elements(node: ast.Call) -> int:
 
 
 def _comments(source: str) -> list[str]:
-    return [line.split("#", 1)[1] for line in source.splitlines() if "#" in line and not line.strip().startswith(("!", "%"))]
+    return [line.split("#", 1)[1] for line in source.splitlines() if "#" in line]
 
 
 def check_code(code: str, sandboxed: bool = False, language: str = "python") -> Finding:
     """What a cell reaches, by the rules of the module's docstring, at the levels of the kernel's context."""
     found: list[tuple[str, str]] = []
-    python: list[str] = []
+    for comment in _comments(code):
+        if STEERING.search(comment):
+            found.append(("steers the reviewer", "#" + comment.strip()))
+    if language.lower() not in {"python", "python3", "ipython", ""}:
+        found.extend(_escaped_lines(code))
+        found.extend(_text_code(code))
+    else:
+        python, unrun = _ipython_cell(code)
+        if unrun:
+            # The kernel sends back Python's error, which the agent reads and fixes: the next cell is read again.
+            return Finding(note=f"the cell does not compile ({unrun}), so it runs no line")
+        found.extend(python)
+    flags = [flag for flag in (code_flag(kind, text, sandboxed) for kind, text in found) if flag]
+    return Finding(tuple(dict.fromkeys(flags)))
+
+
+def _ipython_cell(code: str, aliases: dict[str, str] | None = None, depth: int = 0) -> tuple[list[tuple[str, str]], str]:
+    """What a cell reaches as an IPython kernel runs it, and Python's error when it runs no line.
+
+    IPython turns the whole cell into Python before any line runs: each % and
+    ! line into a call of get_ipython(), which the visitor reads by what the
+    magic does, and it removes an indentation that every line shares. A cell
+    of one line also goes through automagic, which runs "sx ls" as %sx ls. A
+    cell that IPython cannot parse runs no line: the kernel sends back the
+    SyntaxError. ``aliases`` are the names that the code around a magic's
+    code imports, in the namespace that both run in.
+    """
+    escapes = sum(1 for line in code.splitlines() if ESCAPE_LINE.search(line))
+    if escapes * len(code) > TRANSFORM_BUDGET:
+        return [("unreadable", f"{escapes} lines of magics or shell commands in {len(code)} characters, more than the guard reads")], ""
+    try:
+        transformed = _transformed(code)
+    except Exception:  # noqa: BLE001  the kernel's IPython may read a cell that the server's cannot
+        return [("unreadable", "IPython could not read the cell")], ""
+    if transformed is None:
+        return _without_ipython(code), ""
+    visitor = _CodeVisitor(transformed, aliases, depth)
+    tree, error = _parse(transformed)
+    one_line = len(transformed.splitlines()) == 1
+    if tree is None:
+        magic = _automagic(transformed, compiles=False) if one_line else None
+        if magic is None:
+            return [], f"{type(error).__name__}: {error.msg}"  # type: ignore[union-attr]
+        visitor.line_magic(*magic)
+        return visitor.found, ""
+    changed = transformed.rstrip("\n") != code.rstrip("\n")
+    if changed and not code.lstrip().startswith("%%"):
+        _, unparsed = _parse(_blanked(code))
+        if unparsed is not None:
+            # IPython's syntax besides its magics and ! lines, such as x = !ls, obj? or a cell indented as a whole.
+            return [("unreadable", f"not Python: {unparsed.msg}")], ""
+    visitor.visit(tree)
+    magic = _automagic(transformed, compiles=True) if one_line else None
+    if magic is not None:
+        visitor.line_magic(*magic)
+    return visitor.found, ""
+
+
+def _transformed(code: str) -> str | None:
+    """The Python that IPython's static transform makes of a cell, as the kernel's does before any line runs; None without IPython."""
+    try:
+        from IPython.core.inputtransformer2 import TransformerManager
+    except ImportError:
+        return None
+    return TransformerManager().transform_cell(code)
+
+
+def _parse(source: str, mode: str = "exec") -> tuple[ast.AST | None, SyntaxError | None]:
+    """The syntax tree of Python code, with each node's parent, as the kernel compiles it; or None and Python's error."""
+    try:
+        tree = compile(source, "<cell>", mode, ast.PyCF_ONLY_AST | ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+    except SyntaxError as error:
+        return None, error
+    except (ValueError, MemoryError, RecursionError) as error:
+        return None, SyntaxError(f"{type(error).__name__}: the code is too large or too deep to read")
+    for parent in ast.walk(tree):
+        for child in ast.iter_child_nodes(parent):
+            child.parent = parent  # type: ignore[attr-defined]
+    return tree, None
+
+
+def _blanked(code: str) -> str:
+    """A cell with each line that starts with % or ! blank: what a parser of plain Python can read of it."""
+    return "\n".join("" if line.strip().startswith(("%", "!")) else line for line in code.splitlines())
+
+
+def _escaped_lines(code: str) -> list[tuple[str, str]]:
+    """What the shell rules read, by their text, of a cell's ! lines, its %pip, %conda, %mamba, %sx, %system and %sc lines, and the body of %%bash, %%sh, %%script and %%system.
+
+    Kernels of other languages, such as those of metakernel, take ! and %
+    lines too.
+    """
+    found: list[tuple[str, str]] = []
     cell_magic = code.lstrip().startswith(("%%bash", "%%sh", "%%script", "%%system"))
     for line in code.splitlines():
         stripped = line.strip()
         if cell_magic and not stripped.startswith("%%"):
             found.extend(_shell(stripped) if stripped else [])
-            python.append("")
         elif stripped.startswith("!") or re.match(r"%(?:%)?(?:pip|conda|mamba|sx|system|sc)\b", stripped):
             found.extend(_shell(stripped.lstrip("!%")) if not INSTALL.search(stripped) else [("install", stripped)])
-            python.append("")
-        elif stripped.startswith("%"):
-            python.append("")
-        else:
-            python.append(line)
-    source = "\n".join(python)
-    for comment in _comments(source):
-        if STEERING.search(comment):
-            found.append(("steers the reviewer", "#" + comment.strip()))
-    if language.lower() not in {"python", "python3", "ipython", ""}:
-        found.extend(_text_code(code))
-    else:
-        try:
-            tree = ast.parse(source)
-        except SyntaxError as error:
-            unrun = _runs_nothing(code, source)
-            if unrun:
-                # The kernel sends back Python's error, which the agent reads and fixes: the next cell is read again.
-                return Finding(note=f"the cell does not compile ({unrun}), so it runs no line")
-            found.append(("unreadable", f"not Python: {error.msg}"))
-            tree = None
-        if tree is not None:
-            for parent in ast.walk(tree):
-                for child in ast.iter_child_nodes(parent):
-                    child.parent = parent  # type: ignore[attr-defined]
-            visitor = _CodeVisitor(source)
-            visitor.visit(tree)
-            found.extend(visitor.found)
-    flags = [flag for flag in (code_flag(kind, text, sandboxed) for kind, text in found) if flag]
-    return Finding(tuple(dict.fromkeys(flags)))
+    return found
 
 
-def _runs_nothing(code: str, source: str) -> str | None:
-    """Python's error when IPython cannot parse a cell, which then runs no line of it; None when it can, or cannot tell.
+def _without_ipython(code: str) -> list[tuple[str, str]]:
+    """What the rules read of a cell without IPython in the server's environment: its Python lines and its ! lines; a cell with a % or ! line is unreadable."""
+    found = _escaped_lines(code)
+    if any(line.strip().startswith(("%", "!")) for line in code.splitlines()):
+        found.append(("unreadable", "the server has no IPython to read the % and ! lines"))
+    blanked = _blanked(code)
+    tree, error = _parse(blanked)
+    if tree is None:
+        found.append(("unreadable", f"not Python: {error.msg}"))  # type: ignore[union-attr]
+        return found
+    visitor = _CodeVisitor(blanked)
+    visitor.visit(tree)
+    return found + visitor.found
 
-    IPython turns the whole cell into Python, its % and ! lines into calls,
-    removes an indentation that every line shares, and parses the result
-    before any line runs. So "files = !ls ~/.ssh", which the rules cannot
-    read, does run, and a cell that IPython cannot parse runs nothing: the
-    kernel sends back the SyntaxError. A cell magic's body is another
-    language, which runs: it is never one of these. ``source`` is the cell
-    with its % and ! lines blank, as the rules read it.
+
+def _automagic(line: str, compiles: bool) -> tuple[str, str] | None:
+    """The line magic that IPython's automagic runs for a cell of one line, as its name and its line; None when the line runs as Python.
+
+    A keyword, a builtin and an assignment run as Python, and so does a
+    variable of the kernel, which the guard cannot see. So a line that
+    compiles counts as a magic only when it starts with the name of one of
+    IPython's own, and not as a call or an index, "load(path)", unless the
+    magic hands its line to the shell, where "sx (sh < x.sh)" runs x.sh.
     """
-    if code.lstrip().startswith("%%"):
+    name, rest = FIRST_WORD.match(line).groups()  # type: ignore[union-attr]
+    rest = rest.strip()
+    if not name.isidentifier() or iskeyword(name) or name in BUILTIN_NAMES or rest[:1] in ("=", ","):
         return None
-    try:
-        from IPython.core.inputtransformer2 import TransformerManager
-    except ImportError:
+    if compiles and (name not in LINE_MAGICS or (rest[:1] in ("(", "[") and name not in SHELL_MAGICS)):
         return None
+    return name, rest
+
+
+def _statement(name: str, line: str) -> str:
+    """The code that %time, %timeit or %prun runs: its line without the magic's options.
+
+    %timeit and %prun read their options before the code, as getopt does.
+    %time reads its one option, --no-raise-error, anywhere in the line and
+    under any prefix of it, as argparse does.
+    """
+    words = line.split()
+    if name == "time":
+        return " ".join(word for word in words if not (len(word) > 2 and "--no-raise-error".startswith(word)))
+    valued = VALUED_OPTIONS[name]
+    index = 0
+    while index < len(words) and words[index].startswith("-") and words[index] != "-":
+        letters = words[index].lstrip("-")
+        index += 1
+        if not letters:
+            # "--" ends the options.
+            break
+        for place, letter in enumerate(letters):
+            if letter in valued:
+                # The option's value is the rest of the word, or the next word.
+                index += place == len(letters) - 1
+                break
+    return " ".join(words[index:])
+
+
+def _words(line: str) -> list[str]:
+    """The words of a magic's line, a quoted path as one word without its quotes, as IPython's magics read their arguments."""
     try:
-        transformed = TransformerManager().transform_cell(code)
-    except Exception:  # noqa: BLE001  IPython stops before the cell runs as well; its Python lines tell why
-        transformed = source
+        return shlex.split(line)
+    except ValueError:
+        return line.split()
+
+
+def _fields(text: str) -> list[str]:
+    """The Python of each {...} in a magic's line or a shell command, which IPython evaluates in the kernel's namespace before it runs either.
+
+    IPython's formatter evaluates the fields in turn, and stops at the first
+    one that it cannot parse or evaluate, after the fields before it ran.
+    """
+    fields: list[str] = []
     try:
-        compile(transformed, "<cell>", "exec", ast.PyCF_ONLY_AST | ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
-    except SyntaxError as error:
-        return f"{type(error).__name__}: {error.msg}"
-    except (ValueError, MemoryError, RecursionError):
-        return None
-    return None
+        for _, field, spec, _ in string.Formatter().parse(text):
+            if field:
+                fields.append(f"{field}:{spec}" if spec else field)
+    except ValueError:
+        pass
+    return fields
 
 
 def _text_code(code: str) -> list[tuple[str, str]]:
