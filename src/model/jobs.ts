@@ -295,6 +295,8 @@ export class JobManager implements IDisposable {
       model: cell.outputs,
       rendermime: this._rendermime
     });
+    // The saved outputs are cleared first, or the trust runs their scripts.
+    cell.outputs.clear();
     // Running a cell trusts its outputs, as it does in the notebook: widgets
     // and charts with scripts draw only for trusted outputs.
     cell.trusted = true;
