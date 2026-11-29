@@ -79,7 +79,7 @@ def _rule(head: str, filters: list[str]) -> str:
 def profile(policy: Policy) -> tuple[str, dict[str, str]]:
     """The profile's text and its parameters."""
     param = _Params()
-    binds = plan_binds(policy.read_write, policy.read_only)
+    binds = plan_binds(policy.read_write, policy.read_only, opened=policy.checked)
     writable = [path for path, mode in binds if mode == "rw"]
     readable = [path for path, mode in binds if mode == "ro"]
 
@@ -118,7 +118,7 @@ def profile(policy: Policy) -> tuple[str, dict[str, str]]:
         "; The system.",
         _rule("allow file-read* file-test-existence", [f'(subpath "{path}")' for path in SYSTEM_READ]),
         _rule("allow file-map-executable", [f'(subpath "{path}")' for path in SYSTEM_EXEC]),
-        "; The Python environment: read, and map its native libraries.",
+        "; The Python environment and a .git of the notebook's folder: read, and map native libraries.",
         _rule(
             "allow file-read* file-test-existence file-map-executable",
             [f"(subpath {param('READ', path)})" for path in readable],
@@ -134,7 +134,7 @@ def profile(policy: Policy) -> tuple[str, dict[str, str]]:
             [f"(literal {param('ANCESTOR', path)})" for path in ancestors],
         ),
         _rule("allow file-read*", [f"(literal {param('LINK', path)})" for path in links]),
-        "; The Python environment stays read-only inside a writable folder.",
+        "; The Python environment and the .git stay read-only inside a writable folder.",
         _rule("deny file-write*", [f"(subpath {param('READ', path)})" for path in protected]),
         *(
             "(deny file-write-unlink (require-all (vnode-type DIRECTORY) "

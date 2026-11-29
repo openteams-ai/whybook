@@ -690,8 +690,10 @@ def test_the_command_of_a_kernel_that_is_not_python(folders, tmp_path, monkeypat
         assert ["--setenv", "PATH", f"{env / 'bin'}:/usr/local/bin:/usr/bin:/bin"] in triples
         assert ["--setenv", "XDG_CACHE_HOME", str(folders.cache)] in triples
         assert "OPENAI_API_KEY" not in argv and "JPY_PARENT_PID" not in argv
-        # The check before the start looked for the kernel's executable in the sandbox.
-        (check,) = [json.loads(line) for line in record.read_text().splitlines()]
+        # The check before the start looked for the kernel's executable in the sandbox; the other
+        # calls ask for bubblewrap's version and its help, which tell whether it has --bind-fd.
+        calls = [json.loads(line) for line in record.read_text().splitlines()]
+        (check,) = [call for call in calls if call not in (["--version"], ["--help"])]
         assert check[-4:] == ["/bin/sh", "-c", CHECK_EXECUTABLE, str(kernel)]
     finally:
         manager.cleanup_resources()

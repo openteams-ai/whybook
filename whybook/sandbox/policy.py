@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import os
 import tempfile
-from dataclasses import dataclass
+from collections.abc import Collection
+from dataclasses import dataclass, field
 from pathlib import Path
 
 # The last sentence of every message about a sandbox that cannot run here.
@@ -33,7 +34,7 @@ class Policy:
     workdir: Path
     # Read-write: the notebook's folder, the cache folder and the private folder.
     read_write: list[Path]
-    # Read-only: the Python environment (its prefixes and its import path).
+    # Read-only: the Python environment (its prefixes and its import path), and a .git of the notebook's folder.
     read_only: list[Path]
     # The connection file and the kernel's Unix sockets.
     private: Path
@@ -44,6 +45,16 @@ class Policy:
     # Where the kernel sees the private folder, when the sandbox mounts it at
     # another path than its own; None mounts it at its own path.
     private_inside: Path | None = None
+    # Open descriptors, by the real path that each had when the provisioner
+    # checked it: the notebook's folder and its .git, under a bubblewrap with
+    # --bind-fd. bubblewrap mounts these paths, and the paths inside them, by
+    # descriptor, and its command adds the descriptors of the paths inside.
+    descriptors: dict[Path, int] = field(default_factory=dict)
+    # The real paths that the provisioner checked, where no descriptor keeps
+    # them: the notebook's folder and its .git, under Seatbelt. The profile
+    # names them as they are: resolved again, a path would follow a link that
+    # a kernel put there since.
+    checked: tuple[Path, ...] = ()
 
 
 def is_within(path: Path, root: Path) -> bool:
@@ -91,7 +102,10 @@ def resolved(path: str | os.PathLike[str]) -> Path:
 
 
 def plan_binds(
-    read_write: list[Path], read_only: list[Path], system: tuple[Path, ...] = ()
+    read_write: list[Path],
+    read_only: list[Path],
+    system: tuple[Path, ...] = (),
+    opened: Collection[Path] = (),
 ) -> list[tuple[Path, str]]:
     """The folders to bind, as (resolved path, "rw" or "ro"), parents before children.
 
@@ -101,12 +115,19 @@ def plan_binds(
     a `.venv` inside the notebook's folder, and where it is the same folder:
     a kernel that could write there could change code that the Jupyter server
     imports at its next start.
+
+    A path in `opened` is the real path of an open descriptor, and is taken as
+    it is: resolved again, it would follow a link that a kernel put there since.
     """
+
+    def real(path: Path) -> Path:
+        return path if path in opened else resolved(path)
+
     wanted: dict[Path, str] = {}
     for path in read_write:
-        wanted.setdefault(resolved(path), "rw")
+        wanted.setdefault(real(path), "rw")
     for path in read_only:
-        wanted[resolved(path)] = "ro"
+        wanted[real(path)] = "ro"
     plan: list[tuple[Path, str]] = []
     for path, mode in sorted(wanted.items(), key=lambda item: (len(item[0].parts), item[0].as_posix())):
         covering = [(root, "ro") for root in system if is_within(path, root)]

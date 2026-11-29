@@ -79,6 +79,8 @@ A guard model on this machine can also read the prompts and the code, in additio
 
 The kernel "Python 3 (sandboxed)" sees the notebook's folder and no network, under bubblewrap on Linux and Seatbelt on macOS, and holds no secrets in its environment. `python -m whybook.sandbox <kernel name>` makes a sandboxed copy of another kernel, such as R. The review guard asks about less in the sandbox, since code there cannot reach the network or the files outside the folder.
 
+The folder's `.git` is read-only in the sandbox: a cell can read the repository, and cannot commit or change its settings. A notebook's folder that is a link to a place outside the Jupyter server's folder gets no sandboxed kernel.
+
 ## Report a security problem
 
 Report a security problem privately, never in a public issue, as [the security policy](https://github.com/openteams-ai/whybook/blob/main/.github/SECURITY.md) describes.

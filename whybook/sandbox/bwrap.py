@@ -9,12 +9,23 @@ home folder and `/tmp` are empty, in memory. The kernel gets new user, PID,
 network, IPC, UTS and cgroup namespaces: its network is its own loopback, so it
 reaches the Jupyter server only through the Unix sockets in the private folder.
 research/kernel-sandbox.md has the check this follows.
+
+A bubblewrap with --bind-fd (0.10.0 or later) mounts the notebook's folder,
+and each path that the sandbox shows inside it, by an open descriptor. A
+sandboxed kernel whose folder holds this one can put a link in the place of
+such a path between the provisioner's checks and bubblewrap's start, and a
+mount by path would follow the link.
 """
 
 from __future__ import annotations
 
+import errno
+import functools
 import os
+import re
 import shutil
+import stat
+import subprocess
 from pathlib import Path
 
 from .policy import OTHER_KERNEL, Policy, SandboxUnavailable, is_within, plan_binds, resolved, symlink_chain
@@ -50,6 +61,120 @@ def find(configured: str) -> str:
             f"Install the package bubblewrap ({INSTALL}), then start the kernel again. {OTHER_KERNEL}"
         )
     return found
+
+
+# bubblewrap has --bind-fd and --ro-bind-fd from this version on.
+BIND_FD_SINCE = (0, 10, 0)
+VERSION = re.compile(r"\b\d+(?:\.\d+)+")
+
+
+def _printed(executable: str, option: str) -> str:
+    """What the bubblewrap at `executable` prints for --version or --help; nothing when it does not run."""
+    try:
+        result = subprocess.run([executable, option], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return result.stdout + result.stderr
+
+
+def version(executable: str) -> tuple[int, ...] | None:
+    """The version of the bubblewrap at `executable`, as (0, 11, 1); None when it prints none."""
+    found = VERSION.search(_printed(executable, "--version"))
+    if found is None:
+        return None
+    numbers = tuple(int(part) for part in found.group().split("."))
+    return numbers + (0,) * (len(BIND_FD_SINCE) - len(numbers))
+
+
+@functools.cache
+def has_bind_fd(executable: str) -> bool:
+    """Whether the bubblewrap at `executable` has --bind-fd and --ro-bind-fd; asked once for each path.
+
+    From 0.10.0 on its version says so, whatever its help looks like. An older
+    one has them when its help lists them: distributions add the options to
+    older packages.
+    """
+    found = version(executable)
+    if found is not None and found >= BIND_FD_SINCE:
+        return True
+    words = _printed(executable, "--help").split()
+    return "--bind-fd" in words and "--ro-bind-fd" in words
+
+
+def open_folder(path: Path) -> tuple[int, Path]:
+    """A descriptor of the notebook's folder, opened once through the links on the way, and the real path that it has.
+
+    The provisioner checks that path, and bubblewrap mounts the folder by the
+    descriptor, which keeps the folder that was checked.
+    """
+    descriptor = None
+    try:
+        descriptor = os.open(path, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
+        return descriptor, Path(os.readlink(f"/proc/self/fd/{descriptor}"))
+    except OSError as error:
+        if descriptor is not None:
+            os.close(descriptor)
+        raise SandboxUnavailable(
+            f"The sandboxed kernel cannot start: the notebook's folder {path} cannot be opened ({error.strerror})."
+        ) from error
+
+
+def open_beneath(folder: int, parts: tuple[str, ...]) -> int:
+    """A descriptor of the path `parts` inside the folder whose descriptor is `folder`, opened one part at a time.
+
+    OSError when a part is a link: a sandboxed kernel can put one in the place
+    of a folder after the provisioner resolved the path.
+    """
+    current = folder
+    try:
+        for index, part in enumerate(parts):
+            flags = os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC
+            if index < len(parts) - 1:
+                flags |= os.O_DIRECTORY
+            opened = os.open(part, flags, dir_fd=current)
+            if current != folder:
+                os.close(current)
+            current = opened
+        # With O_PATH, O_NOFOLLOW opens a link itself.
+        if stat.S_ISLNK(os.fstat(current).st_mode):
+            raise OSError(errno.ELOOP, os.strerror(errno.ELOOP))
+    except BaseException:
+        if current != folder:
+            os.close(current)
+        raise
+    return current
+
+
+def mounted_descriptors(argv: list[str], descriptors: dict[Path, int]) -> list[int]:
+    """The descriptors of `descriptors` that bubblewrap's arguments mount, each at its own path.
+
+    They are the only ones to pass to bubblewrap: it closes each descriptor
+    that it mounts, and passes any other one on to the kernel, where a
+    descriptor of a folder outside the sandbox leads out of it.
+    """
+    triples = zip(argv, argv[1:], argv[2:])
+    named = {(descriptor, place) for option, descriptor, place in triples if option in ("--bind-fd", "--ro-bind-fd")}
+    return [descriptor for path, descriptor in descriptors.items() if (str(descriptor), str(path)) in named]
+
+
+def _bind(path: Path, mode: str, descriptors: dict[Path, int]) -> list[str]:
+    """The arguments that bind `path` onto itself: by descriptor when it is or lies in a path of `descriptors`, else by its path.
+
+    A path inside one is opened through the descriptor of the deepest path
+    that holds it, and its own descriptor is added to `descriptors`.
+    """
+    holders = [folder for folder in descriptors if is_within(path, folder)]
+    if not holders:
+        return ["--bind" if mode == "rw" else "--ro-bind", str(path), str(path)]
+    if path not in descriptors:
+        holder = max(holders, key=lambda folder: len(folder.parts))
+        try:
+            descriptors[path] = open_beneath(descriptors[holder], path.relative_to(holder).parts)
+        except OSError as error:
+            raise SandboxUnavailable(
+                f"The sandboxed kernel cannot start: {path} changed while its sandbox was prepared ({error.strerror})."
+            ) from error
+    return ["--bind-fd" if mode == "rw" else "--ro-bind-fd", str(descriptors[path]), str(path)]
 
 
 def folders_between(path: Path, writable: list[Path]) -> list[Path]:
@@ -94,16 +219,16 @@ def command(bwrap: str, policy: Policy) -> list[str]:
     read_write = policy.read_write
     if policy.private_inside is not None:
         read_write = [path for path in read_write if resolved(path) != resolved(policy.private)]
-    binds = plan_binds(read_write, policy.read_only, tuple(system))
+    binds = plan_binds(read_write, policy.read_only, tuple(system), policy.descriptors)
     writable = [path for path, mode in binds if mode == "rw"]
     pinned: set[Path] = set()
     for path, mode in binds:
         if mode == "ro":
             for folder in folders_between(path, writable):
                 if folder not in pinned:
-                    argv += ["--bind", str(folder), str(folder)]
+                    argv += _bind(folder, "rw", policy.descriptors)
                     pinned.add(folder)
-        argv += ["--bind" if mode == "rw" else "--ro-bind", str(path), str(path)]
+        argv += _bind(path, mode, policy.descriptors)
     if policy.private_inside is not None:
         argv += ["--bind", str(policy.private), str(policy.private_inside)]
 
@@ -113,6 +238,9 @@ def command(bwrap: str, policy: Policy) -> list[str]:
     for path in [*policy.read_only, *read_write, policy.workdir, Path(policy.executable)]:
         for target, location in symlink_chain(path)[0]:
             if location in made or any(is_within(location, root) and location != root for root in shown):
+                continue
+            # A link where a path was mounted by descriptor is one that a kernel put there after the check.
+            if location in policy.descriptors:
                 continue
             argv += ["--symlink", target, str(location)]
             made.add(location)

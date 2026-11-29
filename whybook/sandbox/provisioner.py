@@ -9,7 +9,11 @@ the copies of other kernelspecs that `python -m whybook.sandbox` writes do
 
 Before each start, and each restart, it:
 
-1. finds the system's sandbox: bubblewrap on Linux, sandbox-exec on macOS;
+1. finds the system's sandbox: bubblewrap on Linux, sandbox-exec on macOS.
+   With a bubblewrap that has --bind-fd, it opens the notebook's folder once,
+   checks the real path of that descriptor, and bubblewrap mounts the folder
+   by it, so that a link put in the folder's place after the check is not
+   followed;
 2. moves the connection file and the kernel's sockets into a private folder of
    its own, with the IPC transport, so that the kernel needs no network and
    cannot read other kernels' connection files or the server's token;
@@ -20,7 +24,8 @@ Before each start, and each restart, it:
    keep the libraries, and an R kernel also gives the folders that R names as
    its home and its libraries. The absolute paths in the kernel's argv and in
    the kernelspec's `env`, and the provisioner's `read_only` setting, add to
-   them;
+   them, and so does a `.git` of the notebook's folder, since git outside the
+   sandbox runs the programs that it names;
 4. clears the environment down to a short list, which drops every key or
    token of the server. jupyter_client then adds JPY_PARENT_PID. On Linux,
    bubblewrap's --clearenv drops it too: in a new PID namespace the kernel's
@@ -50,6 +55,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -101,6 +107,9 @@ INSIDE_CONNECTION_FILE = "kernel-in-sandbox.json"
 # What checks, in the sandbox, that the kernel's executable is there and can run.
 CHECK_EXECUTABLE = 'test -x "$0" || { echo "$0 is not in the sandbox, or cannot run there" >&2; exit 1; }'
 
+# The server's log says once in each server process that bubblewrap lacks --bind-fd.
+_warned_without_bind_fd = False
+
 
 def runs_python(executable: str) -> bool:
     """Whether the kernel's command starts with a Python interpreter."""
@@ -119,6 +128,41 @@ def environment_of(executable: str) -> list[str]:
         if path.parent.name == "bin" and str(path.parent.parent) not in found:
             found.append(str(path.parent.parent))
     return found
+
+
+def repository_of(workdir: Path) -> list[Path]:
+    """The `.git` of the notebook's folder, which the sandbox shows read-only; none when there is none or it is a link.
+
+    git runs the programs that `.git` names, such as core.fsmonitor and the
+    hooks, when it runs in the folder outside the sandbox. A repository has a
+    folder there, and a submodule or a worktree a file. A link is left out:
+    mounting it would show the kernel the folder where it leads.
+    """
+    path = workdir / ".git"
+    try:
+        mode = os.lstat(path).st_mode
+    except OSError:
+        return []
+    if stat.S_ISDIR(mode) or stat.S_ISREG(mode):
+        return [path]
+    return []
+
+
+def open_repository(folder: int, real: Path) -> dict[Path, int]:
+    """The `.git` that `repository_of` finds, opened through the descriptor of the notebook's folder at `real`: {its path: its descriptor}.
+
+    It is opened without following a link, so that the `.git` that bubblewrap
+    mounts is the one found here.
+    """
+    try:
+        descriptor = bwrap.open_beneath(folder, (".git",))
+    except OSError:
+        return {}
+    mode = os.fstat(descriptor).st_mode
+    if stat.S_ISDIR(mode) or stat.S_ISREG(mode):
+        return {real / ".git": descriptor}
+    os.close(descriptor)
+    return {}
 
 
 def _default_cache_dir() -> Path:
@@ -208,6 +252,17 @@ class SandboxProvisioner(LocalProvisioner):
         return str(_default_cache_dir())
 
     _private: Path | None = None
+    # The descriptors that bubblewrap mounts, by path, until it runs.
+    _descriptors: dict[Path, int]
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._descriptors = {}
+
+    def _server_folder(self) -> str | None:
+        """The Jupyter server's folder, which the manager of its kernels holds; None under plain jupyter_client."""
+        root = getattr(getattr(self.parent, "parent", None), "root_dir", None)
+        return root if isinstance(root, str) and root else None
 
     def _backend(self):
         """The module of this system's sandbox and its executable."""
@@ -221,29 +276,89 @@ class SandboxProvisioner(LocalProvisioner):
         backend, tool = self._backend()
         home = Path.home()
         workdir = Path(os.path.abspath(kwargs.get("cwd") or os.getcwd()))
-        if resolved(workdir) in shared_folders(home):
-            raise SandboxUnavailable(
-                f"The sandboxed kernel mounts the notebook's folder, and this notebook is directly in {workdir}, "
-                "which holds the home folder or files of other programs. Move the notebook into a folder of its own."
-            )
-        runtime = _private_roots()[0].parent
-        if is_within(resolved(runtime), resolved(workdir)):
-            raise SandboxUnavailable(
-                f"The sandboxed kernel mounts the notebook's folder, and {workdir} holds Jupyter's runtime folder "
-                f"{runtime}, with the server's token and the connection files of other kernels. "
-                "Move the notebook into a folder of its own."
-            )
-        created = self._private is None
-        if self._private is None:
-            self._private = make_private_folder()
+        self._close_descriptors()
+        real = await self._open_folder(backend, tool, workdir)
         try:
-            return await self._prepare(backend, tool, home, workdir, kwargs)
+            if real in shared_folders(home):
+                raise SandboxUnavailable(
+                    f"The sandboxed kernel mounts the notebook's folder, and this notebook is directly in {workdir}, "
+                    "which holds the home folder or files of other programs. Move the notebook into a folder of its own."
+                )
+            runtime = _private_roots()[0].parent
+            if is_within(resolved(runtime), real):
+                raise SandboxUnavailable(
+                    f"The sandboxed kernel mounts the notebook's folder, and {workdir} holds Jupyter's runtime folder "
+                    f"{runtime}, with the server's token and the connection files of other kernels. "
+                    "Move the notebook into a folder of its own."
+                )
+            # The private folders of the other sandboxed kernels, with their keys, lie in these folders.
+            for holder in (runtime, *_private_roots()):
+                if is_within(real, resolved(holder)):
+                    raise SandboxUnavailable(
+                        f"The sandboxed kernel mounts the notebook's folder, and {workdir} is inside {holder}, "
+                        "which holds the connection files of other kernels. Move the notebook into a folder of its own."
+                    )
+            # Every sandboxed kernel writes the cache folder, so a kernel whose folder holds it can put a link in its place.
+            cache = Path(self.cache_dir).expanduser()
+            if is_within(resolved(cache), real):
+                raise SandboxUnavailable(
+                    f"The sandboxed kernel mounts the notebook's folder, and {workdir} holds the cache folder of the "
+                    f"sandboxed kernels {cache}. Move the notebook into a folder of its own."
+                )
+            # A sandboxed kernel can put a link in place of a subfolder of its own folder.
+            root = self._server_folder()
+            if root is not None and not is_within(real, resolved(root)):
+                raise SandboxUnavailable(
+                    f"The sandboxed kernel mounts the notebook's folder, and {workdir} leads to {real}, "
+                    f"outside the Jupyter server's folder {root}. Move the notebook into a folder of its own."
+                )
+            created = self._private is None
+            if self._private is None:
+                self._private = make_private_folder()
+            try:
+                return await self._prepare(backend, tool, home, workdir, real, kwargs)
+            except BaseException:
+                if created:
+                    self._remove_private()
+                raise
         except BaseException:
-            if created:
-                self._remove_private()
+            self._close_descriptors()
             raise
 
-    async def _prepare(self, backend, tool: str, home: Path, workdir: Path, kwargs: dict[str, Any]) -> dict[str, Any]:
+    async def _open_folder(self, backend, tool: str, workdir: Path) -> Path:
+        """The real path of the notebook's folder: under a bubblewrap with --bind-fd, that of a descriptor that bubblewrap mounts."""
+        if backend is not bwrap:
+            return resolved(workdir)
+        if not await asyncio.to_thread(bwrap.has_bind_fd, tool):
+            self._warn_without_bind_fd(tool)
+            return resolved(workdir)
+        descriptor, real = bwrap.open_folder(workdir)
+        self._descriptors = {real: descriptor}
+        return real
+
+    def _warn_without_bind_fd(self, tool: str) -> None:
+        global _warned_without_bind_fd
+        if _warned_without_bind_fd:
+            return
+        _warned_without_bind_fd = True
+        found = bwrap.version(tool)
+        self.log.warning(
+            "bubblewrap %s, version %s, is older than 0.10.0 and its help lists no --bind-fd, so the sandbox mounts "
+            "each notebook's folder by its path: a sandboxed kernel whose folder holds another notebook's folder can "
+            "put a link in its place while that notebook's kernel starts, and so get a folder outside mounted "
+            "read-write in that kernel's sandbox. bubblewrap 0.10.0 or later closes this.",
+            tool,
+            ".".join(map(str, found)) if found else "unknown",
+        )
+
+    def _close_descriptors(self) -> None:
+        descriptors, self._descriptors = self._descriptors, {}
+        for descriptor in descriptors.values():
+            os.close(descriptor)
+
+    async def _prepare(
+        self, backend, tool: str, home: Path, workdir: Path, real: Path, kwargs: dict[str, Any]
+    ) -> dict[str, Any]:
         private = self._private
         assert private is not None
         km = self.parent
@@ -252,16 +367,15 @@ class SandboxProvisioner(LocalProvisioner):
             km.cache_ports = False
             km.connection_file = str(private / "kernel.json")
             km.ip = str(private / "k")
-        # Where the kernel sees the private folder: at a short path under bubblewrap.
-        inside = backend.PRIVATE_INSIDE or private
-        if inside != private:
-            # jupyter_client then writes kernel.json again from what it holds.
-            clear_connection_file(private / "kernel.json")
+        # The kernel can replace kernel.json under either sandbox: jupyter_client then writes it again from what it holds.
+        clear_connection_file(private / "kernel.json")
         kwargs = await super().pre_launch(**kwargs)
         cmd: list[str] = kwargs["cmd"]
         server_env: dict[str, str] = kwargs.get("env") or {}
         # The sandbox has a PATH of its own, so the command starts from its full path.
         executable = cmd[0] = self._executable(cmd[0], server_env)
+        # Where the kernel sees the private folder: at a short path under bubblewrap.
+        inside = backend.PRIVATE_INSIDE or private
 
         cache = Path(self.cache_dir).expanduser()
         (cache / "matplotlib").mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -278,33 +392,47 @@ class SandboxProvisioner(LocalProvisioner):
                 found += await self._probe_r(executable, env)
         found += self._named_paths(cmd[1:], env, private)
         found += [os.path.expanduser(path) for path in self.read_only]
+        folder = self._descriptors.get(real)
         read_only = self._readable(found, home)
-        if resolved(workdir) in {resolved(path) for path in read_only}:
+        if real in {resolved(path) for path in read_only}:
             self.log.warning(
                 "The notebook's folder %s is on the kernel's import path, so the sandbox mounts it read-only: "
                 "a kernel that could write there could change code that the Jupyter server imports.",
                 workdir,
             )
+        checked: tuple[Path, ...] = ()
+        if folder is not None:
+            repository = open_repository(folder, real)
+            self._descriptors.update(repository)
+            read_only += list(repository)
+        else:
+            # No descriptor keeps these paths: the rules name them as they were checked.
+            kept = repository_of(real)
+            read_only += kept
+            checked = (real, *kept)
 
         if inside != private:
             cmd = self._connect_inside(cmd, private, inside)
 
         policy = Policy(
             workdir=workdir,
-            read_write=[workdir, cache, private],
+            read_write=[real, cache, private],
             read_only=read_only,
             private=private,
             home=home,
             env=env,
             executable=executable,
             private_inside=None if inside == private else inside,
+            descriptors=self._descriptors,
+            checked=checked,
         )
         prefix = backend.command(tool, policy)
+        passed = bwrap.mounted_descriptors(prefix, self._descriptors) if self._descriptors else []
         if python:
             check = [executable, "-I", "-S", "-c", ""]
         else:
             check = ["/bin/sh", "-c", CHECK_EXECUTABLE, executable]
-        await self._check(backend, tool, prefix, check, env, workdir)
+        await self._check(backend, tool, prefix, check, env, workdir, passed)
         self.log.info(
             "Starting the kernel in a sandbox (%s), with the notebook's folder %s read-write",
             backend.NAME,
@@ -312,6 +440,8 @@ class SandboxProvisioner(LocalProvisioner):
         )
         kwargs["cmd"] = prefix + cmd
         kwargs["env"] = env
+        if passed:
+            kwargs["pass_fds"] = (*kwargs.get("pass_fds", ()), *passed)
         return kwargs
 
     def _connect_inside(self, cmd: list[str], private: Path, inside: Path) -> list[str]:
@@ -485,9 +615,19 @@ class SandboxProvisioner(LocalProvisioner):
         return [line for line in result.stdout.splitlines() if os.path.isabs(line)]
 
     async def _check(
-        self, backend, tool: str, prefix: list[str], check: list[str], env: dict[str, str], workdir: Path
+        self,
+        backend,
+        tool: str,
+        prefix: list[str],
+        check: list[str],
+        env: dict[str, str],
+        workdir: Path,
+        passed: list[int],
     ) -> None:
-        """Run the check in the sandbox once, and turn a failure into a message with what to install or set."""
+        """Run the check in the sandbox once, and turn a failure into a message with what to install or set.
+
+        `passed` are the descriptors that the sandbox mounts.
+        """
         try:
             result = await asyncio.to_thread(
                 subprocess.run,
@@ -497,6 +637,7 @@ class SandboxProvisioner(LocalProvisioner):
                 capture_output=True,
                 text=True,
                 timeout=60,
+                pass_fds=passed,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             raise SandboxUnavailable(f"{backend.NAME} could not start the sandboxed kernel: {error}") from error
@@ -521,8 +662,16 @@ class SandboxProvisioner(LocalProvisioner):
             return
         os.killpg(group, signum)
 
+    async def launch_kernel(self, cmd: list[str], **kwargs: Any) -> dict[str, Any]:
+        try:
+            return await super().launch_kernel(cmd, **kwargs)
+        finally:
+            # bubblewrap has its own copies of the descriptors once it runs.
+            self._close_descriptors()
+
     async def cleanup(self, restart: bool = False) -> None:
         await super().cleanup(restart=restart)
+        self._close_descriptors()
         if not restart:
             self._remove_private()
 
