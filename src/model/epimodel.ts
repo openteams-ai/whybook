@@ -189,7 +189,13 @@ import type {
   IGuardHeld,
   IGuardSettings
 } from './guard';
-import { DEFAULT_GUARD, guardBody, guardColumn, heldWords } from './guard';
+import {
+  DEFAULT_GUARD,
+  guardBody,
+  guardColumn,
+  heldWords,
+  sensitivityOf
+} from './guard';
 import {
   axisValueText,
   axisValues,
@@ -464,6 +470,7 @@ export class EpiSettings {
     this._changed.emit();
     const keys: Record<keyof IGuardSettings, string> = {
       mode: 'reviewGuard',
+      sensitivity: 'guardSensitivity',
       privacy: 'guardPrivacy',
       privacyModel: 'guardPrivacyModel',
       execution: 'guardExecution',
@@ -1181,7 +1188,11 @@ export class EpiModel implements IDisposable {
       }
     }
     return guardBody(
-      { ...this.settings.guard, mode: this.guardMode },
+      {
+        ...this.settings.guard,
+        mode: this.guardMode,
+        sensitivity: sensitivityOf(this.settings.guard, this.guardFixed)
+      },
       {
         session: this.guardSession,
         sandboxed: this.sandboxed,

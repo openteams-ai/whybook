@@ -21,15 +21,18 @@ stricter answer winning. What happens next depends on the mode:
   a cell does not run. A ``guard_held`` event tells the view.
 - none: nothing is checked.
 
-An answer of the analyst is kept for the session (``Memory``): a prompt or a
-cell whose every flag the analyst allowed before goes without a question, and
-the note of an answer joins the policy that the guard model reads.
+An answer of the analyst is kept for the session (``Memory``): it counts for
+the same text, and for a later text whose every flag names its risk and was
+allowed before, such as a literal address. The note of an answer joins the
+policy that the guard model reads. How much the guard asks, and what an answer
+counts for, depends on the sensitivity (``SENSITIVITIES``).
 """
 
 from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import json
 import logging
 import secrets
@@ -43,6 +46,30 @@ from .rules import Dataset, Finding, Flag, check_code as code_rules, check_text 
 log = logging.getLogger(__name__)
 
 MODES = ("ask", "reject", "none")
+
+
+@dataclass(frozen=True)
+class Sensitivity:
+    """What a position of the guard's sensitivity does (``Settings.sensitivity``), and nothing more."""
+
+    # A finding whose strictest flag is "ask" goes with no question and is not held back, unless it has a flag of ALWAYS_ASKS.
+    lets_asks_go: bool
+    # An answer counts for a later text whose every flag names its risk and was allowed; without it, for the same text alone.
+    keeps_flags: bool
+    # The privacy guard keeps a "Send" for every later prompt with the same rules, the same kinds of details, whatever their values.
+    keeps_rules: bool
+
+
+SENSITIVITIES = {
+    "low": Sensitivity(lets_asks_go=True, keeps_flags=True, keeps_rules=True),
+    "balanced": Sensitivity(lets_asks_go=False, keeps_flags=True, keeps_rules=False),
+    "high": Sensitivity(lets_asks_go=False, keeps_flags=False, keeps_rules=False),
+}
+# The kinds of flag that ask at every sensitivity: code that the guard cannot read, and a write of a file that other programs run at their start in the folder.
+ALWAYS_ASKS = frozenset({"unreadable", "start-up file in the folder"})
+# An event lists this many flags, and shows this many characters of the text.
+FLAGS_SHOWN = 12
+TEXT_SHOWN = 20_000
 # While a check waits for the analyst, the stream sends a ping this often:
 # writing to a closed view raises, which stops the request.
 PING_SECONDS = 15
@@ -83,6 +110,13 @@ class Settings:
     # The server fixes the mode (c.Whybook.review_guard): the data of every notebook counts as real, and
     # what "Allow for this session" allowed lets nothing go.
     enforced: bool = False
+    # How much the guard asks: low, balanced or high (SENSITIVITIES).
+    sensitivity: str = "balanced"
+
+    def __post_init__(self) -> None:
+        # A guard that the server fixes asks about every finding: low counts as balanced.
+        if not isinstance(self.sensitivity, str) or self.sensitivity not in SENSITIVITIES or (self.enforced and self.sensitivity == "low"):
+            self.sensitivity = "balanced"
 
     @classmethod
     def from_body(cls, body: Any, fixed: str = "") -> Settings:
@@ -123,6 +157,7 @@ class Settings:
             session=text("session", 80) or "",
             background=data.get("background") is True,
             enforced=enforced,
+            sensitivity=data["sensitivity"] if isinstance(data.get("sensitivity"), str) else "balanced",
         )
 
     @property
@@ -134,7 +169,7 @@ class Settings:
         return self.mode != "none" and self.execution
 
     def to_json(self) -> dict[str, Any]:
-        return {"mode": self.mode, "privacy": self.privacy, "execution": self.execution, "sandboxed": self.sandboxed}
+        return {"mode": self.mode, "privacy": self.privacy, "execution": self.execution, "sandboxed": self.sandboxed, "sensitivity": self.sensitivity}
 
 
 def settings_of(config: Any) -> Settings:
@@ -154,6 +189,23 @@ def without_guard(config: Any) -> Any:
 # The session's memory
 
 
+@dataclass(frozen=True)
+class Scope:
+    """What an answer counts for: the text it was for, the flags that name their risk, and the rules of its flags."""
+
+    # The hash of the checked text (_digest).
+    digest: str = ""
+    # The kind and the text of each flag that names its risk (Flag.names).
+    named: frozenset[tuple[str, str]] = frozenset()
+    # The kind and the rule of each flag of a rule, which the privacy guard keeps at low.
+    rules: frozenset[tuple[str, str]] = frozenset()
+
+    @classmethod
+    def of(cls, finding: Finding, checked: str) -> Scope:
+        flags = [flag for flag in finding.flags if flag.text]
+        return cls(checked, frozenset((flag.kind, flag.text) for flag in flags if flag.names), frozenset((flag.kind, flag.rule) for flag in flags))
+
+
 @dataclass
 class Answer:
     guard: str
@@ -163,6 +215,7 @@ class Answer:
     time: float
     # The analyst's "Allow for this session" on a held item, rather than an answer in the dialog.
     of_held: bool = False
+    scope: Scope = field(default_factory=Scope)
 
 
 @dataclass
@@ -174,6 +227,14 @@ class Held:
     time: float
     # The prompt went with its flagged parts masked; False when it did not go.
     masked: bool = False
+    # What "Allow for this session" on this item counts for.
+    scope: Scope = field(default_factory=Scope)
+
+
+def _digest(guard: str, text: str, settings: Settings) -> str:
+    """The hash of a checked text, with the kernel's context, which changes what the text reaches."""
+    checked = f"{guard}\n{settings.sandboxed}\n{settings.language}\n{text}"
+    return hashlib.sha256(checked.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 @dataclass
@@ -186,21 +247,24 @@ class Memory:
     def notes(self, guard: str) -> list[str]:
         return [answer.note for answer in self.answers if answer.guard == guard and answer.answer == "allow" and answer.note]
 
-    def allows(self, guard: str, finding: Finding, enforced: bool = False) -> bool:
-        """Whether the analyst allowed every flag of a rule before, in this session. A flag of a model has no text, and needs a question.
+    def allows(self, guard: str, finding: Finding, checked: str, sensitivity: Sensitivity, enforced: bool = False) -> bool:
+        """Whether an answer of the session lets a text go without a question: ``checked`` is the text's digest.
 
-        Under a guard that the server fixes (``enforced``), only the answers in the dialog of ask mode count,
-        and not what "Allow for this session" allowed.
+        An answer counts for the same text. Where the sensitivity keeps flags, it also counts for a text whose every
+        flag names its risk and was allowed before; a flag of a model has no text, and counts only for the same text.
+        The privacy guard at low keeps it by its rules. Under a guard that the server fixes (``enforced``), only the
+        answers in the dialog of ask mode count, and not what "Allow for this session" allowed.
         """
-        if not finding.flags or any(not flag.text for flag in finding.flags):
+        scopes = [answer.scope for answer in self.answers if answer.guard == guard and answer.answer == "allow" and not (enforced and answer.of_held)]
+        if any(scope.digest == checked for scope in scopes):
+            return True
+        if not finding.flags or not sensitivity.keeps_flags:
             return False
-        allowed = {
-            pair
-            for answer in self.answers
-            if answer.guard == guard and answer.answer == "allow" and not (enforced and answer.of_held)
-            for pair in answer.flags
-        }
-        return all((flag.kind, flag.text) in allowed for flag in finding.flags)
+        if sensitivity.keeps_rules and guard == "privacy":
+            rules = {pair for scope in scopes for pair in scope.rules}
+            return all(flag.text and (flag.kind, flag.rule) in rules for flag in finding.flags)
+        named = {pair for scope in scopes for pair in scope.named}
+        return all(flag.text and flag.names and (flag.kind, flag.text) in named for flag in finding.flags)
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -224,22 +288,34 @@ def memory(session: str) -> Memory:
     return SESSIONS[session]
 
 
-def remember(session: str, guard: str, finding: Finding, note: str | None) -> None:
+def remember(session: str, guard: str, finding: Finding, note: str | None, checked: str = "") -> None:
     kept = memory(session)
-    kept.answers.append(Answer(guard, tuple((flag.kind, flag.text) for flag in finding.flags if flag.text), "allow", note, time.time()))
+    kept.answers.append(Answer(guard, tuple((flag.kind, flag.text) for flag in finding.flags if flag.text), "allow", note, time.time(), scope=Scope.of(finding, checked)))
     del kept.answers[:-MAX_KEPT]
 
 
+def _pairs(flags: list[Any]) -> tuple[tuple[str, str], ...]:
+    """The kinds and texts of the flags of an event, as the view sends them back."""
+    return tuple((str(flag.get("kind"))[:80], str(flag.get("text"))[:200]) for flag in flags[:20] if isinstance(flag, dict) and flag.get("text"))
+
+
 def remember_flags(session: str, guard: str, flags: Any, note: Any) -> bool:
-    """Allow, for the session, what a held item flagged: the analyst's "Allow for this session". False when the flags are not a list of kinds and texts."""
+    """Allow, for the session, what a held item flagged: the analyst's "Allow for this session". False when the flags are not a list of kinds and texts.
+
+    The flags name the item: what the guard kept of the newest held item with these flags counts, its text
+    and its flags that name their risk, as for an answer in the dialog.
+    """
     if guard not in ANSWERS or not isinstance(flags, list):
         return False
-    pairs = tuple((str(flag.get("kind"))[:80], str(flag.get("text"))[:200]) for flag in flags[:20] if isinstance(flag, dict) and flag.get("text"))
+    pairs = _pairs(flags)
     if not pairs:
         return False
     clean = note.strip()[:MAX_NOTE] if isinstance(note, str) and note.strip() else None
     kept = memory(session)
-    kept.answers.append(Answer(guard, pairs, "allow", clean, time.time(), of_held=True))
+    item = next((item for item in reversed(kept.held) if item.guard == guard and _pairs(item.flags) == pairs), None)
+    # Without the item, a flag of a later text counts only where that flag names its risk (Memory.allows).
+    scope = item.scope if item else Scope(named=frozenset(pairs))
+    kept.answers.append(Answer(guard, pairs, "allow", clean, time.time(), of_held=True, scope=scope))
     del kept.answers[:-MAX_KEPT]
     return True
 
@@ -357,34 +433,37 @@ async def _model_finding(model_id: str | None, parts: models.Parts, threads: int
 Emit = Callable[[dict[str, Any]], None]
 
 
+def _clean(text: str, finding: Finding, settings: Settings) -> bool:
+    """Whether a second reading of the masked text finds nothing that a rule rejects, such as a key that masking could not find whole.
+
+    Each placeholder is read as one neutral mark: "[pregnancy or children]" is no detail, and "(masked)" no list
+    or value of a column.
+    """
+    return text_rules(mask(text, finding, "(masked)"), settings.dataset).decision != "reject"
+
+
 async def _decide(
     guard: str, what: str, text: str, finding: Finding, settings: Settings, emit: Emit, extra: dict[str, Any], maskable: bool
 ) -> Outcome:
-    """Ask the analyst, or hold back, by the mode: the end of every check."""
+    """Ask the analyst, or hold back, by the mode and the sensitivity: the end of every check."""
     kept = memory(settings.session)
+    position = SENSITIVITIES[settings.sensitivity]
     if finding.decision == "allow":
         return Outcome(True, text, finding)
-    if kept.allows(guard, finding, settings.enforced):
+    if position.lets_asks_go and finding.decision == "ask" and not any(flag.kind in ALWAYS_ASKS for flag in finding.flags):
+        return Outcome(True, text, finding, by="sensitivity")
+    checked = _digest(guard, text, settings)
+    if kept.allows(guard, finding, checked, position, settings.enforced):
         return Outcome(True, text, finding, by="memory")
     masked = mask(text, finding) if maskable else None
-    can_mask = masked is not None and masked != text and all(flag.text for flag in finding.flags)
+    can_mask = masked is not None and masked != text and all(flag.text for flag in finding.flags) and _clean(text, finding, settings)
     reason = finding.reasons()
+    shown = {"flags": [flag.to_json() for flag in finding.flags[:FLAGS_SHOWN]], "flags_more": max(0, len(finding.flags) - FLAGS_SHOWN)}
     # Nobody waits on a request in the background, such as a table's labels: ask mode holds it back, without a question.
     if settings.mode == "reject" or settings.background:
-        kept.held.append(Held(guard, what, [flag.to_json() for flag in finding.flags][:12], reason, time.time(), masked=can_mask))
+        kept.held.append(Held(guard, what, shown["flags"], reason, time.time(), masked=can_mask, scope=Scope.of(finding, checked)))
         del kept.held[:-MAX_KEPT]
-        emit(
-            {
-                "type": "guard_held",
-                "guard": guard,
-                "what": what,
-                "flags": [flag.to_json() for flag in finding.flags][:12],
-                "reason": reason,
-                "masked": can_mask,
-                "background": settings.background,
-                **extra,
-            }
-        )
+        emit({"type": "guard_held", "guard": guard, "what": what, **shown, "reason": reason, "masked": can_mask, "background": settings.background, **extra})
         if can_mask:
             return Outcome(True, masked or text, finding, by="mode", reason=reason)
         return Outcome(False, text, finding, by="mode", reason=reason)
@@ -398,11 +477,15 @@ async def _decide(
             "guard": guard,
             "what": what,
             "decision": finding.decision,
-            "flags": [flag.to_json() for flag in finding.flags][:12],
+            **shown,
             "reason": reason,
-            "text": text[:20000],
-            "masked": masked[:20000] if can_mask and masked else None,
+            "text": text[:TEXT_SHOWN],
+            # The dialog says how much of the text it leaves out.
+            **({"length": len(text)} if len(text) > TEXT_SHOWN else {}),
+            "masked": masked[:TEXT_SHOWN] if can_mask and masked else None,
             "sandboxed": settings.sandboxed,
+            # The dialog says what an answer counts for.
+            "sensitivity": settings.sensitivity,
             "choices": list(ANSWERS[guard]) if can_mask or guard == "execution" else ["send", "stop"],
             **extra,
         }
@@ -414,7 +497,7 @@ async def _decide(
     finally:
         PENDING.pop(ask_id, None)
     if choice in ("send", "run"):
-        remember(settings.session, guard, finding, note)
+        remember(settings.session, guard, finding, note, checked)
         return Outcome(True, text, finding, by="analyst")
     if choice == "mask" and can_mask:
         return Outcome(True, masked or text, finding, by="analyst")
@@ -465,11 +548,11 @@ async def check_code(
         running = [part for part, found in zip(parts, findings) if not (found.note and not found.flags)]
         # Read together, the cells resolve the names that one imports for another. A joined text that does not
         # compile, as when IPython removes the indentation of one cell, is read cell by cell.
-        finding = code_rules("\n\n".join(running), sandboxed=settings.sandboxed, language=settings.language)
-        if finding.note:
-            finding = Finding()
-            for found in findings:
-                finding = finding + Finding(found.flags)
+        joined = code_rules("\n\n".join(running), sandboxed=settings.sandboxed, language=settings.language)
+        finding = Finding() if joined.note else joined
+        # Each cell also keeps what it reaches alone: a cell magic, or a line that automagic runs, only starts a cell.
+        for found in findings:
+            finding = finding + Finding(found.flags)
     notes: list[str] = []
     if finding.decision != "reject" and settings.execution_model:
         parts = models.code_parts(code, settings.sandboxed, settings.folder, settings.language)

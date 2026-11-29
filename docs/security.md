@@ -73,7 +73,13 @@ The review guard reads every prompt before it goes to a model outside the machin
 - Reject holds back what the guard flagged, and the work goes on.
 - None checks nothing.
 
-A guard model on this machine can also read the prompts and the code, in addition to the rules. You choose the mode in the AI models panel, and an administrator can lock it for every user with `c.Whybook.review_guard`.
+The sensitivity, under the mode, decides how much the guard asks:
+
+- "Low" lets the smaller findings go, such as a shell command or an identifier alone, and still asks about the network, keys, start-up files and code that it cannot read.
+- "Balanced" asks about everything it flags. An answer counts for the rest of the session: for the same address, path, command or flagged part, and otherwise for that cell alone.
+- "High" asks about every cell or prompt that it flags, and keeps an answer only for the same text.
+
+A guard model on this machine can also read the prompts and the code, in addition to the rules. You choose the mode and the sensitivity in the AI models panel. An administrator can lock the mode for every user with `c.Whybook.review_guard`, and "Low" then counts as "Balanced".
 
 ## The sandboxed kernel
 

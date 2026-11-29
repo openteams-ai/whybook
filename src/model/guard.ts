@@ -14,6 +14,13 @@ import type { IColumn } from '../tokens';
 /** Ask the analyst, hold back without asking, or check nothing. */
 export type GuardMode = 'ask' | 'reject' | 'none';
 
+/**
+ * How much the guard asks: low lets what might be fine go, balanced keeps an
+ * answer for the session, high keeps one only for the same text
+ * (whybook/server/guard/review.py).
+ */
+export type GuardSensitivity = 'low' | 'balanced' | 'high';
+
 /** The analyst's answer: send as it is, send with the flagged parts masked, run, or stop. */
 export type GuardAnswer = 'send' | 'mask' | 'run' | 'stop';
 
@@ -51,6 +58,12 @@ export interface IGuardEvent {
   review?: string;
   /** Why the guard model did not run, when it did not. */
   model_note?: string;
+  /** How many flags `flags` leaves out: the server sends at most 12. */
+  flags_more?: number;
+  /** The characters of the whole text, when `text` holds only its start. */
+  length?: number;
+  /** The sensitivity that the question was asked at: what an answer then counts for. */
+  sensitivity?: GuardSensitivity;
 }
 
 /** What the guard held back in reject mode. */
@@ -91,6 +104,7 @@ export interface IGuardMemory {
 /** The guard's settings, from the plugin's settings: schema/plugin.json. */
 export interface IGuardSettings {
   mode: GuardMode;
+  sensitivity: GuardSensitivity;
   privacy: boolean;
   /** A guard model of the server, or '' for the rules alone. */
   privacyModel: string;
@@ -104,6 +118,7 @@ export interface IGuardSettings {
 
 export const DEFAULT_GUARD: IGuardSettings = {
   mode: 'ask',
+  sensitivity: 'balanced',
   privacy: true,
   privacyModel: '',
   execution: true,
@@ -136,6 +151,7 @@ export const DEFAULT_POLICY = `What may leave this machine for an AI model that 
 /** The guard's settings from the plugin's settings, each with its default. */
 export function readGuard(all: {
   reviewGuard?: unknown;
+  guardSensitivity?: unknown;
   guardPrivacy?: unknown;
   guardPrivacyModel?: unknown;
   guardExecution?: unknown;
@@ -149,6 +165,10 @@ export function readGuard(all: {
       all.reviewGuard === 'reject' || all.reviewGuard === 'none'
         ? all.reviewGuard
         : 'ask',
+    sensitivity:
+      all.guardSensitivity === 'low' || all.guardSensitivity === 'high'
+        ? all.guardSensitivity
+        : 'balanced',
     privacy: all.guardPrivacy !== false,
     privacyModel: text(all.guardPrivacyModel),
     execution: all.guardExecution !== false,
@@ -203,6 +223,7 @@ export function guardBody(
 ): Record<string, unknown> {
   return {
     mode: settings.mode,
+    sensitivity: settings.sensitivity,
     privacy: settings.privacy,
     privacy_model: settings.privacyModel || null,
     execution: settings.execution,
@@ -219,6 +240,19 @@ export function guardBody(
       columns: context.columns.slice(0, 400)
     }
   };
+}
+
+/**
+ * The sensitivity as it holds: a mode that the server fixes for every user
+ * (c.Whybook.review_guard) counts Low as Balanced.
+ */
+export function sensitivityOf(
+  settings: IGuardSettings,
+  fixed: boolean
+): GuardSensitivity {
+  return fixed && settings.sensitivity === 'low'
+    ? 'balanced'
+    : settings.sensitivity;
 }
 
 /** A part of a text, flagged or not, for the dialog's marks. */

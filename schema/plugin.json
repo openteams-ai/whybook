@@ -326,6 +326,26 @@
       ],
       "default": "ask"
     },
+    "guardSensitivity": {
+      "title": "Review guard: sensitivity",
+      "description": "How much the guard asks, and how long it keeps an answer. A guard that the server fixes counts Low as Balanced.",
+      "type": "string",
+      "oneOf": [
+        {
+          "const": "low",
+          "title": "Low: ask only about what should not be sent or run"
+        },
+        {
+          "const": "balanced",
+          "title": "Balanced: ask about what was flagged, and keep my answers for the session"
+        },
+        {
+          "const": "high",
+          "title": "High: ask about what was flagged, and keep an answer only for the same text"
+        }
+      ],
+      "default": "balanced"
+    },
     "guardPrivacy": {
       "title": "Review guard: check prompts (data privacy)",
       "description": "Rules read every prompt before it goes to a model on another machine, for identifiers, personal details, small counts and keys.",

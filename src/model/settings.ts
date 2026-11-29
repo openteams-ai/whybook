@@ -48,6 +48,7 @@ interface IPluginSettings {
   findDefaults?: unknown;
   exploredOrder?: unknown;
   reviewGuard?: unknown;
+  guardSensitivity?: unknown;
   guardPrivacy?: unknown;
   guardPrivacyModel?: unknown;
   guardExecution?: unknown;

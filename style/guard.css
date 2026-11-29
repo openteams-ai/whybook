@@ -1,4 +1,28 @@
 /*
+ * The sensitivity of the review guard, under its mode in the AI models panel
+ * (src/ui/guard.tsx).
+ */
+.jp-Epi-guard-sensitivity {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* What the chosen sensitivity does: a line like the mode's, with a class of its own. */
+.jp-Epi-guard-sensitivityline {
+  font-size: var(--jp-ui-font-size0);
+  line-height: 1.35;
+  color: var(--jp-ui-font-color2);
+}
+
+/* A mode that the server fixes counts Low as Balanced: Low cannot be chosen. */
+.jp-Epi-segmented.jp-mod-lowfixed .jp-Epi-segment[data-value='low'] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/*
  * The question before a kernel starts outside the sandbox
  * (src/ui/sandboxask.tsx): JupyterLab's dialog grows to 1000px wide.
  */

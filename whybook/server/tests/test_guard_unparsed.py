@@ -55,8 +55,9 @@ def test_a_cell_that_does_not_compile_runs_no_line_and_goes(code, error, sandbox
         # A cell magic's body is another language, and it runs.
         ("%%bash\nls -la\nif [ -d data ]; then echo yes; fi", "shell"),
         ("%%writefile helpers.py\ndef f(:\n    pass", "unreadable"),
-        # IPython runs what the rules cannot read: a shell command assigned to a name, and a cell that all lines indent alike.
-        ("files = !ls ~/.ssh", "unreadable"),
+        # A shell command assigned to a name runs as IPython's getoutput, and the shell rules read it.
+        ("files = !ls data", "shell"),
+        # IPython runs what the rules cannot read: a cell that all lines indent alike.
         ("    import os\n    os.listdir('/etc')", "unreadable"),
         # Its first line runs before Python finds the return outside a function.
         ("!echo hi\nreturn 5", "shell"),

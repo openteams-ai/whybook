@@ -7,6 +7,7 @@ import type { EpiModel } from '../model/epimodel';
 import type {
   GuardAnswer,
   GuardMode,
+  GuardSensitivity,
   IGuardEvent,
   IGuardMemory,
   IGuardSettings
@@ -21,8 +22,10 @@ import {
   levelWords,
   markedParts,
   marksByRule,
+  sensitivityOf,
   SUGGESTED_GUARD_MODEL
 } from '../model/guard';
+import { countText } from '../model/numbers';
 import { HelpButton, useModel } from './common';
 import { Segmented } from './segmented';
 
@@ -128,6 +131,9 @@ export function GuardQuestion(props: {
     () => marksByRule(shown, event.flags),
     [shown, event.flags]
   );
+  // The server sends the start of a long text, and at most 12 flags.
+  const cut = React.useMemo(() => cutWords(event), [event]);
+  const more = moreWords(event);
   const text = React.useRef<HTMLPreElement>(null);
   React.useEffect(() => {
     // The whole text opens at its first flagged part.
@@ -203,6 +209,9 @@ export function GuardQuestion(props: {
           </li>
         ))}
       </ul>
+      {more && (
+        <div className="jp-Epi-guard-note jp-Epi-guard-more">{more}</div>
+      )}
       <div className="jp-Epi-guard-caption">
         {privacy ? 'The text that would leave this machine' : 'The code'}
         {pieces
@@ -213,6 +222,7 @@ export function GuardQuestion(props: {
             ? `, ${lineCount} lines`
             : ''}
       </div>
+      {cut && <div className="jp-Epi-guard-note jp-Epi-guard-cut">{cut}</div>}
       <pre className="jp-Epi-guard-text" ref={text}>
         {pieces
           ? pieces.map((piece, index) => (
@@ -269,13 +279,23 @@ export function GuardQuestion(props: {
           }}
         />
       </label>
-      <div className="jp-Epi-guard-hint">
-        {privacy
-          ? 'The guard keeps your answer for this session, and does not ask again about the same parts.'
-          : 'The guard keeps your answer for this session, and does not ask again about the same code.'}
-      </div>
+      <div className="jp-Epi-guard-hint">{answerScope(event)}</div>
     </div>
   );
+}
+
+/** What an answer to a question counts for, by its guard and the sensitivity that it was asked at. */
+function answerScope(event: IGuardEvent): string {
+  const privacy = event.guard === 'privacy';
+  if (event.sensitivity === 'high') {
+    return `The guard keeps your answer for this ${privacy ? 'text' : 'code'} alone, and asks again about any other.`;
+  }
+  if (!privacy) {
+    return 'The guard keeps your answer for this session: it does not ask again about this code, nor about the same address, path or command in other code.';
+  }
+  return event.sensitivity === 'low'
+    ? 'The guard keeps your answer for this session, and does not ask again about parts of the same kinds.'
+    : 'The guard keeps your answer for this session, and does not ask again about the same parts.';
 }
 
 /** A text of one long line of JSON, indented one space a level; any other text as it is. */
@@ -306,6 +326,29 @@ function markWords(count: number): string {
     : `${count} parts are marked below.`;
 }
 
+/**
+ * "The first 20,000 of 24,254 characters.", for a text that the server cut;
+ * null for a whole text. The server counts characters as Python does, by
+ * code point.
+ */
+function cutWords(event: IGuardEvent): string | null {
+  if (typeof event.length !== 'number') {
+    return null;
+  }
+  const first = Array.from(event.text).length;
+  return event.length > first
+    ? `The first ${countText(first)} of ${countText(event.length)} characters.`
+    : null;
+}
+
+/** "and 37 more", for the flags that the server's list leaves out; null when it holds every flag. */
+function moreWords(event: IGuardEvent): string | null {
+  const more = event.flags_more;
+  return typeof more === 'number' && more > 0
+    ? `and ${countText(more)} more`
+    : null;
+}
+
 const MODES: { value: GuardMode; label: string; title: string }[] = [
   {
     value: 'ask',
@@ -329,14 +372,33 @@ const MODE_WORDS: Record<GuardMode, string> = {
   none: 'None: nothing is checked. Prompts leave this machine as they are, and code that the AI wrote runs as it is.'
 };
 
+const SENSITIVITIES: { value: GuardSensitivity; label: string }[] = [
+  { value: 'low', label: 'Low' },
+  { value: 'balanced', label: 'Balanced' },
+  { value: 'high', label: 'High' }
+];
+
+/** What each sensitivity does, under the choice and in its tooltip. */
+const SENSITIVITY_WORDS: Record<GuardSensitivity, string> = {
+  low: 'Asks only about what should not leave this machine, what should not run, and code that it cannot read.',
+  balanced:
+    'Asks about everything it flags, and remembers an answer for the rest of the session.',
+  high: 'Asks about every cell or prompt that it flags, and remembers an answer only for the same text.'
+};
+
+/** Why Low cannot be chosen under a mode that the server fixes, in its tooltip. */
+const LOW_FIXED =
+  'Fixed on the server: c.Whybook.review_guard counts Low as Balanced.';
+
 const GUARD_HELP =
   'The review guard checks what Whybook would send to a model on another machine, and code that an AI wrote before it runs. Rules check on this machine, in at most a few hundredths of a second. A guard model, also on this machine, can read what the rules cannot: it takes a few seconds for each check.';
 
 /**
- * The review guard in the AI models panel: the mode, the two guards with
- * what each checks, the guard models, the notebook's data, the policy, and
- * what the guard kept in this session. The words are long on purpose: the
- * owner asked for check boxes that say what they do, to be cut later.
+ * The review guard in the AI models panel: the mode, the sensitivity, the
+ * two guards with what each checks, the guard models, the notebook's data,
+ * the policy, and what the guard kept in this session. The words are long
+ * on purpose: the owner asked for check boxes that say what they do, to be
+ * cut later.
  */
 export function GuardSection(props: { model: EpiModel }): JSX.Element {
   const { model } = props;
@@ -345,6 +407,7 @@ export function GuardSection(props: { model: EpiModel }): JSX.Element {
   const set = (patch: Partial<IGuardSettings>) =>
     model.settings.setGuard(patch);
   const mode = model.guardMode;
+  const sensitivity = sensitivityOf(guard, model.guardFixed);
   const off = mode === 'none';
   // A mode that the server sets keeps both guards on.
   const privacyOn = guard.privacy || model.guardFixed;
@@ -396,6 +459,30 @@ export function GuardSection(props: { model: EpiModel }): JSX.Element {
           Fixed on the server, with both guards on: c.Whybook.review_guard
         </div>
       )}
+      <div className="jp-Epi-guard-sensitivity">
+        <span className="jp-Epi-tasklabel">Sensitivity</span>
+        <Segmented
+          label="Sensitivity"
+          value={sensitivity}
+          className={model.guardFixed ? 'jp-mod-lowfixed' : undefined}
+          options={SENSITIVITIES.map(option => ({
+            value: option.value,
+            label: option.label,
+            title:
+              model.guardFixed && option.value === 'low'
+                ? LOW_FIXED
+                : SENSITIVITY_WORDS[option.value]
+          }))}
+          onChange={value => {
+            if (!(model.guardFixed && value === 'low')) {
+              set({ sensitivity: value });
+            }
+          }}
+        />
+      </div>
+      <div className="jp-Epi-guard-sensitivityline">
+        {SENSITIVITY_WORDS[sensitivity]}
+      </div>
       <fieldset className="jp-Epi-guard-group" disabled={off}>
         <legend>Data privacy: what leaves this machine</legend>
         <Check

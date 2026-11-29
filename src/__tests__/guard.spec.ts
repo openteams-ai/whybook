@@ -47,6 +47,7 @@ describe('the settings of the review guard', () => {
     expect(readSettings(composite, user).guard).toEqual(DEFAULT_GUARD);
     expect(DEFAULT_GUARD).toEqual({
       mode: 'ask',
+      sensitivity: 'balanced',
       privacy: true,
       privacyModel: '',
       execution: true,
@@ -91,6 +92,7 @@ describe('guardBody', () => {
     });
     expect(body).toEqual({
       mode: 'ask',
+      sensitivity: 'balanced',
       privacy: true,
       privacy_model: null,
       execution: true,

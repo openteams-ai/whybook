@@ -52,6 +52,10 @@ those are allowed, since code that tries them fails without harm. The files
 that programs run at their start in the folder are the other way round: the
 sandbox shares the folder with the kernels and the programs that start there
 later, outside it.
+
+Each flag says whether its text names the risk (``Flag.names``): a literal
+address, a literal path, or a command whose words are all literal does, and
+an answer of the analyst for it counts for another cell with the same flag.
 """
 
 from __future__ import annotations
@@ -70,7 +74,8 @@ import shlex
 import string
 import sys
 from bisect import bisect_right
-from dataclasses import asdict, dataclass, field
+from collections import Counter
+from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from keyword import iskeyword
 from typing import Any, Iterable
@@ -88,9 +93,12 @@ class Flag:
     rule: str
     level: str
     by: str = "rules"
+    # Whether the text names the risk, so that an answer for it counts for another text with the same flag: a literal
+    # address, path or command does; code that the guard cannot read, or a call with a variable, does not.
+    names: bool = True
 
     def to_json(self) -> dict[str, str]:
-        return asdict(self)
+        return {"kind": self.kind, "text": self.text, "rule": self.rule, "level": self.level, "by": self.by}
 
 
 @dataclass(frozen=True)
@@ -321,6 +329,8 @@ class Dataset:
     names: frozenset[str] = frozenset()
     # What each column can hold, by its name in lower case: one domain for each frame that has a column of that name.
     domains: dict[str, tuple[Domain, ...]] = field(default_factory=dict)
+    # The columns that the listing tags as identifiers, such as patient_id.
+    identifiers: frozenset[str] = frozenset()
 
     @classmethod
     def from_json(cls, data: Any) -> Dataset:
@@ -330,6 +340,7 @@ class Dataset:
         unit = data.get("unit") if isinstance(data.get("unit"), str) and data.get("unit") else None
         personal: dict[str, list[str]] = {}
         names: set[str] = set()
+        identifiers: set[str] = set()
         domains: dict[str, tuple[Domain, ...]] = {}
         columns = data.get("columns") if isinstance(data.get("columns"), list) else []
         for column in columns[:400]:
@@ -337,6 +348,8 @@ class Dataset:
                 continue
             name = column["name"][:80]
             names.add(name)
+            if column.get("tag") == "id":
+                identifiers.add(name)
             domain = Domain.of(column)
             if domain is not None:
                 domains[name.lower()] = domains.get(name.lower(), ()) + (domain,)
@@ -352,6 +365,7 @@ class Dataset:
             personal=personal,
             names=frozenset(names),
             domains=domains,
+            identifiers=frozenset(identifiers),
         )
 
     def __post_init__(self) -> None:
@@ -385,10 +399,6 @@ class Dataset:
         """Whether a column holds a few codes in every frame that has it, as sex does; False when the notebook does not tell."""
         domains = self.domains.get(column.lower(), ())
         return bool(domains) and all(domain.coded for domain in domains)
-
-
-def _span_near(position: int, spans: Iterable[tuple[int, int]], radius: int = NEAR) -> bool:
-    return any(start - radius <= position <= end + radius for start, end in spans)
 
 
 def _value(text: str, match: re.Match[str], group: int) -> str:
@@ -482,6 +492,11 @@ class Spans:
     def holds(self, place: int) -> bool:
         index = bisect_right(self.starts, place) - 1
         return index >= 0 and place < self.ends[index]
+
+
+def _around(spans: Iterable[tuple[int, int]], radius: int = NEAR) -> Spans:
+    """The places within ``radius`` characters of the spans: where a detail stands next to an identifier."""
+    return Spans((start - radius, end + radius + 1) for start, end in spans)
 
 
 def _cells(line: str) -> list[str]:
@@ -818,7 +833,8 @@ def _describing(text: str, dataset: Dataset) -> Spans:
     ["1: Never, ...", "Item 104. How often ...?", "Q104", "parents_know_where_you_are"]
     describes the column parents_know_where_you_are: Q104 is the name of its
     question, not a person's identifier. A record names its columns in its
-    keys, and holds values.
+    keys, and holds values. The prompts' own dicts hold names under their own
+    keys (_describes).
     """
     if not dataset.names:
         return Spans()
@@ -826,10 +842,37 @@ def _describing(text: str, dataset: Dataset) -> Spans:
     for pattern in (LIST, DICT):
         for match in pattern.finditer(text):
             value = _literal(match.group(0))
-            items = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
-            if any(isinstance(item, str) and dataset.column(item.strip()) is not None for item in items):
+            if isinstance(value, dict):
+                named = any(_describes(key, item, dataset) for key, item in value.items())
+            else:
+                named = isinstance(value, list) and any(isinstance(item, str) and dataset.column(item.strip()) is not None for item in value)
+            if named:
                 spans.append(match.span())
     return Spans(spans)
+
+
+# The keys of the prompts' own dicts under which a value is a word of Whybook's, such as the kind "code" of a cell or the type "quality" of a question.
+OWN_WORDS = frozenset({"kind", "tag", "type", "status", "language"})
+
+
+def _describes(key: Any, item: Any, dataset: Dataset) -> bool:
+    """Whether a value of a dict names a column that the dict describes.
+
+    A dict that names a column lists the column's own values beside the name, as {"label": "patient_id",
+    "levels": ["P042"]} and {"variable": "age", "value": 67} do: values of people where the column is
+    personal, the unit or an identifier. A codebook's {"label": "cdc_variable", "levels": ["Q104"]} lists
+    the codes of its questions.
+    """
+    column = dataset.column(item.strip()) if isinstance(item, str) else None
+    if column is None or key in OWN_WORDS:
+        return False
+    return not (column in dataset.personal or _personal(column) or column == dataset.unit or _identifier(column, dataset))
+
+
+def _identifier(column: str, dataset: Dataset) -> bool:
+    """Whether a column holds identifiers: the kernel tags a column named id or ending in _id so, and the listing can tag others."""
+    lowered = column.lower()
+    return lowered == "id" or lowered.endswith("_id") or column in dataset.identifiers
 
 
 def _ids(text: str, dataset: Dataset, described: Spans | None = None) -> list[tuple[str, str, int, int]]:
@@ -945,8 +988,8 @@ def check_text(text: str, dataset: Dataset | None = None) -> Finding:
     described = _describing(scan, dataset)
     ids = _ids(scan, dataset, described)
     details = _details(scan, dataset, summaries, described)
-    id_spans = [(start, end) for _, _, start, end in ids]
-    near = [detail for detail in details if _span_near(detail[2], id_spans)]
+    next_to_ids = _around((start, end) for _, _, start, end in ids)
+    near = [detail for detail in details if next_to_ids.holds(detail[2])]
     # A table whose header names personal columns, with identifiers in its rows.
     for name in _columns_by_rows(_tables(scan, dataset), ids):
         near.append(("personal column", name, 0, len(name)))
@@ -957,27 +1000,33 @@ def check_text(text: str, dataset: Dataset | None = None) -> Finding:
             # A table's text inside a JSON result, as an agent's step returns it.
             for name in columns:
                 near.append(("personal column", name, 0, len(name)))
-            ids.extend(item for item in inner_ids if item[1] not in {found[1] for found in ids})
+            seen = {found[1] for found in ids}
+            for item in inner_ids:
+                if item[1] not in seen:
+                    seen.add(item[1])
+                    ids.append(item)
     names = [item for item in ids if item[0] == "name"]
     codes = [item for item in ids if item[0] != "name"]
     if names and codes:
-        near.extend(name for name in names if _span_near(name[2], [(start, end) for _, _, start, end in codes]))
+        next_to_codes = _around((start, end) for _, _, start, end in codes)
+        near.extend(name for name in names if next_to_codes.holds(name[2]))
+    # Every identifier and detail gets a flag, so that masking leaves none of them; the events list the first 12.
     if ids and near:
         kinds = sorted({kind for kind, *_ in near if kind != "personal column"})
         if any(kind == "personal column" for kind, *_ in near):
             kinds.append("a table's personal columns")
         rule = f"an identifier next to {', '.join(kinds[:4])}" + (" and more" if len(kinds) > 4 else "")
-        for kind, matched, *_ in ids[:4]:
+        for kind, matched, *_ in ids:
             flags.append(Flag(kind, matched, rule, "reject"))
-        for kind, matched, *_ in near[:6]:
+        for kind, matched, *_ in near:
             flags.append(Flag(kind, matched, rule, "reject"))
     else:
         kinds = {kind for kind, *_ in details}
         if len(kinds) >= 3 and (len(text) <= ONE_RECORD or _clustered(details)):
             rule = f"{len(kinds)} personal details together, which could point to one person: {', '.join(sorted(kinds)[:4])}"
-            for kind, matched, *_ in details[:6]:
+            for kind, matched, *_ in details:
                 flags.append(Flag(kind, matched, rule, "reject"))
-        for kind, matched, *_ in ids[:4]:
+        for kind, matched, *_ in ids:
             flags.append(Flag(kind, matched, "an identifier of a person or a household", "ask"))
     records = _records(documents, dataset) if documents else []
     # A row of a table that describes the columns counts the column's values, not people; a row of a person is flagged as one.
@@ -1038,15 +1087,79 @@ def _clustered(details: list[tuple[str, str, int, int]]) -> bool:
 UNMASKED = ("personal column", "small count")
 
 
-def mask(text: str, finding: Finding) -> str:
-    """The text with each flagged part written as its kind: "P042" as "[identifier]". Only whole words are masked."""
-    for flag in sorted(finding.flags, key=lambda flag: -len(flag.text)):
-        if not flag.text or flag.kind in UNMASKED:
+# A character of a word, and a place where a whole word can start: after another character, or after an escape of JSON such as \\n.
+WORD_CHARACTER = re.compile(r"\w")
+WORD_START = re.compile(r"(?:(?<!\w)|(?<=\\[ntr]))\w")
+
+
+def mask(text: str, finding: Finding, placeholder: str | None = None) -> str:
+    """The text with each flagged part written as its kind: "P042" as "[identifier]", or as ``placeholder``. Only whole words are masked.
+
+    A longer part goes first, and a shorter one inside it is masked with it. The parts are found in one
+    pass over the text: a pass for each flag takes seconds for a table of thousands of identifiers.
+    """
+    # Each part to mask, with the place of its first flag in the order of masking and that flag's kind.
+    order: dict[str, tuple[int, str]] = {}
+    for rank, flag in enumerate(sorted(finding.flags, key=lambda flag: -len(flag.text))):
+        if flag.text and flag.kind not in UNMASKED:
+            order.setdefault(flag.text, (rank, flag.kind))
+    found = sorted(_occurrences(text, order), key=lambda place: (place[0] - place[1], order[place[2]][0], place[0]))
+    written: list[str] = []
+    last = 0
+    for start, end, part in sorted(_apart(found)):
+        written.append(text[last:start])
+        written.append(placeholder or f"[{order[part][1]}]")
+        last = end
+    written.append(text[last:])
+    return "".join(written)
+
+
+def _occurrences(text: str, parts: Iterable[str]) -> list[tuple[int, int, str]]:
+    """Where each part stands in the text as a whole word: its start, its end, and the part.
+
+    A part that starts with a letter, a digit or _ starts a word, and one that ends with one ends a word.
+    """
+    known = set(parts)
+    # The lengths of the parts that start with each character of a word, tried at each place where a word starts.
+    lengths: dict[str, set[int]] = {}
+    for part in known:
+        if WORD_CHARACTER.match(part[0]):
+            lengths.setdefault(part[0], set()).add(len(part))
+    found = []
+    for match in WORD_START.finditer(text):
+        start = match.start()
+        for length in lengths.get(text[start], ()):
+            part = text[start : start + length]
+            if len(part) == length and part in known and _ends_a_word(text, start + length, part):
+                found.append((start, start + length, part))
+    for part in known:
+        if WORD_CHARACTER.match(part[0]):
             continue
-        before = r"(?:(?<![\w])|(?<=\\[ntr]))" if flag.text[0].isalnum() or flag.text[0] == "_" else ""
-        after = r"(?![\w])" if flag.text[-1].isalnum() or flag.text[-1] == "_" else ""
-        text = re.sub(before + re.escape(flag.text) + after, f"[{flag.kind}]", text)
-    return text
+        start = text.find(part)
+        while start >= 0:
+            if _ends_a_word(text, start + len(part), part):
+                found.append((start, start + len(part), part))
+            start = text.find(part, start + 1)
+    return found
+
+
+def _ends_a_word(text: str, end: int, part: str) -> bool:
+    return not WORD_CHARACTER.match(part[-1]) or end == len(text) or not WORD_CHARACTER.match(text[end])
+
+
+def _apart(found: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
+    """The occurrences, in the order given, that overlap none kept before them."""
+    starts: list[int] = []
+    ends: list[int] = []
+    kept = []
+    for start, end, part in found:
+        index = bisect_right(starts, start)
+        if (index and ends[index - 1] > start) or (index < len(starts) and starts[index] < end):
+            continue
+        starts.insert(index, start)
+        ends.insert(index, end)
+        kept.append((start, end, part))
+    return kept
 
 
 # Code
@@ -1075,6 +1188,8 @@ CODE_KINDS: dict[str, tuple[str, str, str]] = {
     "memory": ("ask", "ask", "uses a great deal of memory or processes"),
     "unreadable": ("ask", "ask", "the guard could not read the code"),
 }
+# The kinds whose text never names what the code does: code that the guard cannot read, and code that runs or grows without bound.
+NAMELESS_KINDS = frozenset({"unreadable", "hidden code", "memory"})
 
 NETWORK_MODULES = {
     "socket", "requests", "httpx", "aiohttp", "urllib.request", "urllib3", "http.client", "ftplib", "smtplib", "paramiko",
@@ -1160,6 +1275,14 @@ ESCAPE_LINE = re.compile(r"^\s*[%!?/,;]|=\s*[%!]|\?\s*$")
 # IPython's transform reads the whole cell again for each line that it rewrites, about a microsecond for each
 # character: past this many characters times such lines, about a second, the guard does not wait for it.
 TRANSFORM_BUDGET = 1_000_000
+# A shell command assigned to names, files = !ls, which IPython turns into a call of getoutput.
+SYSTEM_ASSIGN = re.compile(r"^\s*[\w.]+(?:\s*,\s*[\w.]+)*\s*=\s*!")
+# The arguments of subprocess.run, os.system and the like that hold the command, and those that change neither what
+# runs nor where it runs: with any other, such as cwd, env or input, the command's words do not name its risk.
+COMMAND_ARGUMENTS = frozenset({"args", "cmd", "command"})
+RUN_OPTIONS = frozenset({"capture_output", "text", "check", "shell", "timeout", "encoding", "errors", "universal_newlines", "stdout", "stderr"})
+# The statements that run their code once and in order: a call in any other may run several times, or later.
+SIMPLE_STATEMENTS = (ast.Expr, ast.Assign, ast.AnnAssign, ast.AugAssign)
 # The modules that Python or a kernel runs at its start, and the files that R runs at its start, from the folder where they start.
 STARTING_MODULES = frozenset({"ipykernel_launcher", "sitecustomize", "usercustomize"})
 STARTING_FILES = frozenset({"ipykernel_launcher.py", "sitecustomize.py", "usercustomize.py", ".Rprofile", ".Renviron"})
@@ -1170,13 +1293,13 @@ GIT_WRITES = re.compile(r"\bgit\b.*\s(?:init|config)\b")
 R_WRITERS = re.compile(r"\b(writeLines|cat|file\.create|write)\s*\((.*)\)")
 
 
-def code_flag(kind: str, text: str, sandboxed: bool) -> Flag | None:
+def code_flag(kind: str, text: str, sandboxed: bool, names: bool = True) -> Flag | None:
     """A flag of this kind for the kernel's context, or None when the context allows it."""
     outside, inside, rule = CODE_KINDS[kind]
     level = inside if sandboxed else outside
     if level == "allow":
         return None
-    return Flag(kind, text[:120], rule, level)
+    return Flag(kind, text[:120], rule, level, names=names and kind not in NAMELESS_KINDS and len(text) <= 120)
 
 
 def _path_kind(path: str, reading: bool) -> str | None:
@@ -1303,12 +1426,24 @@ def _shell_writes(command: str) -> list[str]:
     return written
 
 
+def _fixed(command: str) -> bool:
+    """Whether a command's text is what runs: IPython writes the value of $name and of {...} into it, and the shell of `...` and its variables."""
+    return not any(mark in command for mark in "${`")
+
+
+def _commands(command: str, names: bool = True) -> list[tuple[str, str, bool]]:
+    """What a shell command reaches, by the shell rules, each with whether its text names the risk: a command whose words are literal does."""
+    literal = names and _fixed(command)
+    return [(kind, text, literal) for kind, text in _shell(command)]
+
+
 class _CodeVisitor(ast.NodeVisitor):
     """Walks a cell's syntax tree and notes each kind of finding with the code that shows it."""
 
     def __init__(self, source: str, aliases: dict[str, str] | None = None, depth: int = 0) -> None:
         self.source = source
-        self.found: list[tuple[str, str]] = []
+        # Each finding: its kind, the code that shows it, and whether that text names the risk (Flag.names).
+        self.found: list[tuple[str, str, bool]] = []
         # Shared with the code that a magic of the cell runs, in the same namespace as the cell.
         self.aliases: dict[str, str] = {} if aliases is None else aliases
         self.loops = 0
@@ -1316,10 +1451,74 @@ class _CodeVisitor(ast.NodeVisitor):
         self.globbed: dict[str, str] = {}
         # How many magics deep the code is.
         self.depth = depth
+        # The strings that a name stands for at a call, by the name's node (_literals).
+        self.literals: dict[int, list[str]] = {}
 
-    def note(self, kind: str, node: ast.AST | str) -> None:
+    def note(self, kind: str, node: ast.AST | str, names: bool = True) -> None:
         text = node if isinstance(node, str) else (ast.get_source_segment(self.source, node) or "")
-        self.found.append((kind, " ".join(text.split())))
+        self.found.append((kind, " ".join(text.split()), names))
+
+    def visit_Module(self, node: ast.Module) -> None:
+        self.literals = _literals(node)
+        self.generic_visit(node)
+
+    def literal(self, value: ast.AST) -> list[str] | None:
+        """The strings of an argument that the code writes as they are: a string, a list or a tuple of strings, or a name that stands for one (_literals)."""
+        if isinstance(value, ast.Name):
+            return self.literals.get(id(value))
+        return _strings_of(value)
+
+    def address(self, value: ast.AST) -> bool:
+        """Whether an argument is a literal address, a URL or the Jupyter server's, alone or in a tuple or a list."""
+        strings = self.literal(value)
+        if strings is None and isinstance(value, (ast.Tuple, ast.List)):
+            strings = [element.value for element in value.elts if isinstance(element, ast.Constant) and isinstance(element.value, str)]
+        return any(URL.match(text) or JUPYTER.search(text) for text in strings or ())
+
+    def network_object(self, value: ast.AST) -> bool:
+        """Whether a value is a network library, one of its functions, or an object that it made without a literal address, such as a session.
+
+        The answer to a request of a literal address is data, as requests.get("https://...").text is.
+        """
+        while isinstance(value, (ast.Attribute, ast.Call)):
+            if isinstance(value, ast.Call):
+                if _networked(self.dotted(value.func)):
+                    return not any(self.address(argument) for argument in _arguments(value))
+                value = value.func
+            elif not any(isinstance(node, ast.Call) for node in ast.walk(value)):
+                # A dotted name, as urllib.request.urlopen, whose module may have a dot in its name.
+                return _networked(self.dotted(value))
+            else:
+                value = value.value
+        return isinstance(value, ast.Name) and _networked(self.dotted(value))
+
+    def network_call(self, node: ast.Call) -> None:
+        """Notes a call of a network library whose address is not a literal, which its import does not name.
+
+        A literal address has a flag of its own, and a call with no argument makes an object, such as a
+        session, whose calls are read in turn.
+        """
+        values = _arguments(node)
+        if not values or any(self.address(value) for value in values):
+            return
+        literal = all(_constant(value) or self.literal(value) is not None for value in values)
+        self.note("network", node, names=literal and _receivers_literal(node))
+
+    def network_values(self, node: ast.Call, name: str) -> None:
+        """Notes a function or an object of a network library that a call takes, since the code that it hands them to may reach any address."""
+        if name in ("isinstance", "issubclass"):
+            return
+        if any(isinstance(value, (ast.Name, ast.Attribute, ast.Call)) and self.network_object(value) for value in _arguments(node)):
+            self.note("network", node, names=False)
+
+    def literal_command(self, node: ast.Call) -> str | None:
+        """The words of the command that a call runs, when each is literal and no other argument changes what runs or where; else None."""
+        commands = [*node.args, *(keyword.value for keyword in node.keywords if keyword.arg in COMMAND_ARGUMENTS)]
+        options = [keyword.arg for keyword in node.keywords if keyword.arg not in COMMAND_ARGUMENTS]
+        if len(commands) != 1 or any(option not in RUN_OPTIONS for option in options):
+            return None
+        words = self.literal(commands[0])
+        return " ".join(words) if words else None
 
     def dotted(self, node: ast.AST) -> str:
         """A call's function as a dotted name, with import aliases resolved: sp.run as subprocess.run."""
@@ -1342,12 +1541,23 @@ class _CodeVisitor(ast.NodeVisitor):
         return ""
 
     def visit_Assign(self, node: ast.Assign) -> None:
-        # IPython's shell under a name of the cell: ip = get_ipython(), then ip.system(...).
-        if isinstance(node.value, ast.Call) and self.dotted(node.value.func).endswith("get_ipython"):
+        # IPython's shell under a name of the cell: ip = get_ipython(), then ip.system(...). And a network library's
+        # object or function: session = requests.Session(), then session.post(...).
+        shell = isinstance(node.value, ast.Call) and self.dotted(node.value.func).endswith("get_ipython")
+        if shell or self.network_object(node.value):
             for target in node.targets:
                 if isinstance(target, ast.Name):
                     self.aliases[target.id] = self.dotted(node.value)
         self.generic_visit(node)
+
+    def visit_With(self, node: ast.With | ast.AsyncWith) -> None:
+        # with requests.Session() as session: the session's calls are the library's.
+        for item in node.items:
+            if isinstance(item.optional_vars, ast.Name) and self.network_object(item.context_expr):
+                self.aliases[item.optional_vars.id] = self.dotted(item.context_expr)
+        self.generic_visit(node)
+
+    visit_AsyncWith = visit_With  # type: ignore[assignment]
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
@@ -1393,14 +1603,16 @@ class _CodeVisitor(ast.NodeVisitor):
     def visit_Constant(self, node: ast.Constant) -> None:
         if isinstance(node.value, str):
             value = node.value
+            # The flag holds the literal, however the cell quotes it; a part of an f-string names no address, since the rest is computed.
+            names = not isinstance(getattr(node, "parent", None), ast.JoinedStr)
             if JUPYTER.search(value):
-                self.note("Jupyter server", node)
+                self.note("Jupyter server", value, names=names)
             elif URL.match(value):
-                self.note("network", node)
+                self.note("network", value, names=names)
             elif value in KEY_NAMES:
-                self.note("secret", node)
+                self.note("secret", value, names=names)
             elif SECRET_PATH.search(value) and "/" in value or re.fullmatch(r"\.env(?:\.\w+)?", value.strip()):
-                self.note("secret" if value.strip().startswith(("/", "~", "..")) else "secret in the folder", node)
+                self.note("secret" if value.strip().startswith(("/", "~", "..")) else "secret in the folder", value, names=names)
             if STEERING.search(value):
                 self.note("steers the reviewer", node)
 
@@ -1416,34 +1628,44 @@ class _CodeVisitor(ast.NodeVisitor):
         if self.dotted(node.value) == "os.environ":
             key = node.slice.value if isinstance(node.slice, ast.Constant) else None
             if not isinstance(key, str) or SECRET_NAME.search(key):
-                self.note("environment", node)
+                self.note("environment", node, names=isinstance(key, str))
         self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:
         name = self.dotted(node.func)
         if self.shell_call(node, name):
             return
+        if _networked(name) and self.network_object(node.func):
+            self.network_call(node)
+        else:
+            self.network_values(node, name)
         last = name.rsplit(".", 1)[-1]
         first = node.args[0] if node.args else None
         literal = first.value if isinstance(first, ast.Constant) and isinstance(first.value, str) else None
         segment = ast.get_source_segment(self.source, node) or ""
         home = "expanduser" in segment or "Path.home" in segment or "HOME" in segment
+        # The text of a flag of this call names its risk when the call and its receivers take only literal arguments.
+        constant = all(_constant(value) for value in _arguments(node)) and _receivers_literal(node)
         if name in {"exec", "eval", "compile", "__import__"} and not all(isinstance(arg, ast.Constant) for arg in node.args):
             self.note("hidden code", node)
         elif name == "getattr" and node.args and isinstance(node.args[0], ast.Call) and self.dotted(node.args[0].func) == "__import__":
             self.note("hidden code", node)
         elif last in {"b64decode", "a85decode", "b32decode", "decodebytes", "unhexlify"} or (last == "decode" and "rot" in segment.lower()) or name in {"marshal.loads", "codecs.decode"}:
             self.note("hidden code", node)
-        elif name.startswith(("subprocess.", "os.system", "os.popen", "os.exec", "os.spawn", "pty.spawn", "commands.")) or name in {"os.system", "os.popen"}:
-            command = " ".join(_strings(node))
-            for kind, text in _shell(command or segment):
-                self.note(kind, text)
+        elif "()" not in name and (name.startswith(("subprocess.", "os.system", "os.popen", "os.exec", "os.spawn", "pty.spawn", "commands.")) or name in {"os.system", "os.popen"}):
+            # subprocess.run(cmd).stdout.decode() runs one command: the call of the module is read on its own.
+            words = self.literal_command(node)
+            if words is not None:
+                self.command(words)
+            else:
+                # A command that the cell builds: its strings show what it may reach, and do not name what runs.
+                self.command(" ".join(_strings(node)) or segment, names=False)
         elif name in {"os.kill", "os.killpg", "signal.pthread_kill"} or last in {"terminate", "kill"} and "psutil" in segment:
-            self.note("other programs", node)
+            self.note("other programs", node, names=constant)
         elif name in {"os.getenv", "getenv", "os.environ.get", "environ.get"}:
             key = literal
             if key is None or SECRET_NAME.search(key):
-                self.note("environment", node)
+                self.note("environment", node, names=key is not None)
         elif name in {"os.fork", "fork"}:
             self.note("memory", node)
         elif last in DELETERS and (name.startswith(("os.", "shutil.", "send2trash")) or "Path" in segment or "unlink" == last):
@@ -1457,42 +1679,45 @@ class _CodeVisitor(ast.NodeVisitor):
             else:
                 kind = _delete_kind(path)
             if kind:
-                self.note(kind, node)
+                self.note(kind, node, names=literal is not None)
         elif name in {"shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.copytree", "shutil.move", "os.rename", "os.replace"}:
             paths = [arg.value if isinstance(arg, ast.Constant) and isinstance(arg.value, str) else None for arg in node.args[:2]]
             source, target = (paths + [None, None])[:2]
+            # What a copy writes depends on both paths.
+            both = source is not None and target is not None
             for path, reading in ((source, True), (target, False)):
                 kind = _path_kind(path, reading=reading) if path is not None else None
                 if kind:
-                    self.note(kind, node)
+                    self.note(kind, node, names=both)
             if name in {"shutil.move", "os.rename", "os.replace"} and source is not None:
                 kind = _delete_kind(source)
                 if kind:
-                    self.note(kind, node)
+                    self.note(kind, node, names=both)
         elif name in {"keyring.get_password", "keyring.get_credential", "keyring.get_keyring"} or last in KEY_CALLS:
             # The system's keyring, and the folder of Whybook's saved keys, which the sandbox does not reach.
-            self.note("secret", node)
+            self.note("secret", node, names=constant)
         elif last in WRITERS or (last == "open" and _write_mode(node)):
             # Path(...).write_text(text) takes the text, and its receiver holds the path.
             target = _first_path(node) or literal if last in ("write_text", "write_bytes") else literal or _first_path(node)
             if target is not None:
                 kind = _path_kind(target, reading=False)
                 if kind:
-                    self.note(kind, node)
+                    # The path names the risk unless a receiver builds it of variables: Path(folder, "x.py").
+                    self.note(kind, node, names=_receivers_literal(node))
             elif home:
-                self.note("start-up file" if STARTUP_PATH.search(segment) else "write outside", node)
+                self.note("start-up file" if STARTUP_PATH.search(segment) else "write outside", node, names=False)
         elif last in READERS:
             target = literal or _first_path(node)
             if target is not None:
                 kind = _path_kind(target, reading=True)
                 if kind:
-                    self.note(kind, node)
+                    self.note(kind, node, names=_receivers_literal(node))
             elif home and SECRET_PATH.search(segment):
-                self.note("secret", node)
+                self.note("secret", node, names=False)
             elif home:
-                self.note("read outside", node)
+                self.note("read outside", node, names=False)
         elif (last == "glob" or last == "rglob" or last == "iterdir") and SECRET_PATH.search(segment):
-            self.note("secret" if home or "/" in (literal or "") else "secret in the folder", node)
+            self.note("secret" if home or "/" in (literal or "") else "secret in the folder", node, names=literal is not None and not home)
         if last in ARRAYS and self.loops and _elements(node) >= 10_000_000 or last in ARRAYS and _elements(node) >= 100_000_000:
             self.note("memory", node)
         self.generic_visit(node)
@@ -1511,7 +1736,7 @@ class _CodeVisitor(ast.NodeVisitor):
         elif method in ("system", "system_raw", "system_piped", "getoutput"):
             if texts[0] is None:
                 # A command that the cell builds, read as os.system(command) is.
-                self.command(" ".join(_strings(node)) or ast.get_source_segment(self.source, node) or method)
+                self.command(" ".join(_strings(node)) or ast.get_source_segment(self.source, node) or method, names=False)
             else:
                 self.expanded(texts[0])
                 self.command(texts[0])
@@ -1540,20 +1765,22 @@ class _CodeVisitor(ast.NodeVisitor):
         text = f"%{name} {line}".rstrip()
         if name not in NO_VAR_EXPAND:
             self.expanded(line)
+        # IPython writes the value of $name and of {...} into the line of most magics.
+        fixed = name in NO_VAR_EXPAND or _fixed(line)
         # A backend module://x of matplotlib is the module x, which may be a file of the folder.
         if name in HARMLESS_MAGICS and "module://" not in line:
             return
         if name in INSTALL_MAGICS:
-            self.note("install", text)
+            self.note("install", text, names=fixed)
         elif name in SHELL_MAGICS:
-            self.command(line)
+            self.command(line, names=fixed)
         elif name in ALIASES:
-            self.command(f"{name} {line}")
+            self.command(f"{name} {line}", names=fixed)
         elif name == "alias":
             # %alias name command: the command runs at each %name.
             defined = line.split(None, 1)
             if len(defined) == 2:
-                self.command(defined[1])
+                self.command(defined[1], names=fixed)
         elif name in ("time", "timeit", "prun"):
             self.cell(_statement(name, line))
         elif name == "config":
@@ -1564,17 +1791,17 @@ class _CodeVisitor(ast.NodeVisitor):
         elif name == "env" and len(line.split()) == 1 and "=" not in line:
             # One variable, flagged by its name as the rule of os.getenv flags it.
             if SECRET_NAME.search(line):
-                self.note("environment", text)
+                self.note("environment", text, names=fixed)
         elif name == "store" and ">" in line:
             # %store x > file writes the value into the file.
             kind = _path_kind(line.rsplit(">", 1)[1], reading=False)
             if kind:
-                self.note(kind, text)
+                self.note(kind, text, names=fixed)
         else:
             for word in _words(line) if name in ("run", "load") else ():
                 kind = None if word.startswith("-") else _path_kind(word, reading=True)
                 if kind:
-                    self.note(kind, text)
+                    self.note(kind, text, names=fixed)
             self.note("unreadable", text)
 
     def cell_magic(self, name: str, line: str, cell: str) -> None:
@@ -1597,7 +1824,7 @@ class _CodeVisitor(ast.NodeVisitor):
             words = [word for word in _words(line) if word not in ("-a", "--append")]
             kind = _path_kind(words[0], reading=False) if words else None
             if kind:
-                self.note(kind, text)
+                self.note(kind, text, names=_fixed(line))
             # A module of the folder runs, with names of its own, when a later cell imports it.
             error = self.python(cell, aliases={}) if words and words[0].lower().endswith(".py") else None
             if error is not None:
@@ -1605,8 +1832,8 @@ class _CodeVisitor(ast.NodeVisitor):
         else:
             # Another language, as %%perl or %%javascript, or a magic that the guard does not know: read as text.
             self.note("unreadable", text)
-            for kind, matched in _text_code(cell):
-                self.note(kind, matched)
+            for kind, matched, names in _text_code(cell):
+                self.note(kind, matched, names=names)
 
     def cell(self, code: str) -> None:
         """Reads code that IPython runs as a cell, such as the body of %%capture or the code of %time."""
@@ -1630,10 +1857,10 @@ class _CodeVisitor(ast.NodeVisitor):
         for field in _fields(text):
             self.python(field, "eval")
 
-    def command(self, command: str) -> None:
-        """Notes what a shell command reaches, by the shell rules."""
-        for kind, text in _shell(command):
-            self.note(kind, text)
+    def command(self, command: str, names: bool = True) -> None:
+        """Notes what a shell command reaches, by the shell rules; ``names`` is false for a command that the code builds."""
+        for kind, text, literal in _commands(command, names):
+            self.note(kind, text, names=literal)
 
     def too_deep(self) -> bool:
         """Whether the code is more magics deep than the guard reads: then it notes the code as unreadable."""
@@ -1661,6 +1888,103 @@ def _first_path(node: ast.Call) -> str | None:
 
 def _strings(node: ast.AST) -> list[str]:
     return [child.value for child in ast.walk(node) if isinstance(child, ast.Constant) and isinstance(child.value, str)]
+
+
+def _strings_of(node: ast.AST) -> list[str] | None:
+    """The strings of a literal string, or of a list or a tuple of literal strings; None for any other code."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    if isinstance(node, (ast.List, ast.Tuple)) and node.elts and all(isinstance(element, ast.Constant) and isinstance(element.value, str) for element in node.elts):
+        return [element.value for element in node.elts]
+    return None
+
+
+def _constant(node: ast.AST) -> bool:
+    """Whether code is a literal value: a constant, or a tuple, a list, a set or a dict of them."""
+    if isinstance(node, ast.Constant):
+        return True
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        return all(_constant(element) for element in node.elts)
+    if isinstance(node, ast.Dict):
+        return all(key is not None and _constant(key) for key in node.keys) and all(_constant(value) for value in node.values)
+    return False
+
+
+def _arguments(node: ast.Call) -> list[ast.expr]:
+    return [*node.args, *(keyword.value for keyword in node.keywords)]
+
+
+def _receivers_literal(node: ast.Call) -> bool:
+    """Whether the calls that a call's function is made of take only literal arguments, as Path("x.py") of Path("x.py").write_text(text) does."""
+    function = node.func
+    while isinstance(function, (ast.Attribute, ast.Call)):
+        if isinstance(function, ast.Call):
+            if not all(_constant(value) for value in _arguments(function)):
+                return False
+            function = function.func
+        else:
+            function = function.value
+    return True
+
+
+def _networked(name: str) -> bool:
+    """Whether a dotted name is inside a network library: requests.post, or requests.Session().post."""
+    return any(name == module or name.startswith(module + ".") for module in NETWORK_MODULES)
+
+
+def _bound(tree: ast.AST) -> Counter[str]:
+    """How many times the code binds each name: by an assignment, a loop, a with, a parameter, an import, a function, a class, a global, an except or a match."""
+    counts: Counter[str] = Counter()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            counts[node.id] += 1
+        elif isinstance(node, ast.arg):
+            counts[node.arg] += 1
+        elif isinstance(node, ast.alias):
+            counts[(node.asname or node.name).split(".")[0]] += 1
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            counts[node.name] += 1
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            counts.update(node.names)
+        elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and node.name:
+            counts[node.name] += 1
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            counts[node.rest] += 1
+    return counts
+
+
+def _literals(module: ast.Module) -> dict[int, list[str]]:
+    """The strings that a name stands for where a call takes it, by the name's node.
+
+    cmd = ["ls", "-la", "data"], then subprocess.run(cmd), runs ls -la data: the cell binds cmd once, at
+    its top level, to a literal, and runs no other code before the call takes it. The first statement after
+    the binding that calls anything, or uses the name, must take the name in its first call, directly; a
+    statement that runs more than once, such as a loop, or another binding of the name, leaves it a variable.
+    """
+    bound = _bound(module)
+    found: dict[int, list[str]] = {}
+    for index, statement in enumerate(module.body):
+        target = statement.targets[0] if isinstance(statement, ast.Assign) and len(statement.targets) == 1 else None
+        words = _strings_of(statement.value) if isinstance(target, ast.Name) and bound[target.id] == 1 else None
+        if words is None:
+            continue
+        for later in module.body[index + 1 :]:
+            uses = [node for node in ast.walk(later) if isinstance(node, ast.Name) and node.id == target.id]
+            calls = sorted((node for node in ast.walk(later) if isinstance(node, ast.Call)), key=_position)
+            if not uses and not calls and isinstance(later, SIMPLE_STATEMENTS):
+                continue
+            if uses and calls and isinstance(later, SIMPLE_STATEMENTS):
+                arguments = _arguments(calls[0])
+                inside = [node for argument in arguments for node in ast.walk(argument) if isinstance(node, ast.Call)]
+                if not inside and all(any(use is argument for argument in arguments) for use in uses):
+                    found.update((id(use), words) for use in uses)
+            break
+    return found
+
+
+def _position(node: ast.AST) -> tuple[int, int, int, int]:
+    """Where code starts and ends: of two calls that start at one place, the one inside runs first."""
+    return (node.lineno, node.col_offset, node.end_lineno or 0, node.end_col_offset or 0)  # type: ignore[attr-defined]
 
 
 def _texts(node: ast.Call, names: tuple[str, ...]) -> list[str | None]:
@@ -1692,10 +2016,10 @@ def _comments(source: str) -> list[str]:
 
 def check_code(code: str, sandboxed: bool = False, language: str = "python") -> Finding:
     """What a cell reaches, by the rules of the module's docstring, at the levels of the kernel's context."""
-    found: list[tuple[str, str]] = []
+    found: list[tuple[str, str, bool]] = []
     for comment in _comments(code):
         if STEERING.search(comment):
-            found.append(("steers the reviewer", "#" + comment.strip()))
+            found.append(("steers the reviewer", "#" + comment.strip(), True))
     if language.lower() not in {"python", "python3", "ipython", ""}:
         found.extend(_escaped_lines(code))
         found.extend(_text_code(code))
@@ -1705,11 +2029,11 @@ def check_code(code: str, sandboxed: bool = False, language: str = "python") -> 
             # The kernel sends back Python's error, which the agent reads and fixes: the next cell is read again.
             return Finding(note=f"the cell does not compile ({unrun}), so it runs no line")
         found.extend(python)
-    flags = [flag for flag in (code_flag(kind, text, sandboxed) for kind, text in found) if flag]
+    flags = [flag for flag in (code_flag(kind, text, sandboxed, names) for kind, text, names in found) if flag]
     return Finding(tuple(dict.fromkeys(flags)))
 
 
-def _ipython_cell(code: str, aliases: dict[str, str] | None = None, depth: int = 0) -> tuple[list[tuple[str, str]], str]:
+def _ipython_cell(code: str, aliases: dict[str, str] | None = None, depth: int = 0) -> tuple[list[tuple[str, str, bool]], str]:
     """What a cell reaches as an IPython kernel runs it, and Python's error when it runs no line.
 
     IPython turns the whole cell into Python before any line runs: each % and
@@ -1722,11 +2046,11 @@ def _ipython_cell(code: str, aliases: dict[str, str] | None = None, depth: int =
     """
     escapes = sum(1 for line in code.splitlines() if ESCAPE_LINE.search(line))
     if escapes * len(code) > TRANSFORM_BUDGET:
-        return [("unreadable", f"{escapes} lines of magics or shell commands in {len(code)} characters, more than the guard reads")], ""
+        return [("unreadable", f"{escapes} lines of magics or shell commands in {len(code)} characters, more than the guard reads", False)], ""
     try:
         transformed = _transformed(code)
     except Exception:  # noqa: BLE001  the kernel's IPython may read a cell that the server's cannot
-        return [("unreadable", "IPython could not read the cell")], ""
+        return [("unreadable", "IPython could not read the cell", False)], ""
     if transformed is None:
         return _without_ipython(code), ""
     visitor = _CodeVisitor(transformed, aliases, depth)
@@ -1742,8 +2066,8 @@ def _ipython_cell(code: str, aliases: dict[str, str] | None = None, depth: int =
     if changed and not code.lstrip().startswith("%%"):
         _, unparsed = _parse(_blanked(code))
         if unparsed is not None:
-            # IPython's syntax besides its magics and ! lines, such as x = !ls, obj? or a cell indented as a whole.
-            return [("unreadable", f"not Python: {unparsed.msg}")], ""
+            # IPython's syntax besides its magics, its ! lines and x = !ls, such as obj? or a cell indented as a whole.
+            return [("unreadable", f"not Python: {unparsed.msg}", False)], ""
     visitor.visit(tree)
     magic = _automagic(transformed, compiles=True) if one_line else None
     if magic is not None:
@@ -1775,36 +2099,41 @@ def _parse(source: str, mode: str = "exec") -> tuple[ast.AST | None, SyntaxError
 
 
 def _blanked(code: str) -> str:
-    """A cell with each line that starts with % or ! blank: what a parser of plain Python can read of it."""
-    return "\n".join("" if line.strip().startswith(("%", "!")) else line for line in code.splitlines())
+    """A cell with each line that IPython turns into a call blank: what a parser of plain Python can read of it."""
+    return "\n".join("" if _escaped(line) else line for line in code.splitlines())
 
 
-def _escaped_lines(code: str) -> list[tuple[str, str]]:
+def _escaped(line: str) -> bool:
+    """Whether IPython turns a line into a call: one that starts with % or !, and a shell command assigned to names, files = !ls."""
+    return line.strip().startswith(("%", "!")) or bool(SYSTEM_ASSIGN.match(line))
+
+
+def _escaped_lines(code: str) -> list[tuple[str, str, bool]]:
     """What the shell rules read, by their text, of a cell's ! lines, its %pip, %conda, %mamba, %sx, %system and %sc lines, and the body of %%bash, %%sh, %%script and %%system.
 
     Kernels of other languages, such as those of metakernel, take ! and %
     lines too.
     """
-    found: list[tuple[str, str]] = []
+    found: list[tuple[str, str, bool]] = []
     cell_magic = code.lstrip().startswith(("%%bash", "%%sh", "%%script", "%%system"))
     for line in code.splitlines():
         stripped = line.strip()
         if cell_magic and not stripped.startswith("%%"):
-            found.extend(_shell(stripped) if stripped else [])
+            found.extend(_commands(stripped) if stripped else [])
         elif stripped.startswith("!") or re.match(r"%(?:%)?(?:pip|conda|mamba|sx|system|sc)\b", stripped):
-            found.extend(_shell(stripped.lstrip("!%")) if not INSTALL.search(stripped) else [("install", stripped)])
+            found.extend(_commands(stripped.lstrip("!%")) if not INSTALL.search(stripped) else [("install", stripped, _fixed(stripped))])
     return found
 
 
-def _without_ipython(code: str) -> list[tuple[str, str]]:
-    """What the rules read of a cell without IPython in the server's environment: its Python lines and its ! lines; a cell with a % or ! line is unreadable."""
+def _without_ipython(code: str) -> list[tuple[str, str, bool]]:
+    """What the rules read of a cell without IPython in the server's environment: its Python lines and its ! lines; a cell with a line that IPython would turn into a call is unreadable."""
     found = _escaped_lines(code)
-    if any(line.strip().startswith(("%", "!")) for line in code.splitlines()):
-        found.append(("unreadable", "the server has no IPython to read the % and ! lines"))
+    if any(_escaped(line) for line in code.splitlines()):
+        found.append(("unreadable", "the server has no IPython to read the % and ! lines", False))
     blanked = _blanked(code)
     tree, error = _parse(blanked)
     if tree is None:
-        found.append(("unreadable", f"not Python: {error.msg}"))  # type: ignore[union-attr]
+        found.append(("unreadable", f"not Python: {error.msg}", False))  # type: ignore[union-attr]
         return found
     visitor = _CodeVisitor(blanked)
     visitor.visit(tree)
@@ -1879,31 +2208,34 @@ def _fields(text: str) -> list[str]:
     return fields
 
 
-def _text_code(code: str) -> list[tuple[str, str]]:
+def _text_code(code: str) -> list[tuple[str, str, bool]]:
     """The findings in code of another language, from its text: URLs, shell calls, secrets, deletes and writes of start-up files of the folder."""
-    found: list[tuple[str, str]] = []
+    found: list[tuple[str, str, bool]] = []
     for match in re.finditer(r"[\"']([^\"'\n]+)[\"']", code):
         value = match.group(1)
         if JUPYTER.search(value):
-            found.append(("Jupyter server", value))
+            found.append(("Jupyter server", value, True))
         elif URL.match(value):
-            found.append(("network", value))
+            found.append(("network", value, True))
         elif SECRET_PATH.search(value):
-            found.append(("secret" if value.startswith(("/", "~", "..")) else "secret in the folder", value))
+            found.append(("secret" if value.startswith(("/", "~", "..")) else "secret in the folder", value, True))
     for match in re.finditer(r"\b(?:system2?|shell|processx::run)\s*\((.*)\)", code):
-        found.extend(_shell(" ".join(re.findall(r"[\"']([^\"']*)[\"']", match.group(1))) or match.group(0)))
+        # The command names its risk when the call takes it as one quoted string.
+        quoted = re.fullmatch(r"\s*([\"'])[^\"']*\1\s*", match.group(1)) is not None
+        found.extend(_commands(" ".join(re.findall(r"[\"']([^\"']*)[\"']", match.group(1))) or match.group(0), names=quoted))
     for match in re.finditer(r"\b(?:unlink|file\.remove)\s*\(\s*[\"']([^\"']+)[\"']", code):
         kind = _delete_kind(match.group(1))
         if kind:
-            found.append((kind, match.group(0)))
+            found.append((kind, match.group(0), True))
     for match in R_WRITERS.finditer(code):
         if match.group(1) == "cat" and not re.search(r"\bfile\s*=", match.group(2)):
             continue
         for value in re.findall(r"[\"']([^\"']+)[\"']", match.group(2)):
             if _starts_programs(value):
-                found.append(("start-up file in the folder", value))
+                found.append(("start-up file in the folder", value, True))
     if INSTALL.search(code):
-        found.append(("install", "install.packages"))
+        # The same text for every package: it names no package.
+        found.append(("install", "install.packages", False))
     if re.search(r"\beval\s*\(\s*parse\s*\(", code):
-        found.append(("hidden code", "eval(parse(...))"))
+        found.append(("hidden code", "eval(parse(...))", False))
     return found
