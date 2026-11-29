@@ -511,7 +511,9 @@ def _constant_onto_cell(constant: Variable, cell: CellInfo, context: Context) ->
         sweep = _loop_over(cell, Decision(constant.label, value, "literal"), values)
     options.append(_option(f"What changes if {as_code(constant.label)} changes?", "model", 0.65, branch, sweep, f"Re-runs {cell.label} with {', '.join(values)}" if values else "Re-runs the cell with other values", constant.name, cell.id))
     if decision and decision.provenance == "defaulted" and decision.function and decision.param:
-        explicit = codegen.add_keyword(cell.source, decision.function, decision.param, constant.label)
+        # The cell holds the parameter and the value as the notebook keeps them.
+        writable = codegen.is_name(decision.param) and codegen.is_literal(decision.value)
+        explicit = codegen.add_keyword(cell.source, decision.function, decision.param, constant.label) if writable else None
         where = f"{decision.source_file}:{decision.source_line}" if decision.source_file else "its module"
         code = f"{constant.label} = {decision.value}  {codegen.comment(f'chosen here; was the default in {where}')}\n{explicit}" if explicit else None
         options.append(_option(f"Make {as_code(constant.label)} an explicit choice in this cell", "model", 0.55, edit, code, f"Moves it out of {decision.source_file or 'the module'} into a decision chip", constant.name, cell.id))
@@ -525,6 +527,10 @@ def _loop_over(cell: CellInfo, decision: Decision, values: list[str]) -> str | N
     and so are the names the cell defines inside the loop, such as
     ``_significant_at_alpha``: branches run at the same time in one namespace.
     """
+    # The code holds the values as they are, and the name in its f-string.
+    writable = codegen.is_name(decision.name) and all(codegen.is_literal(item) for item in values)
+    if not writable:
+        return None
     index, value = codegen.temporary(decision.name, "index"), codegen.temporary(decision.name, "value")
     # Each round reads the value it tries, and what the cell starts from, under the names of the cell.
     body = codegen.rename(cell.source, sweep_names(cell.source, decision.name), inputs={decision.name: value})
@@ -976,6 +982,13 @@ def _self_options(request: DropRequest, item: Variable, home: Placement) -> list
     return options
 
 
+def _named(item: Variable) -> bool:
+    """Whether code can name a variable as the templates write it: a column by its frame, a constant by its label, anything else by its name."""
+    if item.is_column:
+        return codegen.is_name(item.parent)
+    return codegen.is_name(item.label if item.kind == "constant" else item.name)
+
+
 def drop_options(request: DropRequest) -> dict[str, Any]:
     source, context = request.source, request.context
     placements: list[Placement] = []
@@ -998,6 +1011,10 @@ def drop_options(request: DropRequest) -> dict[str, Any]:
             options, note = _pair_options(request, source, target, placements[0])
             title = f"{source.label} + {target.label}" if source.kind == target.kind else f"{source.label} → {target.label}"
         involved = [source] if self_drop else [source, target]
+    # A variable that a notebook keeps can have any text for its name, and the templates write the name as it is.
+    if context.templates and not all(_named(item) for item in involved):
+        for option in options:
+            option.code = None
     for option in options:
         score_candidate(option, involved, context)
         if option.code is None and not option.effect.startswith("AI "):

@@ -112,6 +112,7 @@ import {
   analysisFor,
   keptWithout,
   listing,
+  namedDecisions,
   storedAnalysis,
   toStore
 } from './restore';
@@ -6238,7 +6239,7 @@ export class EpiModel implements IDisposable {
     // else the AI (./decisions.ts). The values that only shape a plot, such
     // as its size or its labels, show no chip (design iteration 1.83).
     return attributed(
-      withoutDrawing(analysis?.decisions ?? meta.decisions ?? []),
+      withoutDrawing(analysis?.decisions ?? namedDecisions(meta.decisions)),
       meta,
       source
     );

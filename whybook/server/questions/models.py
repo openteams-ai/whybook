@@ -283,9 +283,14 @@ class Context:
         frames = data.get("frames") or {}
         if not isinstance(frames, dict) or not all(isinstance(v, dict) for v in frames.values()):
             raise InvalidRequest("frames must map frame names to {rows, columns}")
+        language = str(data.get("language") or "python").strip().lower() or "python"
+        templates = languages.language(language).templates
         columns = {}
         rows = {}
         for name, frame in frames.items():
+            # The templates write a frame by its name as it is, and a frame that a notebook keeps can have any text for its name.
+            if templates and not codegen.is_name(name):
+                continue
             listed = frame.get("columns", frame)
             if not isinstance(listed, dict):
                 raise InvalidRequest("frame columns must map labels to tags")
@@ -325,7 +330,7 @@ class Context:
             frame_rows=rows,
             outcomes=tuple(column_of(text) for text in dict.fromkeys(outcomes)),
             units=tuple(column_of(text) for text in dict.fromkeys(units)),
-            language=str(data.get("language") or "python").strip().lower() or "python",
+            language=language,
         )
 
 

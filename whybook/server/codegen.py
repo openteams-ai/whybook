@@ -24,7 +24,9 @@ KEY_PATTERN = re.compile(r"(^|_)(id|week|day|date|visit|month|time)$")
 # table comes from the data or from a notebook, and its name can hold a space,
 # a quote, a backslash or a line break. Every such name goes into the code
 # through literal(), and into a comment through comment(), so that no name
-# ends the string or the line that it is in.
+# ends the string or the line that it is in. A variable, a frame, a parameter
+# and a decision's value go into the code as they are, so each goes in only
+# when is_name() or is_literal() accepts it: a notebook file keeps them as text.
 
 
 class Label(str):
@@ -110,6 +112,31 @@ def comment(text: str) -> str:
     (questions/marks.py): "# What if reml were False in the fit of model_data?".
     """
     return "# " + "".join(char if char.isprintable() else " " for char in plain(str(text)))
+
+
+def is_name(text: Any) -> bool:
+    """Whether ``text`` is a Python name, which code can hold as it is: ``MIN_DAYS``, but not ``df['age']`` or ``class``."""
+    return isinstance(text, str) and text.isidentifier() and not keyword.iskeyword(text)
+
+
+def is_dotted_name(text: Any) -> bool:
+    """Whether ``text`` is Python names joined by dots, as a function of a module or of a class is: ``DataFrame.merge``."""
+    return isinstance(text, str) and all(is_name(part) for part in text.split("."))
+
+
+def is_literal(text: Any) -> bool:
+    """Whether ``text`` is a Python literal on one line, which code can hold as it is: ``5``, ``'inner'`` or ``(1, 2)``, but not ``np.nan``.
+
+    The text holds only printable characters: IPython splits a cell at line
+    separators that Python reads inside a line, such as U+2028.
+    """
+    if not isinstance(text, str) or not text.isprintable():
+        return False
+    try:
+        ast.literal_eval(text)
+    except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
+        return False
+    return True
 
 
 def _reads_as(text: str, value: str) -> bool:
@@ -219,8 +246,11 @@ def add_keyword(source: str, function: str | Collection[str], param: str, value:
     """Pass ``param=value`` in every call of ``function``, or of several functions, replacing a value already passed.
 
     With ``at``, only in the calls that name the function at those places,
-    such as the second merge of a chain alone.
+    such as the second merge of a chain alone. ``param`` and ``value`` go
+    into the code as they are: a parameter that a request sends passes
+    is_name() first.
     """
+    assert is_name(param)
     tree = _parse(source)
     if tree is None:
         return None

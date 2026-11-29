@@ -1,5 +1,6 @@
 import type {
   ICellAnalysis,
+  IDecision,
   IStoredColumn,
   IStoredVariable,
   IVariable
@@ -183,11 +184,58 @@ export function storedVariable(
 }
 
 /**
+ * Whether a text that the notebook keeps is a name of Python, or of R,
+ * which allows dots: pain_score, na.rm. The server writes such names into
+ * the code of a question, and a notebook from someone else can keep code.
+ */
+function isName(text: unknown): boolean {
+  return (
+    typeof text === 'string' &&
+    /^[\p{ID_Start}_.][\p{ID_Continue}.]*$/u.test(text)
+  );
+}
+
+/** What the kernel's analysis writes for a call that it cannot name. */
+const UNNAMED_CALLS = ['<lambda>', '?'];
+
+/** Whether a kept text names a function: pandas.read_csv, or stats::t.test in R. */
+function isFunctionName(text: unknown): boolean {
+  if (typeof text !== 'string') {
+    return false;
+  }
+  if (UNNAMED_CALLS.includes(text)) {
+    return true;
+  }
+  // R names the package before :: or :::.
+  const parts = text.split(/:{2,3}/);
+  return parts.length <= 2 && parts.every(isName);
+}
+
+/**
+ * The kept decisions whose parameter is a name and whose function names a
+ * function. A notebook from someone else can keep code in their place, and
+ * the server writes the parameter into the code of a question.
+ */
+export function namedDecisions(decisions: unknown): IDecision[] {
+  if (!Array.isArray(decisions)) {
+    return [];
+  }
+  return decisions.filter((decision): decision is IDecision => {
+    if (typeof decision !== 'object' || decision === null) {
+      return false;
+    }
+    const { param, function: called } = decision as IDecision;
+    return (!param || isName(param)) && (!called || isFunctionName(called));
+  });
+}
+
+/**
  * The variables to show: the kernel's, and the kept ones that the kernel
  * lacks and whose cell has not run in this kernel yet, marked stale. With
  * no kernel listing, every kept variable is stale. A kept variable whose
- * cell is gone from the notebook is forgotten, and a kept secret shows
- * without its text. The kept order holds.
+ * cell is gone from the notebook is forgotten, and so is one whose name is
+ * not a name of Python or R (isName). A kept secret shows without its text.
+ * The kept order holds.
  */
 export function listing(
   kernel: IVariable[] | null,
@@ -204,6 +252,9 @@ export function listing(
   );
   const result: IVariable[] = [];
   for (const variable of stored) {
+    if (!isName(variable.name)) {
+      continue;
+    }
     const current = live.get(variable.name);
     if (current) {
       result.push(current);
@@ -275,7 +326,8 @@ const DANGLING = /[-+*/:~|^(,]\s*$/;
  * The kept analysis, when it was made from this source. A notebook can keep
  * a piece of a formula that the code builds, such as "y ~ x +". The kept
  * analysis leaves it out, since the kernel's analysis reads such a formula
- * whole.
+ * whole, and it leaves out a decision whose parameter or function is not a
+ * name (namedDecisions).
  */
 export function analysisFor(
   stored: IStoredAnalysis | undefined,
@@ -289,6 +341,7 @@ export function analysisFor(
     ...analysis,
     formulas: (analysis.formulas ?? []).filter(
       formula => !DANGLING.test(formula)
-    )
+    ),
+    decisions: namedDecisions(analysis.decisions)
   };
 }

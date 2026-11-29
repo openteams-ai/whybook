@@ -82,12 +82,13 @@ class Decision:
         if not isinstance(data, dict) or not isinstance(data.get("name"), str):
             raise InvalidRequest("a decision needs a name")
         source = data.get("source") or {}
+        param, function = data.get("param"), data.get("function")
         return cls(
             name=data["name"],
             value=str(data.get("value", "")),
             provenance=str(data.get("provenance", "literal")),
-            param=data.get("param"),
-            function=data.get("function"),
+            param=param if isinstance(param, str) and param else None,
+            function=function if isinstance(function, str) and function else None,
             note=data.get("note"),
             found=isinstance(data.get("found"), dict),
             when=data.get("when") if data.get("when") == "not_converged" else None,
@@ -432,8 +433,11 @@ def what_if_code(cell: CellInfo, decision: Decision, value: str, calls: tuple[De
     if function and decision.param:
         if decision.provenance == "literal":
             body = codegen.replace_keyword_value(cell.source, names, decision.param, value, at) or codegen.replace_argument(cell.source, names, decision.value, value, at)
-        else:
+        elif codegen.is_name(decision.param):
             body = codegen.add_keyword(cell.source, names, decision.param, value, at)
+        else:
+            # A parameter that a notebook keeps can be any text, and the call holds it as it is.
+            body = None
     else:
         body = codegen.replace_assignment(cell.source, decision.name, value)
     if body is None:
@@ -531,7 +535,9 @@ def decision_options(
             options.append(option)
         function = decision.short_function
         if decision.is_open and function and decision.param:
-            explicit = codegen.add_keyword(cell.source, decision.functions(calls), decision.param, decision.name, decision.sites(calls)) if python else None
+            # The cell holds the parameter, the name and the value as the notebook keeps them.
+            writable = codegen.is_name(decision.param) and codegen.is_name(decision.name) and codegen.is_literal(decision.value)
+            explicit = codegen.add_keyword(cell.source, decision.functions(calls), decision.param, decision.name, decision.sites(calls)) if python and writable else None
             if explicit is not None or not python:
                 # The function of each call: "of Series.mean and Series.sum", and a class for its constructor.
                 owners = [
@@ -602,6 +608,10 @@ def sweep_code(
     swept = tried if tried is not None else sweep_list(decision, cell.source)
     if not swept:
         return None
+    # The code holds the parameter and the values as they are, and the name in its f-strings.
+    writable = codegen.is_name(decision.param) and codegen.is_name(decision.name) and all(codegen.is_literal(item) for item in swept)
+    if not writable:
+        return None
     result = codegen.identifier(f"{decision.name}_sweep")
     # A public name, so the decision chip reads as the values that were tried.
     listed = codegen.identifier(f"{decision.name}_values")
@@ -671,7 +681,8 @@ def alternative_value(decision: Decision) -> str | None:
 def alternative_code(cell: CellInfo, decision: Decision) -> str | None:
     """A branch with one library default changed in each call that leaves it, keeping the original results."""
     replacement = alternative_value(decision)
-    if replacement is None or not decision.function or not decision.param:
+    # The call holds the parameter as the notebook keeps it.
+    if replacement is None or not decision.function or not codegen.is_name(decision.param):
         return None
     body = codegen.add_keyword(cell.source, decision.functions(), decision.param, replacement, decision.sites())
     if body is None:
@@ -737,7 +748,8 @@ def dropped_code(cell: CellInfo, decision: Decision, context: Context) -> tuple[
     """Who a filtering function of the user's own removes, split by the compared groups."""
     unit_frame = context.unit_frame()
     group = group_column(context)
-    if not (decision.function and context.unit and unit_frame and group):
+    # The code holds the function as the notebook keeps it: .pipe(drop_sparse).
+    if not (codegen.is_dotted_name(decision.function) and context.unit and unit_frame and group):
         return None
     frames = [name for name in cell.uses if name in context.frames and context.unit in context.frames[name]]
     if not frames or f"{decision.function}" not in cell.source:
@@ -1288,6 +1300,9 @@ def next_steps(cells: list[CellInfo], context: Context, groups: dict[str, list[d
                     )
                 )
     for frame, listed in groups.items():
+        # The code holds the frame by its name, and the view sends the groups of a frame that a notebook keeps too.
+        if not codegen.is_name(frame):
+            continue
         for group in listed:
             used, total = group.get("used", 0), group.get("total", 0)
             if not total or used / total > 0.2 or not outcome or not source or not context.unit:
