@@ -18,8 +18,23 @@ from .. import codegen
 from .marks import as_data
 from .templates import TIME_NAME
 
-# A measure and its number: pain_1, sleep_7.
-STUB = re.compile(r"^(?P<stub>.*[A-Za-z].*?)_(?P<number>\d+)$")
+LETTER = re.compile(r"[A-Za-z]")
+
+
+def stub_number(name: str) -> tuple[str, str] | None:
+    """The measure and the number of a numbered column, ("pain", "1") for pain_1, or None.
+
+    The number is the digits after the last underscore, before one line break
+    that may end the name, and the measure is the text before that underscore,
+    with a letter from A to Z and no line break. The time grows with the
+    length of the name, since a column's name comes from a data file and can
+    be very long.
+    """
+    body = name[:-1] if name.endswith("\n") else name
+    stub, underscore, number = body.rpartition("_")
+    if not underscore or not number.isdecimal() or "\n" in body:
+        return None
+    return (stub, number) if LETTER.search(stub) else None
 
 
 def stub_groups(columns: Iterable[str]) -> dict[str, list[str]]:
@@ -30,9 +45,10 @@ def stub_groups(columns: Iterable[str]) -> dict[str, list[str]]:
     """
     found: dict[str, dict[int, str]] = {}
     for column in columns:
-        match = STUB.match(str(column))
-        if match:
-            found.setdefault(match["stub"], {})[int(match["number"])] = str(column)
+        split = stub_number(str(column))
+        if split:
+            stub, number = split
+            found.setdefault(stub, {})[int(number)] = str(column)
     groups = {}
     for stub, numbered in found.items():
         numbers = sorted(numbered)
@@ -79,8 +95,8 @@ def plan(columns: Iterable[str], unit: str | None, tags: dict[str, str] | None =
         return None
     # The measures that share the numbers of the first: pain, sleep and mood, each 1 to 7.
     first = next(iter(groups.values()))
-    numbers = [STUB.match(column)["number"] for column in first]  # type: ignore[index]
-    stubs = tuple(stub for stub, members in groups.items() if [STUB.match(column)["number"] for column in members] == numbers)  # type: ignore[index]
+    numbers = [stub_number(column)[1] for column in first]  # type: ignore[index]
+    stubs = tuple(stub for stub, members in groups.items() if [stub_number(column)[1] for column in members] == numbers)  # type: ignore[index]
     wide = {column for stub in stubs for column in groups[stub]}
     rest = [column for column in names if column not in wide]
     tags = tags or {}

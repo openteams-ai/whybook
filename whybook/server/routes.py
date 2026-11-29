@@ -202,9 +202,10 @@ class DropHandler(BaseHandler):
             kind = (body.get("source") or {}).get("kind") if isinstance(body, dict) else None
             root = getattr(self.contents_manager, "root_dir", None)
             if kind == "file":
-                # A file from the file browser: its path is in the server's contents.
+                # A file from the file browser: its path is in the server's contents; reading its first rows blocks.
                 file = FileDrop.from_json(body)
-                self.finish(json.dumps(for_kernel(file_options(file, root), file.context)))
+                result = await asyncio.to_thread(file_options, file, root)
+                self.finish(json.dumps(for_kernel(result, file.context)))
                 return
             if kind == "table":
                 # A table from the Databases panel; reading its schema blocks.
