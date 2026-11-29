@@ -1,0 +1,25 @@
+/*
+ * The question before a kernel starts outside the sandbox
+ * (src/ui/sandboxask.tsx): JupyterLab's dialog grows to 1000px wide.
+ */
+.jp-Epi-sandbox-question {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: min(560px, 90vw);
+  line-height: 1.45;
+}
+
+.jp-Epi-sandbox-question p {
+  margin: 0;
+}
+
+/* The dialog is outside .jp-Epi, whose rule gives code its font. The command has a line of its own, to copy it whole. */
+.jp-Epi-sandbox-question code {
+  display: block;
+  margin-top: 4px;
+  overflow-x: auto;
+  font-family: var(--jp-code-font-family);
+  font-size: 0.95em;
+  white-space: nowrap;
+}

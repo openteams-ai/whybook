@@ -959,6 +959,7 @@ export class EpiModel implements IDisposable {
       beforeModel: () => modelGate.wait(this)
     });
     this._guardDialog = options.askGuard ?? null;
+    this._sandboxDialog = options.askSandbox ?? null;
     this._serverSettings = options.serverSettings;
     this._user = options.user ?? null;
     // Cell details says "You" once the server names the page's user.
@@ -1203,6 +1204,32 @@ export class EpiModel implements IDisposable {
       dialog ? dialog(event) : { answer: 'stop' as GuardAnswer, note: '' }
     );
     this._guardQueue = next.catch(() => undefined);
+    return next;
+  }
+
+  /**
+   * Ask the analyst whether an agent of this sandboxed notebook starts a
+   * kernel outside the sandbox, in the queue of the guard's questions, so
+   * that no dialog opens over another. False without the dialog.
+   */
+  private _askSandbox(kernel: IKernelChoice): Promise<boolean> {
+    const dialog = this._sandboxDialog;
+    const next = this._guardQueue
+      .then(() =>
+        dialog
+          ? dialog({
+              kernel: kernel.name,
+              displayName: kernel.displayName,
+              language: kernel.label,
+              // A mode that the server fixes keeps the execution guard on.
+              guarded:
+                this.guardMode !== 'none' &&
+                (this.settings.guard.execution || this.guardFixed)
+            })
+          : false
+      )
+      .catch(() => false);
+    this._guardQueue = next;
     return next;
   }
 
@@ -1634,6 +1661,7 @@ export class EpiModel implements IDisposable {
   /** The model of labels and captions when the settings last changed. */
   private _labelsModel = '';
   private _guardDialog: EpiModel.IOptions['askGuard'] | null = null;
+  private _sandboxDialog: EpiModel.IOptions['askSandbox'] | null = null;
   private _guardQueue: Promise<unknown> = Promise.resolve();
 
   status: IServerStatus | null = null;
@@ -7355,7 +7383,10 @@ export class EpiModel implements IDisposable {
    * server, through JupyterLab's commands, and open it next to this one.
    * The view writes its first cell, which says which question it answers,
    * and reads what its kernel has: its version, whether it reads parquet,
-   * and its packages. At most one a run; the server counts them.
+   * and its packages. At most one a run; the server counts them. For a
+   * sandboxed notebook, a kernel outside the sandbox starts only when its
+   * language has no sandboxed kernel and the analyst starts it (design
+   * iteration 1.155).
    */
   private async _agentNotebook(
     run: IAgentRun,
@@ -7386,9 +7417,25 @@ export class EpiModel implements IDisposable {
       return refuse('this view cannot make notebooks');
     }
     const name = String(input.kernel ?? '');
-    const kernel = this._kernelChoices().find(choice => choice.name === name);
+    const choices = this._kernelChoices();
+    const kernel = choices.find(choice => choice.name === name);
     if (!kernel) {
       return refuse(`no kernel named ${name}: choose one of "kernels"`);
+    }
+    // The code of a sandboxed notebook's agent stays in the sandbox, unless
+    // its language has no sandboxed kernel and the analyst starts this one.
+    const leaves = this.sandboxed && !kernel.sandboxed;
+    const language = kernel.language.toLowerCase();
+    const inside = leaves
+      ? choices.find(
+          choice =>
+            choice.sandboxed && choice.language.toLowerCase() === language
+        )
+      : undefined;
+    if (inside) {
+      return refuse(
+        `${name} runs outside the sandbox, and the analyst's notebook runs in it: choose ${inside.name}, the sandboxed kernel of ${kernel.label}`
+      );
     }
     const where = newNotebookPath(this.context.path, requested);
     if ('error' in where) {
@@ -7399,6 +7446,32 @@ export class EpiModel implements IDisposable {
       return refuse('a file of this name exists: choose another name');
     } catch {
       // No such file: the name is free.
+    }
+    if (leaves) {
+      // One "Don't start" answers for the rest of the run.
+      const declined = (this._sandboxDeclined ??= new WeakSet());
+      let started = false;
+      if (!declined.has(run)) {
+        const making = step.title;
+        step.title = `Waiting for your answer: start ${kernel.displayName} outside the sandbox?`;
+        this._emit();
+        started = await this._askSandbox(kernel);
+        step.title = making;
+      }
+      if (!started) {
+        declined.add(run);
+        const needs = run.compare
+          ? 'the comparison'
+          : `the analysis in ${kernel.label}`;
+        return refuse(
+          `the analyst did not start ${name}, a kernel outside the sandbox: finish with what you have, and say in the answer that ${needs} needs a sandboxed kernel of ${kernel.label}`
+        );
+      }
+      // The run can stop, or the server can stop waiting, while the dialog is open.
+      if (run.state !== 'starting' && run.state !== 'working') {
+        return refuse('the run ended before the analyst answered');
+      }
+      this._emit();
     }
     let model: EpiModel;
     try {
@@ -9810,6 +9883,8 @@ export class EpiModel implements IDisposable {
   private _targetsOf: Map<string, IDeletedCell> | undefined;
   /** The runs that were on the list of runs: one that leaves it goes from this view. */
   private _listedRuns = new WeakSet<IAgentRun>();
+  /** The runs whose analyst did not start a kernel outside the sandbox. */
+  private _sandboxDeclined: WeakSet<IAgentRun> | undefined;
   private _stripToShow: string | null = null;
   /** The strip to show stays where it is when it is in sight: see `stripIfHidden`. */
   private _stripIfHidden = false;
@@ -9988,11 +10063,32 @@ export namespace EpiModel {
       event: IGuardEvent
     ) => Promise<{ answer: GuardAnswer; note: string }>;
     /**
+     * The dialog that asks the analyst before an agent of a sandboxed
+     * notebook starts a kernel outside the sandbox (src/ui/sandboxask.tsx):
+     * true starts it. Without it, the kernel does not start.
+     */
+    askSandbox?: (question: ISandboxQuestion) => Promise<boolean>;
+    /**
      * JupyterLab's user, `app.serviceManager.user`, whose identity comes from
      * the server's /api/me: a question records who asked it (./person.ts).
      * Without it, a question records no one.
      */
     user?: User.IManager;
+  }
+
+  /**
+   * What the question before a kernel outside the sandbox names: a kernel
+   * whose language has no sandboxed kernel on the server.
+   */
+  export interface ISandboxQuestion {
+    /** The kernelspec's name, which makes a sandboxed copy of it: xr. */
+    kernel: string;
+    /** Its name in JupyterLab: "R 4.4.3 (xr)". */
+    displayName: string;
+    /** The language's name in the view's messages: R. */
+    language: string;
+    /** Whether the execution guard reads the AI's code before it runs. */
+    guarded: boolean;
   }
 }
 

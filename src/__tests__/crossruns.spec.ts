@@ -17,6 +17,8 @@ import type * as nbformat from '@jupyterlab/nbformat';
 
 import type { IAgentEvent, IAgentRun } from '../model/agent';
 import { cellType } from '../model/agent';
+import type { IGuardEvent } from '../model/guard';
+import { DEFAULT_GUARD } from '../model/guard';
 import { AgentRuns } from '../model/runs';
 import type { IFakeCell } from './fakes/model-fake';
 import { fakeModel, settle, sources, until } from './fakes/model-fake';
@@ -49,8 +51,40 @@ const SPECS = {
   }
 };
 
+/** The metadata of a kernelspec that runs in Whybook's sandbox. */
+const IN_THE_SANDBOX = {
+  metadata: { kernel_provisioner: { provisioner_name: 'whybook-sandbox' } }
+};
+/** The kernels of SPECS, and two kernels of Whybook's sandbox. */
+const WITH_SANDBOX = {
+  ...SPECS,
+  'python3-sandboxed': {
+    name: 'python3-sandboxed',
+    display_name: 'Python 3 (sandboxed)',
+    language: 'python',
+    argv: IPYKERNEL,
+    ...IN_THE_SANDBOX
+  },
+  'r-sandboxed': {
+    name: 'r-sandboxed',
+    display_name: 'R 4.4.3 (xr, sandboxed)',
+    language: 'R',
+    argv: XR,
+    ...IN_THE_SANDBOX
+  }
+};
+/** The kernels of SPECS and a sandboxed Python: R and SAS have no sandboxed kernel. */
+const SANDBOXED_PYTHON_ONLY = {
+  ...SPECS,
+  'python3-sandboxed': WITH_SANDBOX['python3-sandboxed']
+};
+
 /** The session of a notebook whose kernel is `name`, and the server's kernelspecs. */
-function session(name: string, language: string) {
+function session(
+  name: string,
+  language: string,
+  kernelspecs: Record<string, unknown> = SPECS
+) {
   return {
     session: {
       kernel: {
@@ -59,7 +93,7 @@ function session(name: string, language: string) {
         info: Promise.resolve({ language_info: { name: language } })
       }
     },
-    specsManager: { specs: { default: 'python3', kernelspecs: SPECS } }
+    specsManager: { specs: { default: 'python3', kernelspecs } }
   };
 }
 
@@ -117,7 +151,12 @@ function output(cell: ICodeCellModel, value: nbformat.IOutput): void {
  * The first notebook, in Python, after Run all: [4] prints the weekly
  * means, and [5] the mixed model's estimates.
  */
-function firstNotebook(runs: AgentRuns, contents: ReturnType<typeof server>) {
+function firstNotebook(
+  runs: AgentRuns,
+  contents: ReturnType<typeof server>,
+  kernel: string,
+  kernelspecs: Record<string, unknown>
+) {
   const cells: IFakeCell[] = [
     { id: 'title', type: 'markdown', source: '# Pain diary cohort' },
     {
@@ -153,7 +192,7 @@ function firstNotebook(runs: AgentRuns, contents: ReturnType<typeof server>) {
   });
   Object.assign(model.context, {
     path: FIRST,
-    sessionContext: session('python3', 'python'),
+    sessionContext: session(kernel, 'python', kernelspecs),
     save: jest.fn(async () => undefined)
   });
   const written: Record<string, unknown>[] = [];
@@ -187,6 +226,9 @@ function firstNotebook(runs: AgentRuns, contents: ReturnType<typeof server>) {
   model._listed = async () => undefined;
   model._runs = runs;
   model._contentsManager = contents;
+  model.settings.guard = { ...DEFAULT_GUARD };
+  // The queue of the dialogs, which a model made by its constructor has.
+  model._guardQueue = Promise.resolve();
   return { nb, model, written };
 }
 
@@ -235,8 +277,15 @@ function secondNotebook(runs: AgentRuns, path: string) {
   return { nb, model };
 }
 
-/** The first notebook with a host that makes the R notebook, and the run's stream fed by the test. */
-async function asked() {
+/**
+ * The first notebook with a host that makes the R notebook, and the run's
+ * stream fed by the test. The first notebook's kernel is `kernel`, of the
+ * server's `kernelspecs`.
+ */
+async function asked(
+  kernel = 'python3',
+  kernelspecs: Record<string, unknown> = SPECS
+) {
   const runs = new AgentRuns();
   const contents = server({
     [FIRST]: '{}',
@@ -244,7 +293,7 @@ async function asked() {
     'pain_diary/diary.csv': 'patient_id,day,pain_score\n'
   });
   const files = contents.files;
-  const first = firstNotebook(runs, contents);
+  const first = firstNotebook(runs, contents, kernel, kernelspecs);
   let second: ReturnType<typeof secondNotebook> | null = null;
   let removed = false;
   const host = {
@@ -785,5 +834,322 @@ describe('a run that answers in a notebook of its own', () => {
     runs.entry(run)!.discard = discard;
     await second().model.discardAgent(run, true);
     expect(discard).toHaveBeenCalledWith(true);
+  });
+});
+
+/**
+ * The agent of a notebook whose kernel runs in Whybook's sandbox: its code
+ * stays there when the language has a sandboxed kernel, so the notebook that
+ * it makes has a kernel of the sandbox.
+ */
+describe('the agent of a sandboxed notebook', () => {
+  it('is refused a kernel outside the sandbox, with the sandboxed kernel of its language', async () => {
+    const { tool, host, first } = await asked(
+      'python3-sandboxed',
+      WITH_SANDBOX
+    );
+    const ask = jest.fn(async () => true);
+    first.model._sandboxDialog = ask;
+    expect(
+      await tool('c1', 'new_notebook', {
+        kernel: 'xr',
+        name: 'pain_diary_cohort.R.ipynb'
+      })
+    ).toEqual({
+      status: 'refused',
+      reason:
+        "xr runs outside the sandbox, and the analyst's notebook runs in it: choose r-sandboxed, the sandboxed kernel of R"
+    });
+    expect(ask).not.toHaveBeenCalled();
+    expect(host.create).not.toHaveBeenCalled();
+  });
+
+  it('compares the languages of the kernels without regard to case', async () => {
+    const { tool } = await asked('python3-sandboxed', {
+      ...WITH_SANDBOX,
+      ir: {
+        name: 'ir',
+        display_name: 'R (IRkernel)',
+        language: 'r',
+        argv: [
+          'R',
+          '--slave',
+          '-e',
+          'IRkernel::main()',
+          '--args',
+          '{connection_file}'
+        ]
+      }
+    });
+    expect(
+      await tool('c1', 'new_notebook', {
+        kernel: 'ir',
+        name: 'pain_diary_cohort.R.ipynb'
+      })
+    ).toEqual({
+      status: 'refused',
+      reason:
+        "ir runs outside the sandbox, and the analyst's notebook runs in it: choose r-sandboxed, the sandboxed kernel of R"
+    });
+  });
+
+  it('makes a notebook with a kernel of the sandbox', async () => {
+    const { tool, host } = await asked('python3-sandboxed', WITH_SANDBOX);
+    expect(
+      await tool('c1', 'new_notebook', {
+        kernel: 'r-sandboxed',
+        name: 'pain_diary_cohort.R.ipynb'
+      })
+    ).toMatchObject({ status: 'ok', sandboxed: true });
+    expect(host.create).toHaveBeenCalledWith({
+      path: SECOND,
+      kernel: 'r-sandboxed',
+      beside: FIRST
+    });
+  });
+});
+
+/**
+ * The agent of a sandboxed notebook that asks for a kernel of a language
+ * with no sandboxed kernel (design iteration 1.155): the analyst is asked
+ * before the kernel starts outside the sandbox, whatever the review guard's
+ * mode, and "Don't start" refuses the step.
+ */
+describe('the agent of a sandboxed notebook, for a language with no sandboxed kernel', () => {
+  const MAKE = { kernel: 'xr', name: 'pain_diary_cohort.R.ipynb' };
+  const NOT_STARTED =
+    'the analyst did not start xr, a kernel outside the sandbox: finish with what you have, and say in the answer that the comparison needs a sandboxed kernel of R';
+
+  it('asks the analyst once, with the kernel and its language', async () => {
+    const { tool, first } = await asked(
+      'python3-sandboxed',
+      SANDBOXED_PYTHON_ONLY
+    );
+    const ask = jest.fn(async () => false);
+    first.model._sandboxDialog = ask;
+    await tool('c1', 'new_notebook', MAKE);
+    expect(ask.mock.calls).toEqual([
+      [
+        {
+          kernel: 'xr',
+          displayName: 'R 4.4.3 (xr)',
+          language: 'R',
+          guarded: true
+        }
+      ]
+    ]);
+  });
+
+  it.each([
+    ['at ask', { mode: 'ask' }, null, true],
+    ['at reject', { mode: 'reject' }, null, true],
+    ['off', { mode: 'none' }, null, false],
+    ['at ask without the execution guard', { execution: false }, null, false],
+    ['fixed by the server', { mode: 'none', execution: false }, 'reject', true]
+  ])('asks with the review guard %s', async (_, guard, fixed, guarded) => {
+    const { tool, first } = await asked(
+      'python3-sandboxed',
+      SANDBOXED_PYTHON_ONLY
+    );
+    Object.assign(first.model.settings.guard, guard);
+    first.model.status = fixed ? { review_guard: fixed } : null;
+    const ask = jest.fn(async () => false);
+    first.model._sandboxDialog = ask;
+    await tool('c1', 'new_notebook', MAKE);
+    expect(ask.mock.calls).toEqual([[expect.objectContaining({ guarded })]]);
+  });
+
+  it('says in its step that it waits for the analyst while the dialog is open', async () => {
+    const { tool, first, run } = await asked(
+      'python3-sandboxed',
+      SANDBOXED_PYTHON_ONLY
+    );
+    let answer: (start: boolean) => void = () => undefined;
+    const ask = jest.fn(
+      () =>
+        new Promise<boolean>(resolve => {
+          answer = resolve;
+        })
+    );
+    first.model._sandboxDialog = ask;
+    const made = tool('c1', 'new_notebook', MAKE);
+    await until(() => ask.mock.calls.length > 0);
+    const waiting = { title: run.steps[0]?.title, state: run.steps[0]?.state };
+    answer(false);
+    await made;
+    expect(waiting).toEqual({
+      title: 'Waiting for your answer: start R 4.4.3 (xr) outside the sandbox?',
+      state: 'running'
+    });
+  });
+
+  it('refuses the step on "Don\'t start", with the words for the agent', async () => {
+    const { tool, first, run, host } = await asked(
+      'python3-sandboxed',
+      SANDBOXED_PYTHON_ONLY
+    );
+    first.model._sandboxDialog = jest.fn(async () => false);
+    expect(await tool('c1', 'new_notebook', MAKE)).toEqual({
+      status: 'refused',
+      reason: NOT_STARTED
+    });
+    expect(run.steps.map(step => [step.state, step.error])).toEqual([
+      ['error', NOT_STARTED]
+    ]);
+    expect(host.create).not.toHaveBeenCalled();
+  });
+
+  it('names the analysis in the language for a question that is no comparison', async () => {
+    const { tool, first, run } = await asked(
+      'python3-sandboxed',
+      SANDBOXED_PYTHON_ONLY
+    );
+    run.compare = null;
+    first.model._sandboxDialog = jest.fn(async () => false);
+    expect(await tool('c1', 'new_notebook', MAKE)).toEqual({
+      status: 'refused',
+      reason:
+        'the analyst did not start xr, a kernel outside the sandbox: finish with what you have, and say in the answer that the analysis in R needs a sandboxed kernel of R'
+    });
+  });
+
+  it('makes the notebook on "Start outside the sandbox"', async () => {
+    const { tool, first, host } = await asked(
+      'python3-sandboxed',
+      SANDBOXED_PYTHON_ONLY
+    );
+    first.model._sandboxDialog = jest.fn(async () => true);
+    expect(await tool('c1', 'new_notebook', MAKE)).toMatchObject({
+      status: 'ok',
+      kernel: 'R 4.4.3 (xr)',
+      sandboxed: false
+    });
+    expect(host.create).toHaveBeenCalledWith({
+      path: SECOND,
+      kernel: 'xr',
+      beside: FIRST
+    });
+  });
+
+  it('asks once in a run: a second call after "Don\'t start" opens no dialog', async () => {
+    const { tool, first, host } = await asked(
+      'python3-sandboxed',
+      SANDBOXED_PYTHON_ONLY
+    );
+    const ask = jest.fn(async () => false);
+    first.model._sandboxDialog = ask;
+    await tool('c1', 'new_notebook', MAKE);
+    expect(await tool('c2', 'new_notebook', MAKE)).toEqual({
+      status: 'refused',
+      reason: NOT_STARTED
+    });
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(host.create).not.toHaveBeenCalled();
+  });
+
+  it('makes no notebook when the run ended while the dialog was open', async () => {
+    const { tool, first, run, host } = await asked(
+      'python3-sandboxed',
+      SANDBOXED_PYTHON_ONLY
+    );
+    let answer: (start: boolean) => void = () => undefined;
+    const ask = jest.fn(
+      () =>
+        new Promise<boolean>(resolve => {
+          answer = resolve;
+        })
+    );
+    first.model._sandboxDialog = ask;
+    // A run that ended posts no result, so the step tells what happened.
+    void tool('c1', 'new_notebook', MAKE).catch(() => undefined);
+    await until(() => ask.mock.calls.length > 0);
+    run.state = 'stopped';
+    answer(true);
+    await until(() => run.steps[0]?.state === 'error');
+    expect(run.steps[0].error).toBe(
+      'the run ended before the analyst answered'
+    );
+    expect(host.create).not.toHaveBeenCalled();
+  });
+
+  it('starts no kernel outside the sandbox without a dialog to ask', async () => {
+    const { tool, host } = await asked(
+      'python3-sandboxed',
+      SANDBOXED_PYTHON_ONLY
+    );
+    expect(await tool('c1', 'new_notebook', MAKE)).toEqual({
+      status: 'refused',
+      reason: NOT_STARTED
+    });
+    expect(host.create).not.toHaveBeenCalled();
+  });
+
+  it("opens no dialog over the review guard's question", async () => {
+    const { tool, first, run } = await asked(
+      'python3-sandboxed',
+      SANDBOXED_PYTHON_ONLY
+    );
+    let release: (answer: { answer: 'stop'; note: string }) => void = () =>
+      undefined;
+    first.model._guardDialog = jest.fn(
+      () =>
+        new Promise(resolve => {
+          release = resolve;
+        })
+    );
+    const ask = jest.fn(async () => false);
+    first.model._sandboxDialog = ask;
+    const event: IGuardEvent = {
+      type: 'guard',
+      id: 'g1',
+      guard: 'execution',
+      what: 'a cell',
+      decision: 'ask',
+      flags: [],
+      reason: 'runs a shell command',
+      text: '!ls',
+      masked: null,
+      sandboxed: true,
+      choices: ['run', 'stop']
+    };
+    const guardAnswered = first.model._askGuard(event);
+    const made = tool('c1', 'new_notebook', MAKE);
+    await until(() => run.steps[0]?.title.startsWith('Waiting') ?? false);
+    await settle();
+    const whileTheGuardAsks = ask.mock.calls.length;
+    release({ answer: 'stop', note: '' });
+    await guardAnswered;
+    await made;
+    expect([whileTheGuardAsks, ask.mock.calls.length]).toEqual([0, 1]);
+  });
+});
+
+describe('the agent of a notebook outside the sandbox', () => {
+  it('asks the analyst nothing for a kernel outside the sandbox', async () => {
+    const { tool, first } = await asked('python3', SANDBOXED_PYTHON_ONLY);
+    const ask = jest.fn(async () => false);
+    first.model._sandboxDialog = ask;
+    expect(
+      await tool('c1', 'new_notebook', {
+        kernel: 'xr',
+        name: 'pain_diary_cohort.R.ipynb'
+      })
+    ).toMatchObject({ status: 'ok', sandboxed: false });
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it('makes a notebook with a kernel outside the sandbox', async () => {
+    const { tool, host } = await asked('python3', WITH_SANDBOX);
+    expect(
+      await tool('c1', 'new_notebook', {
+        kernel: 'xr',
+        name: 'pain_diary_cohort.R.ipynb'
+      })
+    ).toMatchObject({ status: 'ok', sandboxed: false });
+    expect(host.create).toHaveBeenCalledWith({
+      path: SECOND,
+      kernel: 'xr',
+      beside: FIRST
+    });
   });
 });

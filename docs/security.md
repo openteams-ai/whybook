@@ -81,6 +81,8 @@ The kernel "Python 3 (sandboxed)" sees the notebook's folder and no network, und
 
 The folder's `.git` is read-only in the sandbox: a cell can read the repository, and cannot commit or change its settings. A notebook's folder that is a link to a place outside the Jupyter server's folder gets no sandboxed kernel.
 
+An agent of a notebook in the sandbox keeps its work there. When it needs another language, as for "Would I get the same results in R?", it takes the sandboxed kernel of that language. Where the language has none, Whybook asks you before a kernel starts outside the sandbox; `python -m whybook.sandbox <kernel name>` makes the sandboxed copy that avoids the question.
+
 ## Report a security problem
 
 Report a security problem privately, never in a public issue, as [the security policy](https://github.com/openteams-ai/whybook/blob/main/.github/SECURITY.md) describes.

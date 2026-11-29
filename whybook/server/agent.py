@@ -15,8 +15,13 @@ about it, and never its values.
 A run can work in a second notebook (design iteration 1.69): new_notebook
 makes one beside the analyst's with a kernel of the server, which the view
 opens through JupyterLab's commands, and the tools that act in a notebook
-take its name as ``notebook``. share_frames has the analyst's kernel write
-frames to files that the second notebook reads. The caps count the cells
+take its name as ``notebook``. When the analyst's notebook runs in the
+sandbox, the second notebook's kernel runs there too, unless its language
+has no sandboxed kernel and the analyst starts one outside it (design
+iteration 1.155), and the guard reads the cells of each notebook at the
+levels of its own kernel. share_frames
+has the analyst's kernel write frames to files that the second notebook
+reads. The caps count the cells
 of both notebooks, and a run makes at most one notebook. A question that
 compares two kernels (``compare``) carries the analyst's cells with their
 code and saved outputs, and finish carries the estimates of both notebooks,
@@ -900,6 +905,11 @@ class Run:
     # The language of each notebook that the run made, by its name, as an
     # answer names its cells: R [2].
     languages: dict[str, str] = field(default_factory=dict)
+    # Whether the kernel of each notebook that the run made runs in the
+    # sandbox, by its name, as the view said: the guard reads its cells so.
+    sandboxed: dict[str, bool] = field(default_factory=dict)
+    # The server's kernels as the request lists them, the analyst's marked.
+    kernels: tuple[dict[str, Any], ...] = ()
 
     def emit(self, event: dict[str, Any]) -> None:
         self.queue.put_nowait(event)
@@ -936,7 +946,11 @@ class Run:
     def track(self, name: str, tool_input: dict[str, Any], result: dict[str, Any], fixing: tuple[str, str] | None) -> None:
         """Note which cells of the run failed, ran or left their notebook, from what the view says of a tool."""
         if name == "new_notebook" and result.get("status") == "ok" and isinstance(result.get("notebook"), str):
-            self.languages[notebook_key(result["notebook"])] = str(result.get("language") or "")
+            key = notebook_key(result["notebook"])
+            # An empty name stands for the analyst's notebook.
+            if key:
+                self.languages[key] = str(result.get("language") or "")
+                self.sandboxed[key] = result.get("sandboxed") is True
             return
         if fixing is not None and result.get("failed") is False:
             # The cell is no longer a failed cell of the notebook: the
@@ -1014,6 +1028,40 @@ class Run:
             return None
         return round(cost, 6) if isinstance(cost, (int, float)) else None
 
+    def leaves_sandbox(self, kernel: str) -> bool:
+        """Whether a notebook with this kernel would run outside the sandbox that the analyst's notebook runs in.
+
+        The request's list of the server's kernels decides, and not the guard's
+        settings, so that this holds with the guard off. A kernel that the list
+        lacks counts as outside.
+        """
+        if not any(item.get("this_notebook") and item["sandboxed"] for item in self.kernels):
+            return False
+        chosen = [item["sandboxed"] for item in self.kernels if item["name"] == kernel]
+        return not chosen or not all(chosen)
+
+    def sandbox_refusal(self, kernel: str) -> str | None:
+        """Why a new notebook with this kernel is refused, as it would leave the analyst's sandbox; None lets it go to the view.
+
+        A kernel outside the sandbox is refused when the request lists a
+        sandboxed kernel of its language, compared without regard to case,
+        and the refusal names that kernel. A kernel of a language without one
+        goes to the view, which asks the analyst before it starts the kernel.
+        A kernel that the list lacks is refused, as its language is not known.
+        """
+        if not self.leaves_sandbox(kernel):
+            return None
+        languages = {item["language"].lower() for item in self.kernels if item["name"] == kernel}
+        if not languages:
+            return f'no kernel named {kernel[:80]}: choose one of "kernels"'
+        inside = next((item for item in self.kernels if item["sandboxed"] and item["language"].lower() in languages), None)
+        if inside is None:
+            return None
+        return (
+            f"{kernel} runs outside the sandbox, and the analyst's notebook runs in it:"
+            f" choose {inside['name']}, the sandboxed kernel of {inside['language']}, or finish with what you have"
+        )
+
     async def call(self, name: str, tool_input: dict[str, Any]) -> dict[str, Any]:
         """Ask the view to run a tool, and wait for what came out."""
         if name == "finish":
@@ -1051,6 +1099,9 @@ class Run:
         elif name == "new_notebook":
             if self.notebooks >= MAX_NOTEBOOKS:
                 return {"status": "refused", "error": f"at most {MAX_NOTEBOOKS} new notebook in a run: work in the one you made"}
+            refused = self.sandbox_refusal(tool_input["kernel"])
+            if refused:
+                return {"status": "refused", "error": refused}
         elif name == "share_frames":
             frames = tool_input.get("frames") if isinstance(tool_input.get("frames"), list) else []
             if not frames:
@@ -1139,7 +1190,12 @@ class Run:
             code, what = str(tool_input.get("content") or ""), f"the file {str(tool_input.get('path'))[:120]}"
         if not code.strip():
             return None
-        settings = dataclasses.replace(self.guard_settings, language=self.code_language(name, tool_input))
+        if name == "write_file":
+            # A module is a file of the folder, which the kernel of every notebook of the run can import.
+            sandboxed = self.guard_settings.sandboxed and all(self.sandboxed.values())
+        else:
+            sandboxed = self.sandboxed.get(notebook_key(notebook), self.guard_settings.sandboxed)
+        settings = dataclasses.replace(self.guard_settings, language=self.code_language(name, tool_input), sandboxed=sandboxed)
         outcome = await guard.review_code(code, settings, self.emit, what=what, threads=self.threads, review=self.review, cells=cells)
         if outcome.go:
             return None
@@ -1230,6 +1286,7 @@ async def run_events(request: AgentRequest, config: Whybook, driver: Driver | No
         threads=config.local_threads,
         review=guard.code_review(config, settings),
         masker=masker,
+        kernels=request.kernels,
     )
     RUNS[run.id] = run
     run.task = asyncio.ensure_future((driver or claude_driver)(run, request, config))

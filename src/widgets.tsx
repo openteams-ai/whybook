@@ -35,6 +35,7 @@ import { coverage } from './ui/exploration';
 import { AIButton } from './ui/aipanel';
 import { createRunIndicator } from './ui/runindicator';
 import { askGuard } from './ui/guard';
+import { askSandbox } from './ui/sandboxask';
 import { bindWidgetManager } from './model/ipywidgets';
 import { EpiPlot } from './ui/plot';
 
@@ -59,6 +60,7 @@ export class EpiContent extends ReactWidget {
       settings: options.settings,
       runs: options.runs,
       askGuard,
+      askSandbox,
       user: options.user
     });
     this._editorServices = options.editorServices;
