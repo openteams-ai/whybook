@@ -15,7 +15,7 @@ import { Debouncer } from '@lumino/polling';
 import type { ISignal } from '@lumino/signaling';
 import { Signal } from '@lumino/signaling';
 
-import { noServerReason, noWhybookServer } from '../request';
+import { noServerReason, noWhybookServer, RequestError } from '../request';
 import type {
   AskedOutcome,
   Detail,
@@ -7616,8 +7616,22 @@ export class EpiModel implements IDisposable {
     } catch (error) {
       return refuse(`the frames could not be written: ${describeError(error)}`);
     }
-    const files = written.files ?? [];
-    const errors = written.errors ?? [];
+    const files = Array.isArray(written.files) ? written.files : [];
+    const errors = Array.isArray(written.errors) ? written.errors : [];
+    // Remove deletes the files that the run keeps: each must be the file of
+    // a frame that the view asked for, in the folder of the frames.
+    const plainNames = frames.filter(frame => !/[\\/]/.test(frame));
+    const expected = new Set(
+      plainNames.flatMap(frame => [
+        `${folder}/${frame}.csv`,
+        `${folder}/${frame}.parquet`
+      ])
+    );
+    if (files.some(file => !expected.has(file.path))) {
+      return refuse(
+        'the kernel named a file that is not the file of a frame asked for'
+      );
+    }
     const dir = PathExt.dirname(this.context.path);
     run.frames = [
       ...(run.frames ?? []),
@@ -7874,22 +7888,6 @@ export class EpiModel implements IDisposable {
       return refuse(`a file holds at most ${FILE_CHARS} characters`);
     }
     const files = notebookMeta(this.notebook).files ?? {};
-    let previous: string | null;
-    try {
-      const existing = await this._contents().get(where.path, {
-        content: true,
-        type: 'file',
-        format: 'text'
-      });
-      previous = String(existing.content ?? '');
-    } catch {
-      previous = null;
-    }
-    if (previous !== null && !files[where.path]) {
-      return refuse(
-        'a file of this name exists, and the agent did not write it: choose another name'
-      );
-    }
     const at = new Date().toISOString();
     const marked = markedFile(
       content,
@@ -7897,15 +7895,15 @@ export class EpiModel implements IDisposable {
       null,
       at
     );
-    try {
-      await this._contents().save(where.path, {
-        type: 'file',
-        format: 'text',
-        content: marked
-      });
-    } catch (error) {
-      return refuse(`the file could not be written: ${describeError(error)}`);
+    const written = await this._writeAgentFile(
+      where,
+      marked,
+      !!files[where.path]
+    );
+    if ('error' in written) {
+      return refuse(written.error);
     }
+    const previous = written.previous;
     setNotebookMeta(this.notebook, {
       files: {
         ...files,
@@ -7928,6 +7926,105 @@ export class EpiModel implements IDisposable {
     step.state = 'done';
     this._emit();
     return { status: 'ok', path: where.name, lines };
+  }
+
+  /**
+   * Write an agent's module through the server's route, which refuses a
+   * link on the path, or through the contents API where the server has no
+   * such route, cannot write this way, or does not hold the notebook's
+   * drive. Without `replace`, a file that is there is refused: the agent did
+   * not write it. The text that the file held before, or why not.
+   */
+  private async _writeAgentFile(
+    where: { path: string; name: string },
+    text: string,
+    replace: boolean
+  ): Promise<{ previous: string | null } | { error: string }> {
+    const notebook = this._serverPath();
+    if (notebook !== null) {
+      try {
+        const answer = await this.api.agentFile({
+          notebook,
+          name: where.name,
+          content: text,
+          replace
+        });
+        return {
+          previous: typeof answer.previous === 'string' ? answer.previous : null
+        };
+      } catch (error) {
+        const status =
+          error instanceof RequestError ? error.response.status : null;
+        if (status === 400 || status === 409) {
+          return { error: (error as RequestError).message };
+        }
+        if (status !== 404 && status !== 501) {
+          return {
+            error: `the file could not be written: ${describeError(error)}`
+          };
+        }
+      }
+    }
+    // The contents API follows links: only where the server has no route.
+    let previous: string | null;
+    try {
+      const existing = await this._contents().get(where.path, {
+        content: true,
+        type: 'file',
+        format: 'text'
+      });
+      previous = String(existing.content ?? '');
+    } catch {
+      previous = null;
+    }
+    if (previous !== null && !replace) {
+      return {
+        error:
+          'a file of this name exists, and the agent did not write it: choose another name'
+      };
+    }
+    try {
+      await this._contents().save(where.path, {
+        type: 'file',
+        format: 'text',
+        content: text
+      });
+    } catch (error) {
+      return {
+        error: `the file could not be written: ${describeError(error)}`
+      };
+    }
+    return { previous };
+  }
+
+  /**
+   * The notebook's path as the server's files name it: the path itself on
+   * JupyterLab's own drive, and the path after the drive's name on the
+   * drive RTC of jupyter-collaboration, whose files are the server's own.
+   * Null on any other drive.
+   */
+  private _serverPath(): string | null {
+    const { path, localPath } = this.context;
+    if (path === localPath) {
+      return path;
+    }
+    const drive = path.split('/')[0].split(':')[0];
+    return drive === 'RTC' ? localPath : null;
+  }
+
+  /**
+   * Write a module's text back over it, as the agent's writes go: through
+   * the route, which follows no link. It throws with the reason when the
+   * text is not written.
+   */
+  private async _writeBack(
+    file: { path: string; name: string },
+    text: string
+  ): Promise<void> {
+    const written = await this._writeAgentFile(file, text, true);
+    if ('error' in written) {
+      throw new Error(written.error);
+    }
   }
 
   /** The server's files, for the modules the agent writes. */
@@ -8787,14 +8884,11 @@ export class EpiModel implements IDisposable {
       }
       try {
         if (file.previous === null) {
+          // The contents API deletes a link itself, and leaves what it leads to.
           await this._contents().delete(file.path);
           delete files[file.path];
         } else {
-          await this._contents().save(file.path, {
-            type: 'file',
-            format: 'text',
-            content: file.previous
-          });
+          await this._writeBack(file, file.previous);
           if (file.previousRecord) {
             files[file.path] = file.previousRecord;
           }
@@ -8821,11 +8915,7 @@ export class EpiModel implements IDisposable {
         continue;
       }
       try {
-        await this._contents().save(file.path, {
-          type: 'file',
-          format: 'text',
-          content
-        });
+        await this._writeBack(file, content);
       } catch (error) {
         console.warn(`Could not write ${file.path} back`, error);
       }

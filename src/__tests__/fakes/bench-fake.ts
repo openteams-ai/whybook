@@ -127,9 +127,12 @@ export function benchModel(
     // No kernel starts.
     ready: new Promise<void>(() => undefined)
   };
+  const path = options.path ?? 'study/pain.ipynb';
   const context = {
     model: nb,
-    path: options.path ?? 'study/pain.ipynb',
+    path,
+    // The path names no drive, as on JupyterLab's own drive.
+    localPath: path,
     isReady: !options.loading,
     ready: options.loading
       ? new Promise<void>(() => undefined)

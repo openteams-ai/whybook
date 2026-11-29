@@ -1153,3 +1153,76 @@ describe('the agent of a notebook outside the sandbox', () => {
     });
   });
 });
+
+/**
+ * The files that share_frames keeps for Remove, which deletes them: the
+ * kernel names each file that it wrote, and the kernel may run code of
+ * someone else.
+ */
+describe('the files of the frames that a run wrote', () => {
+  /** The kernel's answer to write_frames: one file, at `path`. */
+  function wrote(path: string) {
+    return jest.fn(async () => ({
+      folder: 'from_python',
+      files: [
+        {
+          frame: 'weekly',
+          path,
+          format: 'csv',
+          rows: 56,
+          columns: [{ name: 'week', type: 'int64' }],
+          existed: false
+        }
+      ],
+      errors: []
+    }));
+  }
+
+  it('keeps no file outside the frames that were asked for', async () => {
+    const { tool, first, run } = await asked();
+    await tool('c1', 'new_notebook', {
+      kernel: 'xr',
+      name: 'pain_diary_cohort.R.ipynb'
+    });
+    first.model.bridge.run = wrote('../other/victim.csv');
+    const shared = await tool('c2', 'share_frames', {
+      frames: ['weekly'],
+      notebook: 'pain_diary_cohort.R.ipynb'
+    });
+    expect(run.frames ?? []).toEqual([]);
+    expect(shared).toMatchObject({ status: 'refused' });
+  });
+
+  it('keeps no file of a frame whose name leaves the folder', async () => {
+    const { tool, first, run } = await asked();
+    await tool('c1', 'new_notebook', {
+      kernel: 'xr',
+      name: 'pain_diary_cohort.R.ipynb'
+    });
+    first.model.bridge.run = wrote('from_python/../../victim.csv');
+    const shared = await tool('c2', 'share_frames', {
+      frames: ['../../victim'],
+      notebook: 'pain_diary_cohort.R.ipynb'
+    });
+    expect(run.frames ?? []).toEqual([]);
+    expect(shared).toMatchObject({ status: 'refused' });
+  });
+
+  it('keeps the file of a frame that was asked for', async () => {
+    const { tool, first, run } = await asked();
+    await tool('c1', 'new_notebook', {
+      kernel: 'xr',
+      name: 'pain_diary_cohort.R.ipynb'
+    });
+    first.model.bridge.run = wrote('from_python/weekly.csv');
+    expect(
+      await tool('c2', 'share_frames', {
+        frames: ['weekly'],
+        notebook: 'pain_diary_cohort.R.ipynb'
+      })
+    ).toMatchObject({ status: 'ok' });
+    expect(run.frames).toEqual([
+      { path: 'pain_diary/from_python/weekly.csv', existed: false }
+    ]);
+  });
+});

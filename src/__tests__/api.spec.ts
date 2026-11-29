@@ -131,6 +131,7 @@ describe('Api, with the data kept on this machine', () => {
     'next',
     'dependencies',
     'agentResult',
+    'agentFile',
     'agentStop',
     'guardAnswer',
     'guardSession',

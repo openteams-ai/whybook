@@ -578,6 +578,24 @@ export class Api {
     return this._post('agent/result', body);
   }
 
+  /**
+   * Write a module that an agent asks for, under the notebook's folder, where
+   * no link leads out of it: whybook/server/agent_files.py. `name` is the
+   * path from the notebook's folder; without `replace`, a file of that name
+   * is refused. The answer holds the text that the file held before, or null.
+   */
+  agentFile(body: {
+    notebook: string;
+    name: string;
+    content: string;
+    replace: boolean;
+  }): Promise<{ status: string; previous: string | null }> {
+    return requestAPI('agent/file', this._settings, {
+      method: 'POST',
+      body: JSON.stringify(body)
+    });
+  }
+
   /** The analyst's answer to a question of the review guard: the request that waits goes on. */
   guardAnswer(
     id: string,

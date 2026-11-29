@@ -14,7 +14,7 @@ from jupyter_server.utils import url_path_join
 from tornado.iostream import StreamClosedError
 from tornado.web import HTTPError
 
-from . import agent, cell_titles, connection, databases, decision_models, dependencies, frame_notes, guard, library_defaults, local_models, model_client, privacy, providers, signin, sorting, speech, table_notes, tiers
+from . import agent, agent_files, cell_titles, connection, databases, decision_models, dependencies, frame_notes, guard, library_defaults, local_models, model_client, privacy, providers, signin, sorting, speech, table_notes, tiers
 from .keystore import KeyStore
 from .config import Whybook
 from .questions import claude_questions, ranking, review, split, templates, values
@@ -745,6 +745,31 @@ class AgentStopHandler(BaseHandler):
         self.finish(json.dumps({"ok": True}))
 
 
+class AgentFileHandler(BaseHandler):
+    """Write a module that an agent asks for beside its notebook: ``{"notebook", "name", "content", "replace"}``.
+
+    ``replace`` is true for a module that the agent wrote before, by the
+    notebook's record. The answer holds the text that the file held before,
+    or null. Jupyter's contents API follows links, and this route does not
+    (agent_files.py). On a 501, the view writes through the contents API.
+    """
+
+    @tornado.web.authenticated
+    @authorized
+    async def post(self):
+        root = getattr(self.contents_manager, "root_dir", None)
+        if not root or not agent_files.supported():
+            raise HTTPError(501, "this server cannot write a file without following links")
+        body = self.get_json_body()
+        if not isinstance(body, dict):
+            raise HTTPError(400, "the body must be an object")
+        try:
+            previous = await asyncio.to_thread(agent_files.write, root, body.get("notebook"), body.get("name"), body.get("content"), body.get("replace"))
+        except agent_files.AgentFileError as error:
+            raise HTTPError(error.status, str(error)) from error
+        self.finish(json.dumps({"status": "ok", "previous": previous}))
+
+
 class GuardAnswerHandler(BaseHandler):
     """The analyst's answer to a question of the review guard: ``{"id", "answer", "note"}``. The request that waits goes on."""
 
@@ -1166,6 +1191,7 @@ def setup_route_handlers(web_app, config: Whybook):
         (("agent",), AgentHandler),
         (("agent", "result"), AgentResultHandler),
         (("agent", "stop"), AgentStopHandler),
+        (("agent", "file"), AgentFileHandler),
         (("guard", "answer"), GuardAnswerHandler),
         (("guard", "session"), GuardSessionHandler),
         (("databases",), DatabasesHandler),
