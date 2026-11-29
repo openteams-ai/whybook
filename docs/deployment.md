@@ -70,3 +70,5 @@ The server's settings that decide what leaves the machine, and what the models m
 | `agent_max_turns` | `400` | The most turns of one agent's run. |
 | `claude_budget_usd` | `0.5` | Stops one call to a model when its cost passes this many US dollars. |
 | `claude_code_login` | `False` | Offers Claude with the Claude Code login of the machine. It is for development only: Anthropic's terms do not allow a product to offer that login to its users. |
+
+Whybook's routes ask the server's Authorizer for the resource `whybook`, as Jupyter Server's own routes ask for `contents` or `kernels`: "read" for what the panels show, and "write" for everything else. The default Authorizer allows both to every user. A server with its own Authorizer must allow both on `whybook` to the users who may use Whybook.

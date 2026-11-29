@@ -8,6 +8,7 @@ from typing import Any, AsyncIterator
 import html
 
 import tornado
+from jupyter_server.auth.decorator import authorized
 from jupyter_server.base.handlers import APIHandler, JupyterHandler
 from jupyter_server.utils import url_path_join
 from tornado.iostream import StreamClosedError
@@ -24,8 +25,13 @@ from .questions.tables import TableDrop, table_options
 from .questions.models import Context, InvalidRequest, Selection
 from .solve import SolveRequest, solve
 
+# The resource that Whybook's routes ask the server's Authorizer for, as Jupyter's own ask for "contents" or "kernels".
+AUTH_RESOURCE = "whybook"
+
 
 class BaseHandler(APIHandler):
+    auth_resource = AUTH_RESOURCE
+
     def initialize(self, config: Whybook):
         self.future_config = config
 
@@ -120,10 +126,12 @@ class StatusHandler(BaseHandler):
     settings (custom_local_models), which the status then lists after the server's own."""
 
     @tornado.web.authenticated
+    @authorized
     def get(self):
         self.finish(json.dumps(self.status()))
 
     @tornado.web.authenticated
+    @authorized
     def post(self):
         body = self.get_json_body()
         problems = local_models.register_custom(body.get("custom_local_models") if isinstance(body, dict) else None)
@@ -187,6 +195,7 @@ class DropHandler(BaseHandler):
     """Options for a drop, or for a click on a source and then a target."""
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         body = self.get_json_body()
         try:
@@ -213,6 +222,7 @@ class DatabasesHandler(BaseHandler):
     """The SQLite files under the server's root."""
 
     @tornado.web.authenticated
+    @authorized
     async def get(self):
         root = getattr(self.contents_manager, "root_dir", None)
         if root is None:
@@ -225,6 +235,7 @@ class DatabaseTablesHandler(BaseHandler):
     """The tables of one SQLite file, with columns and row counts."""
 
     @tornado.web.authenticated
+    @authorized
     async def get(self):
         root = getattr(self.contents_manager, "root_dir", None)
         path = self.get_query_argument("path", "")
@@ -243,6 +254,7 @@ class DependenciesHandler(BaseHandler):
     """The cells to run so that some names exist in the kernel, read from the source."""
 
     @tornado.web.authenticated
+    @authorized
     def post(self):
         try:
             self.finish(json.dumps(dependencies.plan_from_json(self.get_json_body())))
@@ -254,6 +266,7 @@ class ClaudeDependenciesHandler(BaseHandler):
     """Claude's reading, for the names the source did not explain."""
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         try:
             prompt, order = dependencies.claude_request(self.get_json_body())
@@ -266,6 +279,7 @@ class TableNotesHandler(BaseHandler):
     """A description and a headline for tables the bench shows as tiles, from Claude or a local model."""
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         body = self.get_json_body()
         model = (body.get("model") if isinstance(body, dict) else None) or "remote"
@@ -291,6 +305,7 @@ class FrameNotesHandler(BaseHandler):
     """A summary of one sentence for data frames that Contents shows, from Claude or a local model."""
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         body = self.get_json_body()
         model = (body.get("model") if isinstance(body, dict) else None) or "remote"
@@ -313,6 +328,7 @@ class CellTitlesHandler(BaseHandler):
     """A title of a few words for code cells that the analyst edited, from Claude or a local model."""
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         body = self.get_json_body()
         model = (body.get("model") if isinstance(body, dict) else None) or "remote"
@@ -335,6 +351,7 @@ class ModelDownloadHandler(BaseHandler):
     """Fetch a local model's pinned file, when the user presses Download for it."""
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         body = self.get_json_body()
         model = local_model_of(body)
@@ -348,6 +365,7 @@ class SpeechTranscribeHandler(BaseHandler):
     the query names the engine and the names to favour, one ``term`` each."""
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         engine = self.get_query_argument("engine", "")
         try:
@@ -363,6 +381,7 @@ class SpeechDownloadHandler(BaseHandler):
     """Fetch a speech engine's model, when the user presses Download for it."""
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         body = self.get_json_body()
         engine = body.get("engine") if isinstance(body, dict) else None
@@ -375,6 +394,7 @@ class CellQuestionsHandler(BaseHandler):
     """Questions about one selected cell, or about how several cells relate."""
 
     @tornado.web.authenticated
+    @authorized
     def post(self):
         body = self.get_json_body()
         try:
@@ -392,6 +412,7 @@ class DecisionHandler(BaseHandler):
     """What-if branches for one decision of a cell, from its chip."""
 
     @tornado.web.authenticated
+    @authorized
     def post(self):
         body = self.get_json_body()
         try:
@@ -424,6 +445,7 @@ class DecisionValuesHandler(BaseHandler):
     """
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         body = self.get_json_body()
         try:
@@ -455,6 +477,7 @@ class LibraryDefaultsHandler(BaseHandler):
     """
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         try:
             functions = library_defaults.functions_from_json(self.get_json_body())
@@ -473,6 +496,7 @@ class LibraryDefaultsAskHandler(BaseHandler):
     """
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         body = self.get_json_body()
         try:
@@ -498,6 +522,7 @@ class NextStepsHandler(BaseHandler):
     """Suggestions for the "Worth asking next" list, each tied to a gap."""
 
     @tornado.web.authenticated
+    @authorized
     def post(self):
         body = self.get_json_body()
         try:
@@ -522,6 +547,7 @@ class ClaudeQuestionsHandler(BaseHandler):
     """
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         selection, context = self.read_selection()
         body = self.get_json_body()
@@ -561,6 +587,7 @@ class ReviewQuestionsHandler(BaseHandler):
     """
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         body = self.get_json_body()
         try:
@@ -580,6 +607,7 @@ class RankQuestionsHandler(BaseHandler):
     """The probability that each offered question is worth asking next, from the model chosen for their order."""
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         body = self.get_json_body()
         try:
@@ -598,6 +626,7 @@ class SortHandler(BaseHandler):
     """The type and the place of a question the analyst types, from a local model or a decision model."""
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         body = self.get_json_body()
         model = body.get("model") if isinstance(body, dict) else None
@@ -629,6 +658,7 @@ class SplitHandler(BaseHandler):
     """The question of each branch of a user question that lists alternatives, from the model of More questions (design iteration 1.126)."""
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         body = self.get_json_body()
         try:
@@ -651,6 +681,7 @@ class SplitHandler(BaseHandler):
 
 class SolveHandler(BaseHandler):
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         body = self.get_json_body()
         keep = privacy.keep_local_for_remote(self.future_config, body)
@@ -674,6 +705,7 @@ class AgentHandler(BaseHandler):
     out to ``agent/result``, and the run goes on."""
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         refuse_without_remote(self.future_config)
         try:
@@ -690,6 +722,7 @@ class AgentResultHandler(BaseHandler):
     """What a tool of an agent run did in the view: ``{"run", "call", "result"}``."""
 
     @tornado.web.authenticated
+    @authorized
     def post(self):
         body = self.get_json_body()
         if not isinstance(body, dict) or not isinstance(body.get("run"), str) or not isinstance(body.get("call"), str):
@@ -703,6 +736,7 @@ class AgentStopHandler(BaseHandler):
     """Stop an agent run: ``{"run"}``. The cells it added stay."""
 
     @tornado.web.authenticated
+    @authorized
     def post(self):
         body = self.get_json_body()
         run = body.get("run") if isinstance(body, dict) else None
@@ -715,6 +749,7 @@ class GuardAnswerHandler(BaseHandler):
     """The analyst's answer to a question of the review guard: ``{"id", "answer", "note"}``. The request that waits goes on."""
 
     @tornado.web.authenticated
+    @authorized
     def post(self):
         body = self.get_json_body()
         if not isinstance(body, dict) or not isinstance(body.get("id"), str) or body.get("answer") not in ("send", "mask", "stop", "run"):
@@ -732,6 +767,7 @@ class GuardSessionHandler(BaseHandler):
     stays held back for every user."""
 
     @tornado.web.authenticated
+    @authorized
     def post(self):
         body = self.get_json_body()
         session = body.get("session") if isinstance(body, dict) else None
@@ -834,10 +870,12 @@ class ConnectionHandler(BaseHandler):
     """
 
     @tornado.web.authenticated
+    @authorized
     def get(self):
         self.finish(json.dumps(connection_state(self.future_config)))
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         body = self.get_json_body()
         try:
@@ -904,6 +942,7 @@ class ConnectionModelsHandler(BaseHandler):
     """
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         body = self.get_json_body()
         provider = body.get("provider") if isinstance(body, dict) else None
@@ -946,6 +985,7 @@ class LocalServersHandler(BaseHandler):
     """The model servers that answer on this machine: Ollama, LM Studio, llama.cpp and vLLM on their default ports."""
 
     @tornado.web.authenticated
+    @authorized
     async def get(self):
         self.finish(json.dumps({"servers": await providers.discover()}))
 
@@ -954,6 +994,7 @@ class OpenRouterSignInHandler(BaseHandler):
     """Start a sign-in with OpenRouter: ``{"callback_base"}``, this route's callback as the browser reaches it, or null."""
 
     @tornado.web.authenticated
+    @authorized
     def post(self):
         refuse_hosted("openrouter", self.future_config)
         body = self.get_json_body()
@@ -965,6 +1006,7 @@ class OpenRouterCodeHandler(BaseHandler):
     """The code that OpenRouter showed, pasted into the panel: ``{"state", "code"}``."""
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         refuse_hosted("openrouter", self.future_config)
         body = self.get_json_body()
@@ -988,10 +1030,14 @@ CALLBACK_PAGE = """<!doctype html>
 class OpenRouterCallbackHandler(JupyterHandler):
     """Where OpenRouter sends the browser back, with ``?code=``: the server exchanges the code for the key."""
 
+    auth_resource = AUTH_RESOURCE
+
     def initialize(self, config: Whybook):
         self.future_config = config
 
     @tornado.web.authenticated
+    # It keeps a key: "write", as for the POST that started the sign-in.
+    @authorized("write")
     async def get(self, state: str):
         code = self.get_query_argument("code", "")
         try:
@@ -1010,6 +1056,7 @@ class HuggingFaceSignInHandler(BaseHandler):
     """Start a sign-in with Hugging Face: the device code that the analyst approves on huggingface.co."""
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         refuse_hosted("huggingface", self.future_config)
         try:
@@ -1023,6 +1070,7 @@ class HuggingFacePollHandler(BaseHandler):
     """Ask Hugging Face once whether the analyst approved the code: ``{"flow"}``."""
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         refuse_hosted("huggingface", self.future_config)
         body = self.get_json_body()
@@ -1046,6 +1094,7 @@ class KeyHandler(BaseHandler):
     """
 
     @tornado.web.authenticated
+    @authorized
     async def post(self):
         body = self.get_json_body()
         provider = body.get("provider") if isinstance(body, dict) else None
@@ -1080,6 +1129,7 @@ class SignOutHandler(BaseHandler):
     """
 
     @tornado.web.authenticated
+    @authorized
     def post(self):
         body = self.get_json_body()
         provider = body.get("provider") if isinstance(body, dict) else None
