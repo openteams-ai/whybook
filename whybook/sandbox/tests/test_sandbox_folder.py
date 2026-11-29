@@ -211,14 +211,21 @@ def test_a_cell_still_writes_a_file_beside_git(in_repository):
 def test_git_status_still_reads_the_repository_in_the_sandbox(in_repository):
     code = (
         "import json, shutil, subprocess\n"
-        "git = shutil.which('git')\n"
-        "run = subprocess.run([git, 'status', '--porcelain'], capture_output=True, text=True) if git else None\n"
-        "print(json.dumps(run and [run.returncode, run.stderr]))"
+        "def git(*words):\n"
+        "    done = subprocess.run([shutil.which('git'), *words], capture_output=True, text=True)\n"
+        "    return [done.returncode, done.stderr]\n"
+        "found = shutil.which('git') and {'version': git('--version')}\n"
+        "if found and found['version'][0] == 0:\n"
+        "    found['status'] = git('status', '--porcelain')\n"
+        "print(json.dumps(found))"
     )
     found = in_repository.kernel.json(code)
     if found is None:
         pytest.skip("git is not in the sandbox")
-    assert found == [0, ""]
+    if "status" not in found:
+        # Apple's /usr/bin/git reads the developer tools, which are outside the folders that the macOS profile allows.
+        pytest.skip(f"git does not start in the sandbox: {found['version'][1].strip()}")
+    assert found["status"] == [0, ""]
 
 
 # Last of the tests that share the kernel: without a read-only .git, the rename would take it away from them.

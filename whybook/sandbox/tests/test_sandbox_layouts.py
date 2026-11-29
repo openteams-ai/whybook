@@ -22,7 +22,7 @@ from whybook.sandbox import SandboxUnavailable, seatbelt
 from whybook.sandbox.policy import Policy
 from whybook.sandbox.provisioner import repository_of
 
-from .test_sandbox import KERNELS, NAME
+from .test_sandbox import KERNELS, NAME, provisioner
 
 
 def manager(**settings):
