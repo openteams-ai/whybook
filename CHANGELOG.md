@@ -1,5 +1,61 @@
 # Changelog
 
+## 0.8.0
+
+### New
+
+- The review guard has a sensitivity: Low, Balanced or High. Choose it under the guard's mode in the AI models panel. Low asks less, and High asks about every cell or prompt that the guard flags.
+- The guard's question says what your answer covers, and how much of a long cell it shows.
+- A new setting, "Untrusted outputs of a sandboxed kernel", draws the outputs of a sandboxed kernel without their scripts. A Plotly chart or a widget then shows as its picture or its text.
+- Jupyter Notebook 7 shows Whybook's status in the menu bar, as JupyterLab does in its status bar.
+- Administrators can name their organisation's own networks with `c.Whybook.inside_networks`. A model server there counts as running in your network, also with a global IPv6 address or the address of a VPN.
+- The docs' page on security and privacy has pictures of the review guard, its questions and the settings.
+
+### Changed
+
+- "Run" in the guard's question covers the same address, path or command in later cells. For other code it covers that cell only, so the guard can ask more often.
+- A cell from an agent that does not compile goes back to the agent with Python's error. It no longer shows in the notebook as a failed cell.
+- In a sandboxed kernel, the folder's `.git` is read-only: a cell can read the repository, and cannot commit.
+- The review guard asks about a magic that it does not know, such as `%run` or `%%html`, also in a sandboxed kernel.
+- The demo needs pyarrow 14.0.1 or later.
+- A clean install of Whybook is tested on Linux, macOS and Windows, with Python 3.11 and 3.15.
+- Whybook is smoke tested in JupyterLite.
+
+### Fixed
+
+- On JupyterLab 4.7, a reload no longer opens the notebook a second time, in JupyterLab's notebook view.
+- A very long cell from an agent no longer holds up the Jupyter server while the guard reads it.
+- A cell with one very long expression no longer stops an agent with an error.
+- A data file whose metadata names a selection in an unexpected form no longer empties the Contents section.
+- A selected variable from the last run is readable: its text was grey on the blue of the selection.
+- In Jupyter Notebook 7, an agent's run in another kernel, as for "Would I get the same results in R?", no longer stays at "Working". The run's notebook opens in a new browser tab when you ask to see it.
+- In JupyterLite, the Variables panel shows the columns of data frames.
+- Where no Whybook server answers, as in JupyterLite, the questions are off and Whybook shows why, instead of the HTML of an error page.
+
+### Security
+
+- Code in a sandboxed kernel can no longer make the Jupyter server write a file outside the sandbox when the kernel restarts.
+- Code in a sandboxed kernel can no longer replace its own Python environment where the environment lies inside the notebook's folder.
+- A sandboxed kernel no longer starts in a folder that is a link to a place outside the Jupyter server's folder.
+- A sandboxed kernel that swaps its folder for a link can no longer get another kernel's sandbox to open a folder outside. This needs bubblewrap 0.10.0 or later, and the server's log says when yours is older.
+- The review guard asks when an agent's code for a sandboxed kernel names a file that other programs run when they start in the folder, such as `sitecustomize.py` or `.Rprofile`. It reads the code as written, so this is a warning and no guarantee: a sandboxed kernel shares its folder with the programs that start there later.
+- An agent of a sandboxed notebook no longer starts a kernel outside the sandbox without asking you.
+- The review guard reads magics and shell lines as IPython runs them, such as `%time`, a cell of one line like `sx ls`, and `get_ipython().system(...)`.
+- Code from a model that the server's Python cannot compile no longer reaches a kernel, where a newer Python could run it unread.
+- An agent's step with arguments of the wrong type is refused. Its code ran without the guard reading it.
+- An agent's file is no longer written through a link to a place outside the notebook's folder.
+- "Remove its cells and files" no longer deletes a file that the agent did not write.
+- When Whybook runs a cell, the outputs saved in the notebook's file no longer run their scripts.
+- Text kept in a notebook's metadata can no longer become code in the cell of a question.
+- A notebook's file name with a line break can no longer add code to a module that an agent writes.
+- Markdown that a model writes no longer loads an address through a formula, a mermaid diagram or the words after a code fence. Formulas and diagrams still render.
+- The review guard masks every identifier of a prompt, where it masked the first four.
+- The review guard reads the values that Whybook lists for each column, and a table of people in long form.
+- Every route of Whybook's server asks the Jupyter server's Authorizer, so a user who may only read cannot change the connected model.
+- A model server marked as local, at an address outside your network, no longer gets prompts that the guard did not read.
+- Whybook's own programs in the kernel no longer import a `narwhals.py` or a `pandas.py` from the notebook's folder.
+- A name under `.localhost` counts as this machine only when it resolves to it.
+
 ## 0.7.0
 
 ### New
