@@ -85,13 +85,18 @@ def openrouter_key() -> str | None:
 
 # Why a decision model cannot run when the server allows only models on this machine or in its network.
 OUTSIDE = 'runs outside this machine and its network, and the server allows only models there (c.Whybook.way_to_use_models = "all-local")'
+# The same, for TypeSafe's API at a URL that the administrator's list of model servers leaves out.
+UNLISTED = 'runs at a URL that c.Whybook.inside_servers does not list, and the server allows only the model servers of that list (c.Whybook.way_to_use_models = "all-local")'
 
 
 def reason_of(model: DecisionModel, config: Whybook, key: str | None) -> str | None:
     """Why the model cannot run, or None."""
     if config.network_only:
-        if model.typesafe and config.typesafe_api_key and network.on_network(config.typesafe_base_url):
-            return None
+        if model.typesafe and config.typesafe_api_key:
+            if not network.listed(config.typesafe_base_url):
+                return UNLISTED
+            if network.on_network(config.typesafe_base_url):
+                return None
         return OUTSIDE
     if key:
         if config.zdr and not model.zdr:

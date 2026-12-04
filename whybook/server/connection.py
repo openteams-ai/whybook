@@ -22,8 +22,9 @@ by provider:
 
 With ``c.Whybook.way_to_use_models = "all-local"`` the server refuses every
 connection whose model runs outside this machine and its network
-(``outside``): the Claude Code login, the hosted providers, and a server whose
-URL has another address (``network.py``).
+(``outside``): the Claude Code login, the hosted providers, a server whose
+URL has another address, and a server that ``c.Whybook.inside_servers`` does
+not list when it lists any (``network.py``).
 
 Every provider but the Claude Code login goes through Pydantic AI (``model_client.py``).
 The choice is kept in ``connection.json`` in Whybook's data folder, so a
@@ -90,6 +91,23 @@ ALL_LOCAL = 'c.Whybook.way_to_use_models = "all-local"'
 SETUP_ALL_LOCAL = f"The server sets {ALL_LOCAL}: in the AI models panel, connect a model server on this machine or in its network."
 # Why the server refuses a sign-in, a key or a connection of a model outside.
 ONLY_NETWORK = f"The server allows only models on this machine or in its network: {ALL_LOCAL}."
+LISTED = "c.Whybook.inside_servers"
+
+
+def setup_all_local() -> str:
+    """What to connect when the server refuses a model outside: a model server inside, one of those that the administrator lists when there are any."""
+    servers = network.listed_servers()
+    if servers:
+        return f"The server sets {ALL_LOCAL}: in the AI models panel, connect one of the model servers of {LISTED}: {', '.join(servers)}."
+    return SETUP_ALL_LOCAL
+
+
+def only_network() -> str:
+    """Why the server refuses a sign-in, a key or a connection of a model outside, with the model servers that the administrator lists."""
+    servers = network.listed_servers()
+    if servers:
+        return f"The server allows only the model servers of {LISTED}, with {ALL_LOCAL}: {', '.join(servers)}."
+    return ONLY_NETWORK
 
 
 @dataclass(frozen=True)
@@ -169,13 +187,17 @@ def outside(connection: Connection, config: Whybook) -> str | None:
     A hosted provider and the Claude Code login are outside. A server on this
     machine, or one at a URL that the analyst typed, is outside when the
     address of its URL is (``network.on_network``), whatever the analyst said
-    of where it runs.
+    of where it runs, and when the administrator lists model servers and its
+    URL is not one of them (``network.listed``).
     """
     if not config.network_only or connection.provider == "none":
         return None
     provider = PROVIDERS[connection.provider]
+    name = {"openai-compatible": "The server at " + (connection.url or ""), "claude-code": "Claude"}.get(connection.provider, provider.label)
+    if provider.local is not False and not network.listed(connection.url):
+        where = name if connection.provider == "openai-compatible" else f"{name} at {connection.url}"
+        return f"{where} is not listed in {LISTED}"
     if provider.local is False or not network.on_network(connection.url):
-        name = {"openai-compatible": "The server at " + (connection.url or ""), "claude-code": "Claude"}.get(connection.provider, provider.label)
         return f"{name} runs outside this machine and its network"
     return None
 
@@ -186,7 +208,7 @@ def unavailable(connection: Connection, config: Whybook) -> tuple[str, str] | No
         return "no model is connected", SETUP_CONNECT
     refused = outside(connection, config)
     if refused:
-        return refused, SETUP_ALL_LOCAL
+        return refused, setup_all_local()
     if connection.provider == "claude-code" and not config.claude_code_login:
         return DEV_ONLY, SETUP_DEV_ONLY
     return None
@@ -267,18 +289,20 @@ def priced(connection: Connection) -> bool:
     return connection.provider == "claude-code" or connection.provider in model_client.PRICED
 
 
-def runs_locally(config: Whybook | None = None) -> bool:
+def runs_locally(config: Whybook | None = None, connection: Connection | None = None) -> bool:
     """Whether the connected model runs on this machine, so that it may read the data when it stays here.
 
     That a server at a URL runs here is the analyst's word: the panel's box,
     or a provider such as vLLM, which runs here by default. When the server
-    keeps the data here for every user, or sends no table to a remote model
-    (``describe_tables``), the address of the URL decides too, as for
-    "all-local" (``network.on_network``), so the analyst's word cannot send
-    the data to a server outside.
+    keeps the data here for every user, sends no table to a remote model
+    (``describe_tables``), or lists the model servers (``c.Whybook.inside_servers``),
+    the address of the URL and the list decide too, as for "all-local"
+    (``network.on_network``), so the analyst's word cannot send the data to a
+    server outside. ``connection`` is the connection when the caller has loaded it.
     """
-    connection = load(config)
-    if connection.local and config is not None and (config.data_stays_here or not config.describe_tables):
+    connection = connection or load(config)
+    locked = config is not None and (config.data_stays_here or not config.describe_tables)
+    if connection.local and (locked or network.listed_servers()):
         return network.on_network(connection.url)
     return connection.local
 
@@ -353,14 +377,16 @@ def readiness(config: Whybook) -> dict[str, Any]:
     """Whether the connected model can answer, read without a call to it: what is missing and how to set it up.
 
     The fields of ``claude.readiness``, with the provider, the model, the label
-    the view shows, and whether the model runs on this machine.
+    the view shows, and whether the model runs on this machine as the server
+    counts it (``runs_locally``).
     """
     connection = load(config)
     about = {
         "provider": connection.provider,
         "model": connection.model,
         "label": connection.label(config),
-        "local": connection.local,
+        # The server's verdict, which the view shows: the analyst's word alone does not make a model local.
+        "local": runs_locally(config, connection),
         # Whether a price of the provider's models is known, so that an answer has a cost and a cost cap holds it.
         "priced": priced(connection),
     }

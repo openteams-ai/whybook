@@ -222,8 +222,9 @@ class Whybook(Configurable):
             " the data stays as with 'data-stays-here', and the server refuses every"
             " model that does not run on this machine or in its network: a model"
             " server whose address is a loopback, private or link-local one, or a host"
-            " name with only such addresses (network.py). When empty, each user"
-            " chooses on that screen or in the settings."
+            " name with only such addresses (network.py). inside_networks adds"
+            " networks to these, and inside_servers allows only the servers that it"
+            " lists. When empty, each user chooses on that screen or in the settings."
         ),
     ).tag(config=True)
 
@@ -249,6 +250,33 @@ class Whybook(Configurable):
                 network.parse(value)
             except ValueError as error:
                 raise TraitError(f"c.Whybook.inside_networks: {value!r} is no network such as '2001:db8:1::/48' ({error})") from error
+        return proposal["value"]
+
+    inside_servers = List(
+        Unicode(),
+        default_value=[],
+        help=(
+            "The model servers that may count as running in this machine's network,"
+            " by URL: a list such as ['https://llm.corp.example/v1',"
+            " 'http://localhost:11434']. When the list is not empty, any other model"
+            " server counts as outside, also on this machine or at a private address:"
+            " for 'all-local', for the data that stays on this machine, and for the"
+            " prompts that the review guard and the masking of secrets leave as"
+            " written. A server in the list also needs an address inside: a loopback,"
+            " private or link-local one, or one in inside_networks. An entry holds"
+            " every URL with its scheme, host and port whose path starts with the"
+            " entry's path. List only servers whose models run there, and no proxy"
+            " that sends prompts on to a hosted model."
+        ),
+    ).tag(config=True)
+
+    @validate("inside_servers")
+    def _valid_servers(self, proposal):
+        for value in proposal["value"]:
+            try:
+                network.parse_server(value)
+            except ValueError as error:
+                raise TraitError(f"c.Whybook.inside_servers: {value!r} is no model server such as 'https://llm.corp.example/v1' ({error})") from error
         return proposal["value"]
 
     @property

@@ -10,9 +10,16 @@ The screen "Three ways to use models" asks how the models may read the data when
 | --- | --- |
 | Frontier models for everything | The code of the cells, tables, pictures and variables, as each task needs them. |
 | Data stays on this machine | Descriptions, code, questions and the text of markdown cells. Never the rows of a table, a printed output or a picture. |
-| All local | Nothing, when the model that writes the code runs on this machine. With a model server in your network, its prompts go there and no further. |
+| All local | Nothing, when the model that writes the code runs on this machine. With a model server in your network, its prompts go to that server. |
 
 The setting "Keep data on this machine" in the AI models panel gives the second way: only models on this machine read outputs and variables. A model outside the machine then gets the names, kinds and sizes of the variables, and what the local models wrote about the data. The labels of tables then need a local model, and a question about a picture cannot be asked.
+
+(model-servers-in-your-network)=
+## Model servers in your network
+
+A model server counts as running in your network by its address: a loopback, private or link-local one, or one in a network that an administrator names with `c.Whybook.inside_networks`. When an administrator sets `c.Whybook.way_to_use_models = "all-local"`, Whybook refuses every other server. A model server that runs here by its provider, such as Ollama or vLLM, or that you mark as running here, gets the prompts as they are written while it counts as inside: Whybook does not mask the secrets in them, and the review guard does not read them.
+
+The address does not show what the server does with a prompt. A proxy such as LiteLLM sends it on to a hosted model, and Ollama does so for its cloud models. An administrator can list the model servers that count as inside, with `c.Whybook.inside_servers`. Every other model server then counts as outside, also one on this machine or at a private address: its prompts are masked and read by the review guard, it reads none of the data that "Keep data on this machine" keeps here, and "all-local" refuses it. [Configuration for administrators](deployment.md) gives the settings.
 
 ## Keys, tokens and passwords in prompts
 
@@ -43,7 +50,7 @@ These secrets reach a model unmasked:
 - A secret that only the kernel holds and that has no name or format that the rules know, such as a password that a cell reads with `getpass()` and then prints.
 - A secret shorter than 8 characters, or of letters only and shorter than 16, except where its name stands. Masked everywhere, a word such as `password` would also change the code's own words.
 - The text in a picture.
-- Any prompt to a model that runs on this machine, since that prompt does not leave it.
+- Any prompt to a model server that counts as running on this machine or in your network, as [Model servers in your network](#model-servers-in-your-network) describes.
 
 The Variables panel lists a string that looks like a key, a token or a password with its length only, and never sends its text to a model.
 

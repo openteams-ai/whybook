@@ -863,13 +863,13 @@ async def refuse_outside(chosen: connection.Connection, config: Whybook) -> None
     """
     refused = await asyncio.to_thread(connection.outside, chosen, config)
     if refused:
-        raise HTTPError(403, f"{refused}. {connection.ONLY_NETWORK}")
+        raise HTTPError(403, f"{refused}. {connection.only_network()}")
 
 
 def refuse_hosted(provider: str, config: Whybook) -> None:
     """Refuse with 403 a sign-in or a key of a hosted provider, when the server allows only models on this machine or in its network."""
     if config.network_only:
-        raise HTTPError(403, f"{connection.PROVIDERS[provider].label} runs outside this machine and its network. {connection.ONLY_NETWORK}")
+        raise HTTPError(403, f"{connection.PROVIDERS[provider].label} runs outside this machine and its network. {connection.only_network()}")
 
 
 def typed_key(body: Any, provider: str) -> str | None:
@@ -1074,7 +1074,7 @@ class OpenRouterCallbackHandler(JupyterHandler):
         code = self.get_query_argument("code", "")
         try:
             if self.future_config.network_only:
-                raise signin.SignInError(f"OpenRouter runs outside this machine and its network. {connection.ONLY_NETWORK}")
+                raise signin.SignInError(f"OpenRouter runs outside this machine and its network. {connection.only_network()}")
             await signin.openrouter_exchange(state, code)
             message = "Signed in to OpenRouter. The AI models panel now lists its models."
         except signin.SignInError as error:

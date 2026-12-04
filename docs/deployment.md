@@ -43,7 +43,15 @@ Your own model servers can have other addresses: global IPv6 addresses, public I
 c.Whybook.inside_networks = ["2001:db8:1::/48", "100.64.0.0/10"]
 ```
 
-The same rule decides, with any of the settings above, whether a model server that a user marks as running on this machine gets prompts as they are written. At an address outside your network, its prompts are masked and read by the review guard, as for a hosted model.
+A server in your network can still send each prompt on to a hosted model: a proxy such as LiteLLM does, and Ollama does for its cloud models. To trust only your own model servers, list them:
+
+```python
+c.Whybook.inside_servers = ["https://llm.corp.example/v1", "http://localhost:11434"]
+```
+
+Every other model server then counts as outside, also on this machine or at a private address, and a server in the list must still have an address in your network. An entry takes each URL with its scheme, host and port whose path starts with the entry's path: `https://ml.corp.example/vllm` takes `https://ml.corp.example/vllm/v1`, and not `https://ml.corp.example/azure/v1`. `localhost`, `127.0.0.1` and `[::1]` are one host. List TypeSafe's API too, for the decision models. List only the servers whose models run on them: Ollama sends the prompts for a cloud model to ollama.com, unless its server starts with `OLLAMA_NO_CLOUD=1`.
+
+These rules also decide, whatever the way to use models, whether a model server that a user marks as running on this machine gets prompts as they are written. At an address outside your network, or at a URL that `inside_servers` leaves out, its prompts are masked and read by the review guard, as for a hosted model. While `inside_servers` lists any server, a server that it leaves out also reads none of the data that "Keep data on this machine" keeps here.
 
 ### A team on JupyterHub or Nebari, with OpenRouter
 
@@ -69,6 +77,7 @@ The server's settings that decide what leaves the machine, and what the models m
 | --- | --- | --- |
 | `way_to_use_models` | `""` | Locks the way to use models for every user: `"remote"`, `"data-stays-here"` or `"all-local"`. Empty, each user chooses. |
 | `inside_networks` | `[]` | The networks of your organisation that count as this machine's network, besides the loopback, private and link-local ranges, such as `["2001:db8:1::/48"]`. |
+| `inside_servers` | `[]` | The model servers that may count as running in your network, by URL, such as `["https://llm.corp.example/v1"]`. Any other model server then counts as outside. |
 | `keep_data_local` | `False` | Keeps the data on this machine for every user, as the setting "Keep data on this machine" does. |
 | `openrouter_zdr` | `False` | Turns zero data retention on OpenRouter on for every user. |
 | `openrouter_zdr_only` | `False` | Turns zero data retention on for every user, and skips the providers that keep requests to detect abuse (Safety Retention), as OpenRouter's privacy setting "ZDR only" does. |

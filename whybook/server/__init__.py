@@ -22,8 +22,8 @@ def _load_jupyter_server_extension(server_app):
     # The token of the server, masked in prompts wherever an output prints it, and the folder of its .env file.
     identity = getattr(server_app, "identity_provider", None)
     masking.register(getattr(identity, "token", None) or None, getattr(server_app, "root_dir", None))
-    # The organisation's own networks, where a model server counts as running in this machine's network.
-    network.register(config.inside_networks)
+    # The organisation's own networks, and the model servers there that may count as running in this machine's network.
+    network.register(config.inside_networks, config.inside_servers)
     setup_route_handlers(server_app.web_app, config)
     server_app.log.info(
         f"Registered the Whybook server extension, questions ranked by {config.question_ranker}"

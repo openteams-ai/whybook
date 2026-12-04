@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- Administrators can list the model servers that count as running in your network, with `c.Whybook.inside_servers`. Every other model server then counts as outside, such as a proxy that sends prompts on to a hosted model.
+
+### Fixed
+
+- The AI models panel no longer says "Runs on this machine" for a model server that Whybook counts as outside.
+
 ## 0.8.0
 
 ### New
