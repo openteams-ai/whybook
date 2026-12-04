@@ -57,7 +57,7 @@ export const SAFETY_RETENTION_LABEL = 'Allow Safety Retention (OpenRouter)';
  * settings editor shows the schema's description, a short form of it.
  */
 export const SAFETY_RETENTION_HELP =
-  'Some companies that OpenRouter lists with zero data retention keep the prompt and the answer to detect abuse, which OpenRouter calls Safety Retention: Google does so for its Gemini models. With this on, requests can go to them too. With it off, Whybook skips them, and a model that only they serve cannot answer.';
+  'Some companies that OpenRouter lists with zero data retention keep the prompt and the answer to detect abuse, which OpenRouter calls Safety Retention: Google does so for its Gemini models, and OpenAI for the models that it serves itself. With this on, requests can go to them too. With it off, Whybook skips them, and a model that only they serve cannot answer.';
 
 /** The props of a setting's check box that the server can fix. */
 interface IToggleProps {

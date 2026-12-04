@@ -62,7 +62,7 @@ The keys and sign-ins of the AI models panel are in one file, `keys.json`, in Wh
 
 OpenRouter sends each request to one of the companies that serve the model. With "Zero data retention (OpenRouter)" on, the default, Whybook asks OpenRouter to send it only to those that keep neither the prompt nor the answer, and the list of models leaves out a model that no such company serves.
 
-Some of these companies keep the prompt and the answer to detect abuse, which OpenRouter calls Safety Retention: Google does so for its Gemini models on Vertex. "Allow Safety Retention (OpenRouter)" is on by default, as Safety Retention is for a self-serve OpenRouter account. With it off, Whybook skips those companies, and a model that only they serve cannot answer. The labels and titles, whose default model is Gemini 3.5 Flash-Lite, then come from the connected model.
+Some of these companies keep the prompt and the answer to detect abuse, which OpenRouter calls Safety Retention: Google does so for its Gemini models on Vertex, and OpenAI for the models that it serves itself. "Allow Safety Retention (OpenRouter)" is on by default, as Safety Retention is for a self-serve OpenRouter account. With it off, Whybook skips those companies, and a model that only they serve cannot answer. GPT-6 Luna, the default model of the questions, still answers, through Azure. The labels and titles, whose default model is Gemini 3.5 Flash-Lite, then come from the connected model.
 
 In JupyterLab's Settings Editor, both settings are under Whybook:
 

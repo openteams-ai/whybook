@@ -222,7 +222,7 @@ async def test_a_model_that_only_safety_retention_serves_refuses_with_the_reason
     ]
 
 
-async def test_a_request_skips_the_known_provider_when_the_list_cannot_be_read(monkeypatch):
+async def test_a_request_skips_the_known_providers_when_the_list_cannot_be_read(monkeypatch):
     monkeypatch.setattr(providers, "_zdr_routes", {})
     monkeypatch.setattr(providers, "_zdr_read", [])
 
@@ -231,7 +231,7 @@ async def test_a_request_skips_the_known_provider_when_the_list_cannot_be_read(m
 
     monkeypatch.setattr(providers, "get_json", get_json)
     config = connection.for_request(Whybook(), {"allow_safety_retention": False})
-    assert await model_client.retention_ignore(GEMINI, config) == ["google-vertex"]
+    assert await model_client.retention_ignore(GEMINI, config) == ["google-vertex", "openai"]
 
 
 def test_the_fastest_tier_falls_back_to_the_connected_model_without_safety_retention():

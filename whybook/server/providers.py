@@ -206,8 +206,8 @@ async def openrouter_price(model: str, fetch: Fetch | None = None) -> dict[str, 
 _zdr_routes: dict[str, dict[str, set[str]]] = {}
 _zdr_read: list[float] = []
 # The providers with Safety Retention endpoints in OpenRouter's list, read on
-# 22 November 2026: a request skips them when the list cannot be read.
-SAFETY_RETENTION_PROVIDERS = frozenset({"google-vertex"})
+# 4 December 2026: a request skips them when the list cannot be read.
+SAFETY_RETENTION_PROVIDERS = frozenset({"google-vertex", "openai"})
 
 
 def keep_zdr_routes(data: Any) -> None:

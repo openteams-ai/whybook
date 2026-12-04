@@ -6,6 +6,10 @@
 
 - Administrators can list the model servers that count as running in your network, with `c.Whybook.inside_servers`. Every other model server then counts as outside, such as a proxy that sends prompts on to a hosted model.
 
+### Changed
+
+- OpenRouter now lists OpenAI's own endpoints with Safety Retention, so "Allow Safety Retention (OpenRouter)" turned off skips them too. GPT-6 Luna, the default model of the questions, still answers, through Azure.
+
 ### Fixed
 
 - The AI models panel no longer says "Runs on this machine" for a model server that Whybook counts as outside.

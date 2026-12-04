@@ -30,7 +30,7 @@ PREFIX = "remote:"
 # Gemini 3.5 Flash-Lite with it off and on. The notes are what the panel says
 # of each. "safety_retention" marks a model whose providers with zero data
 # retention all keep requests to detect abuse (OpenRouter's list of such
-# endpoints, read on 22 November 2026): a tier skips it where Safety
+# endpoints, read on 4 December 2026): a tier skips it where Safety
 # Retention is not allowed.
 RECOMMENDED: dict[str, dict[str, list[dict[str, Any]]]] = {
     "openrouter": {
@@ -38,7 +38,7 @@ RECOMMENDED: dict[str, dict[str, list[dict[str, Any]]]] = {
             {
                 "id": "openai/gpt-6-luna",
                 "label": "GPT-6 Luna",
-                "note": "questions in about 7 s in the demo, at $0.10 in and $0.50 out per million tokens; one provider keeps no data, and it often turns calls away for a moment",
+                "note": "questions in about 7 s in the demo, at $0.10 in and $0.50 out per million tokens; Azure keeps no data and often turns calls away for a moment, and OpenAI keeps requests to detect abuse (Safety Retention)",
             },
             {
                 "id": "z-ai/glm-5.3-flash",
