@@ -56,7 +56,8 @@ def test_no_model_is_connected_until_one_is_saved_or_the_server_offers_the_claud
 @pytest.mark.parametrize(
     "data, message",
     [
-        ({"provider": "chatgpt"}, "unknown provider"),
+        ({"provider": "copilot"}, "unknown provider"),
+        ({"provider": "chatgpt", "model": "m", "base_url": "http://x"}, "takes no URL"),
         ({"provider": "openai-compatible", "model": "m"}, "needs its URL"),
         ({"provider": "openrouter", "model": "m", "base_url": "http://x"}, "takes no URL"),
         ({"provider": "ollama", "model": "m", "base_url": "ftp://x"}, "starts with http"),

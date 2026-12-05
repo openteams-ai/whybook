@@ -16,7 +16,7 @@ def jp_server_config(jp_server_config):
 
 async def test_the_routes_neither_list_nor_save_the_claude_code_login(jp_fetch):
     state = json.loads((await jp_fetch("whybook", "connection")).body)
-    assert [provider["id"] for provider in state["providers"]] == ["openrouter", "huggingface", "anthropic", "openai", "google", "mistral", "ollama", "lmstudio", "llamacpp", "vllm", "openai-compatible"]
+    assert [provider["id"] for provider in state["providers"]] == ["openrouter", "huggingface", "chatgpt", "anthropic", "openai", "google", "mistral", "ollama", "lmstudio", "llamacpp", "vllm", "openai-compatible"]
     assert state["connection"]["provider"] == "none"
     with pytest.raises(HTTPClientError) as error:
         await jp_fetch("whybook", "connection", method="POST", body=json.dumps({"provider": "claude-code", "model": None}))

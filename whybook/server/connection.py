@@ -12,6 +12,8 @@ by provider:
 - ``openrouter`` and ``huggingface``: a hosted model of many companies, after
   a sign-in in the AI models panel (``signin.py``), or for Hugging Face a token
   pasted there.
+- ``chatgpt``: OpenAI's models, paid by the analyst's ChatGPT plan, after Sign
+  in with ChatGPT (``chatgpt.py``).
 - ``anthropic``, ``openai``, ``google`` and ``mistral``: the models of one
   company, with an API key pasted into the panel. Keys and tokens stay in
   ``keystore.py``.
@@ -41,7 +43,7 @@ import os
 from dataclasses import dataclass
 from typing import Any, AsyncIterator
 
-from . import claude, model_client, network, signin, tiers
+from . import chatgpt, claude, model_client, network, signin, tiers
 from .config import Whybook
 from .keystore import KeyStore, data_dir, read_json, write_private
 
@@ -67,6 +69,7 @@ PROVIDERS: dict[str, Provider] = {
         Provider("claude-code", "Claude, with the Claude Code login", local=False, base_url=None, dev_only=True),
         Provider("openrouter", "OpenRouter", local=False, base_url="https://openrouter.ai/api/v1", signin="openrouter", needs_key=True),
         Provider("huggingface", "Hugging Face", local=False, base_url="https://router.huggingface.co/v1", signin="huggingface", needs_key=True),
+        Provider("chatgpt", "ChatGPT", local=False, base_url=chatgpt.RESOURCE, signin="chatgpt", needs_key=True),
         Provider("anthropic", "Anthropic", local=False, base_url="https://api.anthropic.com", needs_key=True),
         Provider("openai", "OpenAI", local=False, base_url="https://api.openai.com/v1", needs_key=True),
         Provider("google", "Google Gemini", local=False, base_url="https://generativelanguage.googleapis.com", needs_key=True),
@@ -211,6 +214,10 @@ def unavailable(connection: Connection, config: Whybook) -> tuple[str, str] | No
         return refused, setup_all_local()
     if connection.provider == "claude-code" and not config.claude_code_login:
         return DEV_ONLY, SETUP_DEV_ONLY
+    if connection.provider == "chatgpt" and chatgpt.hosted():
+        return chatgpt.HOSTED, "Connect another model in the AI models panel."
+    if connection.provider == "chatgpt" and config.others_present:
+        return chatgpt.SHARED, chatgpt.SETUP_SHARED
     return None
 
 
@@ -264,13 +271,35 @@ def note_check(connection: Connection, key: str | None, took: bool) -> None:
 
 
 async def fresh_key(connection: Connection, config: Whybook, keys: KeyStore | None = None) -> str | None:
-    """The key for a call: a Hugging Face sign-in's token is renewed first when it expires.
+    """The key for a call: a sign-in's token, renewed first when it expires, or the saved key.
 
-    Raises ``signin.SignInError`` when Hugging Face does not renew it.
+    Raises ``signin.SignInError`` when the provider does not renew the token,
+    or when the ChatGPT plan may not answer a request from a notebook that
+    other people have open (``config.others_present``).
     """
     if connection.provider == "huggingface":
         return await signin.huggingface_token(config.huggingface_client_id, keys)
+    if connection.provider == "chatgpt":
+        if config.others_present:
+            raise signin.SignInError(f"{chatgpt.SHARED}. {chatgpt.SETUP_SHARED}")
+        return await chatgpt.token_for(keys)
     return key_for(connection, keys)
+
+
+def background_refused(config: Whybook) -> str | None:
+    """Why a task that Whybook asks in the background may not use the connected model, or None.
+
+    The ChatGPT plan answers such a task, as labels of tables and titles of
+    cells, only after the analyst allows it (``chatgpt.background``), and
+    only while nobody else has the notebook open.
+    """
+    if load(config).provider != "chatgpt":
+        return None
+    if config.others_present:
+        return f"{chatgpt.SHARED[:1].upper()}{chatgpt.SHARED[1:]}."
+    if not chatgpt.background():
+        return chatgpt.BACKGROUND_OFF
+    return None
 
 
 def missing_key(provider: Provider) -> tuple[str, str]:
@@ -333,14 +362,17 @@ def for_request(config: Whybook, body: Any) -> Whybook:
     """
     if not isinstance(body, dict):
         return config
+    others = body.get("others_present") is True and not config.others_present
     retention = body.get("zero_data_retention") is False and not config.openrouter_zdr and not config.openrouter_zdr_only and config.zero_data_retention
     safety = body.get("allow_safety_retention") is False and config.allow_safety_retention
     model = body.get("model")
     task = model if tiers.is_remote(model) and model != config.task_model else None
     guarded = isinstance(body.get("guard"), dict) or config.review_guard
-    if not retention and not safety and task is None and not guarded:
+    if not retention and not safety and task is None and not guarded and not others:
         return config
     own = copy.copy(config)
+    if others:
+        own.others_present = True
     if retention:
         own.zero_data_retention = False
     if safety:

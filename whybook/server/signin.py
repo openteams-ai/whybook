@@ -170,7 +170,7 @@ async def openrouter_exchange(state: str, code: str, keys: KeyStore | None = Non
     return {"ok": True}
 
 
-async def _post_form(url: str, form: dict[str, str], fetch: Fetch | None) -> tuple[int, Any]:
+async def _post_form(url: str, form: dict[str, str], fetch: Fetch | None, company: str = "Hugging Face") -> tuple[int, Any]:
     fetch = fetch or AsyncHTTPClient().fetch
     try:
         response = await fetch(
@@ -183,7 +183,7 @@ async def _post_form(url: str, form: dict[str, str], fetch: Fetch | None) -> tup
             raise_error=False,
         )
     except (OSError, HTTPClientError) as error:
-        raise unreachable("Hugging Face", error, "try again.") from error
+        raise unreachable(company, error, "try again.") from error
     try:
         return response.code, json.loads(response.body or b"{}")
     except ValueError:

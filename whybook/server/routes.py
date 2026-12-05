@@ -14,7 +14,7 @@ from jupyter_server.utils import url_path_join
 from tornado.iostream import StreamClosedError
 from tornado.web import HTTPError
 
-from . import agent, agent_files, cell_titles, connection, databases, decision_models, dependencies, frame_notes, guard, library_defaults, local_models, model_client, privacy, providers, signin, sorting, speech, table_notes, tiers
+from . import agent, agent_files, cell_titles, chatgpt, connection, databases, decision_models, dependencies, frame_notes, guard, library_defaults, local_models, model_client, privacy, providers, signin, sorting, speech, table_notes, tiers
 from .keystore import KeyStore
 from .config import Whybook
 from .questions import claude_questions, ranking, review, split, templates, values
@@ -78,6 +78,15 @@ class BaseHandler(APIHandler):
         finally:
             await events.aclose()
         self.finish()
+
+
+
+
+def refuse_background(config: Whybook) -> None:
+    """Refuse with 403 a task that Whybook asks in the background, when the connected model may not answer such tasks."""
+    refused = connection.background_refused(config)
+    if refused:
+        raise HTTPError(403, refused)
 
 
 def refuse_without_remote(config: Whybook) -> None:
@@ -298,6 +307,7 @@ class TableNotesHandler(BaseHandler):
             raise HTTPError(409, privacy.TABLES_REFUSED)
         if not self.future_config.describe_tables and not connection.runs_locally(self.future_config):
             raise HTTPError(403, "table descriptions by the remote model are turned off: c.Whybook.describe_tables")
+        refuse_background(self.future_config)
         prompt = table_notes.prompt_of(tables)
         await self.stream(table_notes.ask_claude(prompt, [table["id"] for table in tables], self.future_config))
 
@@ -321,6 +331,7 @@ class FrameNotesHandler(BaseHandler):
             raise HTTPError(400, f"unknown model {model!r}")
         if not self.future_config.describe_tables and not connection.runs_locally(self.future_config):
             raise HTTPError(403, "labels and captions by the remote model are turned off: c.Whybook.describe_tables")
+        refuse_background(self.future_config)
         prompt = frame_notes.prompt_of(frames)
         await self.stream(frame_notes.ask_claude(prompt, [frame["id"] for frame in frames], self.future_config))
 
@@ -344,6 +355,7 @@ class CellTitlesHandler(BaseHandler):
             raise HTTPError(400, f"unknown model {model!r}")
         if not self.future_config.describe_tables and not connection.runs_locally(self.future_config):
             raise HTTPError(403, "labels and captions by the remote model are turned off: c.Whybook.describe_tables")
+        refuse_background(self.future_config)
         prompt = cell_titles.prompt_of(cells)
         await self.stream(cell_titles.ask_claude(prompt, [cell["id"] for cell in cells], self.future_config))
 
@@ -515,6 +527,7 @@ class LibraryDefaultsAskHandler(BaseHandler):
         if not tiers.is_remote(model):
             raise HTTPError(400, f"unknown model {model!r}")
         refuse_without_remote(self.future_config)
+        refuse_background(self.future_config)
         keep = privacy.keep_local_for_remote(self.future_config, body)
         await self.stream(plain_errors(library_defaults.model_picks(function, self.future_config, keep), self.future_config))
 
@@ -850,6 +863,8 @@ def connection_state(config: Whybook) -> dict[str, Any]:
             if provider.id != "none" and (provider.id != "claude-code" or config.claude_code_login)
         ],
         "huggingface_signin": bool(config.huggingface_client_id),
+        # Sign in with ChatGPT: whether the server offers it, the saved accounts, and the signed-in one.
+        "chatgpt": chatgpt.panel_state(keys),
         "models_installed": model_client.is_installed(),
         # True when the server refuses every model outside this machine and its network: c.Whybook.way_to_use_models = "all-local".
         "network_only": config.network_only,
@@ -870,6 +885,17 @@ def refuse_hosted(provider: str, config: Whybook) -> None:
     """Refuse with 403 a sign-in or a key of a hosted provider, when the server allows only models on this machine or in its network."""
     if config.network_only:
         raise HTTPError(403, f"{connection.PROVIDERS[provider].label} runs outside this machine and its network. {connection.only_network()}")
+
+
+async def saved_key(chosen: connection.Connection, config: Whybook, keys: KeyStore) -> str | None:
+    """The saved key of a connection, for a list of its models: a ChatGPT sign-in's token is renewed first, and serves only its users."""
+    if chosen.provider != "chatgpt":
+        return keys.get(connection.key_name(chosen))
+    try:
+        return await connection.fresh_key(chosen, config, keys)
+    except signin.SignInError as error:
+        words = str(error)
+        raise HTTPError(409, words[:1].upper() + words[1:]) from error
 
 
 def typed_key(body: Any, provider: str) -> str | None:
@@ -925,7 +951,7 @@ class ConnectionHandler(BaseHandler):
             if not chosen.model:
                 raise HTTPError(400, "choose a model")
             provider = connection.PROVIDERS[chosen.provider]
-            key = typed or keys.get(name)
+            key = typed or await saved_key(chosen, self.future_config, keys)
             if provider.needs_key and not key:
                 raise HTTPError(409, f"{provider.label}: {'sign in' if provider.signin else 'paste its API key'} first")
             if not unchecked:
@@ -988,7 +1014,7 @@ class ConnectionModelsHandler(BaseHandler):
         keys = KeyStore()
         name = connection.key_name(chosen)
         typed = typed_key(body, provider)
-        key = typed or keys.get(name)
+        key = typed or await saved_key(chosen, self.future_config, keys)
         try:
             # With zero data retention, the models that have a provider that keeps no data.
             listed = await providers.models(
@@ -1115,6 +1141,92 @@ class HuggingFacePollHandler(BaseHandler):
         self.finish(json.dumps(polled))
 
 
+def refuse_chatgpt(config: Whybook) -> None:
+    """Refuse with 403 Sign in with ChatGPT where the server does not offer it: only models inside are allowed, or the server is a JupyterHub's."""
+    refuse_hosted("chatgpt", config)
+    if chatgpt.hosted():
+        raise HTTPError(403, chatgpt.HOSTED)
+
+
+class ChatGPTSignInHandler(BaseHandler):
+    """Start Sign in with ChatGPT: ``{"account"}``, the id of a saved account, "new" for another account, or null for the last one.
+
+    The answer has the address that the panel opens in a new tab, the
+    flow's state to ask about, and the callback on 127.0.0.1 that the
+    browser comes back to.
+    """
+
+    @tornado.web.authenticated
+    @authorized
+    def post(self):
+        refuse_chatgpt(self.future_config)
+        body = self.get_json_body()
+        account = body.get("account") if isinstance(body, dict) else None
+        if account is not None and not isinstance(account, str):
+            raise HTTPError(400, "the account is an id, \"new\" or null")
+        try:
+            started = chatgpt.start(account)
+        except signin.SignInError as error:
+            raise HTTPError(409, str(error)) from error
+        except OSError as error:
+            raise HTTPError(409, f"No port on 127.0.0.1 takes the sign-in's callback: {error.strerror or error}") from error
+        self.finish(json.dumps(started))
+
+
+class ChatGPTPollHandler(BaseHandler):
+    """How a sign-in with ChatGPT stands: ``{"state"}``. Pending, done, error with the reason, or expired."""
+
+    @tornado.web.authenticated
+    @authorized
+    def post(self):
+        body = self.get_json_body()
+        if not isinstance(body, dict) or not isinstance(body.get("state"), str):
+            raise HTTPError(400, "the body needs the state")
+        self.finish(json.dumps(chatgpt.poll(body["state"])))
+
+
+class ChatGPTPasteHandler(BaseHandler):
+    """Finish a sign-in with ChatGPT with the address that the browser ended at: ``{"state", "address"}``.
+
+    For a browser on another machine than the server, where the callback
+    on 127.0.0.1 does not reach the server.
+    """
+
+    @tornado.web.authenticated
+    @authorized
+    async def post(self):
+        refuse_chatgpt(self.future_config)
+        body = self.get_json_body()
+        if not isinstance(body, dict) or not isinstance(body.get("state"), str) or not isinstance(body.get("address"), str):
+            raise HTTPError(400, "the body needs the state and the address")
+        try:
+            await chatgpt.paste(body["state"], body["address"])
+        except signin.SignInError as error:
+            raise HTTPError(409, str(error)) from error
+        self.finish(json.dumps(connection_state(self.future_config)))
+
+
+class ChatGPTChoicesHandler(BaseHandler):
+    """The analyst's choices of the ChatGPT plan: ``{"background": bool}``, and ``{"welcomed": true}`` once "You're using your ChatGPT plan" was read."""
+
+    @tornado.web.authenticated
+    @authorized
+    def post(self):
+        body = self.get_json_body()
+        if not isinstance(body, dict):
+            raise HTTPError(400, "the body must be an object")
+        if "background" in body:
+            if not isinstance(body["background"], bool):
+                raise HTTPError(400, "background is true or false")
+            try:
+                chatgpt.set_background(body["background"])
+            except signin.SignInError as error:
+                raise HTTPError(409, str(error)) from error
+        if body.get("welcomed") is True:
+            chatgpt.set_welcomed()
+        self.finish(json.dumps(connection_state(self.future_config)))
+
+
 class KeyHandler(BaseHandler):
     """Keep a key pasted into the panel, after a check that costs nothing: ``{"provider", "key", "check"?}``.
 
@@ -1157,17 +1269,23 @@ class SignOutHandler(BaseHandler):
 
     A key typed for a server is kept under the server's URL (``connection.key_name``): ``{"provider",
     "base_url"}`` forgets it, and a server on this machine without ``base_url`` forgets the key of its
-    default URL. A URL that names no server of the provider is refused with 400.
+    default URL. A URL that names no server of the provider is refused with 400. A ChatGPT sign-in
+    ends at OpenAI too: ``"revoked"`` in the answer says whether OpenAI confirmed it.
     """
 
     @tornado.web.authenticated
     @authorized
-    def post(self):
+    async def post(self):
         body = self.get_json_body()
         provider = body.get("provider") if isinstance(body, dict) else None
         if provider not in connection.PROVIDERS:
             raise HTTPError(400, f"unknown provider {provider!r}")
         keys = KeyStore()
+        if provider == "chatgpt":
+            # OpenAI ends the session when it confirms; the panel says when it did not.
+            revoked = await chatgpt.sign_out(keys)
+            self.finish(json.dumps({**connection_state(self.future_config), "revoked": revoked}))
+            return
         if provider in connection.TYPED_KEYS:
             try:
                 server = connection.Connection.from_json({"provider": provider, "base_url": body.get("base_url") or None})
@@ -1220,6 +1338,10 @@ def setup_route_handlers(web_app, config: Whybook):
         (("auth", "openrouter", "callback", r"([A-Za-z0-9_\-]+)"), OpenRouterCallbackHandler),
         (("auth", "huggingface"), HuggingFaceSignInHandler),
         (("auth", "huggingface", "poll"), HuggingFacePollHandler),
+        (("auth", "chatgpt"), ChatGPTSignInHandler),
+        (("auth", "chatgpt", "poll"), ChatGPTPollHandler),
+        (("auth", "chatgpt", "paste"), ChatGPTPasteHandler),
+        (("auth", "chatgpt", "choices"), ChatGPTChoicesHandler),
         (("auth", "key"), KeyHandler),
         (("auth", "signout"), SignOutHandler),
     ]

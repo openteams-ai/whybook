@@ -50,8 +50,10 @@ claude = [
 # OpenAI-compatible API such as Ollama, llama.cpp and vLLM. The openrouter extra
 # brings the openai client alone, without the tiktoken of the openai extra; the
 # others bring each company's own SDK. Pydantic AI raises its floors within 2.x.
+# cryptography checks the signature of OpenAI's ID token in Sign in with ChatGPT; google-auth requires it too.
 models = [
     "pydantic-ai-slim[openrouter,anthropic,google,mistral]>=2.51,<3",
+    "cryptography",
 ]
 # Installed in the kernel's environment: narwhals summarises data frames there.
 # narwhals is a dependency too, and the extra stays for the commands that name it.

@@ -1,4 +1,4 @@
-"""Calls to any model through Pydantic AI: OpenRouter, Hugging Face, Anthropic, OpenAI, Google, Mistral AI, and servers with an OpenAI-compatible API.
+"""Calls to any model through Pydantic AI: OpenRouter, Hugging Face, a ChatGPT plan, Anthropic, OpenAI, Google, Mistral AI, and servers with an OpenAI-compatible API.
 
 This is the one module that imports ``pydantic_ai`` (research/model-access.md,
 "Keep every Pydantic AI type inside the one module"). The rest of the server
@@ -17,6 +17,7 @@ runs without the ``models`` extra.
   local model has no price, and Hugging Face's price depends on the company
   that serves the model. A run's cap is ``agent_budget_usd``, or what is left
   under the notebook's cap when that is lower (``agent.AgentRequest.cap``).
+  A ChatGPT plan has no price per call (``PLAN``): its calls have no cost and no cap.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ import time
 import warnings
 from typing import Any, AsyncIterator, Awaitable, Callable
 
-from . import claude
+from . import chatgpt, claude
 from .config import EFFORT_LEVELS, Whybook
 
 log = logging.getLogger(__name__)
@@ -42,9 +43,11 @@ Event = dict[str, Any]
 # The effort of Whybook's settings as Pydantic AI's `thinking` setting takes it.
 THINKING = dict(zip(EFFORT_LEVELS, ["low", "medium", "high", "xhigh", "xhigh"]))
 # Hosted providers whose models Pydantic AI knows by name, so that the thinking setting reaches them.
-KNOWN_MODELS = ("openrouter", "anthropic", "openai", "google", "mistral")
+KNOWN_MODELS = ("openrouter", "chatgpt", "anthropic", "openai", "google", "mistral")
 # Providers whose prices Pydantic AI knows (genai-prices), so that a cost cap applies.
 PRICED = ("openrouter", "anthropic", "openai", "google", "mistral")
+# Providers that a subscription pays: a call costs nothing per token, whatever genai-prices says of the model.
+PLAN = ("chatgpt",)
 # The SDK that a provider's calls need, besides pydantic-ai-slim; the others need openai.
 SDKS = {"anthropic": "anthropic", "google": "google.genai", "mistral": "mistralai"}
 # How often the thought line may change, in seconds.
@@ -99,6 +102,37 @@ def router_profile(model: str) -> Any:
     return merge_profile(base, family(name) if family else None)
 
 
+def chatgpt_profile(model: str) -> Any:
+    """The profile of a model on the ChatGPT plan's route: Pydantic AI's own from 2.58, else the same flags over OpenAI's profile.
+
+    The route takes only streams with ``store: false``, refuses a ``system``
+    item, and refuses temperature, top_p, max_output_tokens and the service
+    tier (research/model_access/chatgpt.md).
+    """
+    try:
+        from pydantic_ai.profiles.openai_chatgpt import openai_chatgpt_model_profile
+    except ImportError:
+        pass
+    else:
+        return openai_chatgpt_model_profile(model)
+    from pydantic_ai.profiles import merge_profile
+    from pydantic_ai.profiles.openai import OpenAIModelProfile, openai_model_profile
+
+    return merge_profile(
+        openai_model_profile(model),
+        OpenAIModelProfile(
+            openai_unsupported_model_settings=("max_tokens", "service_tier", "temperature", "top_p"),
+            openai_system_prompt_role="developer",
+            openai_responses_requires_streaming=True,
+            openai_responses_requires_store_false=True,
+            openai_supports_input_token_counting=False,
+            openai_supports_prompt_cache_breakpoints=False,
+            supported_native_tools=frozenset(),
+            tool_deferral_mode=None,
+        ),
+    )
+
+
 def build_model(connection: Any, key: str | None) -> Any:
     """The Pydantic AI model of a connection (``connection.Connection``)."""
     import pydantic_ai
@@ -129,6 +163,17 @@ def build_model(connection: Any, key: str | None) -> Any:
         from pydantic_ai.providers.mistral import MistralProvider
 
         return MistralModel(model, provider=MistralProvider(api_key=key))
+    if provider == "chatgpt":
+        from openai import AsyncOpenAI
+        from pydantic_ai.models.openai import OpenAIResponsesModel
+        from pydantic_ai.providers.openai import OpenAIProvider
+
+        async def token() -> str:
+            # An agent's run can outlast an access token: each request asks for a fresh one.
+            return await chatgpt.access_token() or key or ""
+
+        client = AsyncOpenAI(api_key=token, base_url=url, http_client=chatgpt.http_client(), max_retries=0)
+        return OpenAIResponsesModel(model, provider=OpenAIProvider(openai_client=client), profile=chatgpt_profile(model))
     if provider == "openai":
         # The Responses API, as Pydantic AI's "openai:" models use it.
         from pydantic_ai.models.openai import OpenAIResponsesModel
@@ -406,6 +451,8 @@ async def structured_call(
     price = await list_price(connection)
 
     def spent() -> float | None:
+        if connection.provider in PLAN:
+            return None
         if usage.cost is not None:
             return round(float(usage.cost), 8)
         return cost_by_list(usage, price) if price else None
@@ -453,7 +500,8 @@ async def structured_call(
                         result = event.result
             break
         except Exception as error:  # noqa: BLE001  the failure goes to the view in plain words
-            if attempt == 0 and http_status(str(error)) == 429:
+            # The plan's usage limit is HTTP 429 too, and waits for the analyst, not for two seconds.
+            if attempt == 0 and http_status(str(error)) == 429 and not chatgpt.refusal(str(error)):
                 log.info("the call to %s was rate-limited: one more try in %g s", connection.provider, RATE_LIMIT_WAIT)
                 yield {"type": "progress", "stage": "retrying", "elapsed": elapsed()}
                 await asyncio.sleep(RATE_LIMIT_WAIT)
@@ -473,7 +521,7 @@ async def structured_call(
         yield {"type": "error", "message": "The AI model ended without an answer.", "elapsed": elapsed()}
         return
     # The prices of the messages, else what the call's usage added up.
-    cost = cost_of(result)
+    cost = None if connection.provider in PLAN else cost_of(result)
     yield {"type": "result", "output": result.output, "model": model_name(result, connection), "cost_usd": cost if cost is not None else spent(), "elapsed": elapsed()}
 
 
@@ -544,6 +592,8 @@ def agent_driver(connection: Any, key: str | None, tools: dict[str, dict[str, An
         price = await list_price(connection)
 
         def meter() -> float | None:
+            if connection.provider in PLAN:
+                return None
             if usage.cost is not None:
                 return float(usage.cost)
             return cost_by_list(usage, price) if price else None
@@ -602,7 +652,7 @@ def agent_driver(connection: Any, key: str | None, tools: dict[str, dict[str, An
             **answer_fields(answer),
             "model": model_name(result, connection) if result is not None else connection.model,
             # The prices of the messages, else what the run's usage added up, as its cap counted.
-            "cost_usd": (cost_of(result) if result is not None else None) or run.spent(),
+            "cost_usd": None if connection.provider in PLAN else (cost_of(result) if result is not None else None) or run.spent(),
         }
 
     return drive
@@ -693,6 +743,9 @@ def reason(message: str, label: str, url: str | None, config: Whybook | None, si
 
     ``signs_in`` is False for a provider whose key is pasted into the panel.
     """
+    plan = chatgpt.refusal(message)
+    if plan:
+        return plan
     lowered = message.lower()
     # A cap that Pydantic AI holds as a cost, or as the tokens it pays for at a list price (token_cap).
     if "cost_limit" in lowered or "cost limit" in lowered or "total_tokens_limit" in lowered:

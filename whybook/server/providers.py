@@ -351,8 +351,17 @@ async def mistral_models(key: str, fetch: Fetch | None = None) -> list[dict[str,
     return sorted(seen.values(), key=lambda model: model["id"])
 
 
+async def chatgpt_models(token: str, fetch: Fetch | None = None) -> list[dict[str, Any]]:
+    """The models of the signed-in ChatGPT account that its catalogue lists for display, in its order."""
+    from .chatgpt import MODELS, models_of
+
+    return models_of(await get_json(MODELS, timeout=LIST_SECONDS, headers={"Authorization": f"Bearer {token}"}, fetch=fetch))
+
+
 # The providers whose models are listed with the analyst's key.
 KEYED_LISTS = {"anthropic": anthropic_models, "openai": openai_models, "google": google_models, "mistral": mistral_models}
+# The providers whose models are listed with a sign-in's token.
+SIGNED_LISTS = {"chatgpt": chatgpt_models}
 
 
 async def models(
@@ -379,6 +388,8 @@ async def models(
     url = base_url or provider.base_url
     if provider_id in KEYED_LISTS and not key:
         raise ProviderError(f"{label}: paste its API key first")
+    if provider_id in SIGNED_LISTS and not key:
+        raise ProviderError(f"{label}: sign in first")
     if not url:
         raise ProviderError(f"{label}: the server's URL is needed")
     try:
@@ -388,6 +399,8 @@ async def models(
             return await huggingface_models(fetch)
         if provider_id in KEYED_LISTS:
             return await KEYED_LISTS[provider_id](key, fetch)
+        if provider_id in SIGNED_LISTS:
+            return await SIGNED_LISTS[provider_id](key, fetch)
         return await local_models(provider_id, url, key=key, fetch=fetch)
     except Exception as error:  # noqa: BLE001  each failure in words for the panel
         raise failure(error, provider_id, url, typed=typed) from None
@@ -464,7 +477,7 @@ async def check_key(provider_id: str, key: str, fetch: Fetch | None = None) -> N
 
 def lists_with_key(provider_id: str) -> bool:
     """Whether the list of a provider's models takes the saved key, so that listing them checks it."""
-    return provider_id in KEYED_LISTS or provider_id in TYPED_KEYS
+    return provider_id in KEYED_LISTS or provider_id in SIGNED_LISTS or provider_id in TYPED_KEYS
 
 
 async def lists_without_key(provider_id: str, url: str, fetch: Fetch | None = None) -> bool:

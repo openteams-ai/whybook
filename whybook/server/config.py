@@ -151,6 +151,15 @@ class Whybook(Configurable):
         ),
     )
 
+    others_present = Bool(
+        False,
+        help=(
+            "Whether other people had the notebook of the request open, as the view saw it in"
+            " jupyter-collaboration: the ChatGPT plan then does not answer. A route's copy of this"
+            " config holds it (connection.for_request). Not a setting of the server."
+        ),
+    )
+
     huggingface_client_id = Unicode(
         help=(
             "The client id of Whybook's Hugging Face OAuth app, a public app (no secret) with"

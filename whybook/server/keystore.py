@@ -51,8 +51,8 @@ def read_json(path: str) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-# The fields of an entry that are secrets: the key, and a sign-in's refresh token.
-SECRETS = ("key", "refresh_token")
+# The fields of an entry that are secrets: the key, and a sign-in's refresh token and ID token.
+SECRETS = ("key", "refresh_token", "id_token")
 
 
 def now() -> str:
