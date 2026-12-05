@@ -58,6 +58,29 @@ The Variables panel lists a string that looks like a key, a token or a password 
 
 The keys and sign-ins of the AI models panel are in one file, `keys.json`, in Whybook's folder of Jupyter's data folder (`jupyter --data-dir`). Only the user can read the file. The keys never go into JupyterLab's settings, which the browser holds, nor into the server's environment, which every kernel inherits, and the browser never receives a key.
 
+(your-chatgpt-plan)=
+## Your ChatGPT plan
+
+"Continue with ChatGPT" in the AI models panel connects OpenAI's models on your ChatGPT plan, under OpenAI's terms for open-source apps. It is offered only on a Jupyter server that you run yourself: a JupyterHub's server, Binder's included, does not offer it and does not use a sign-in that it finds in the data folder. The setting `c.Whybook.way_to_use_models = "all-local"` refuses it too.
+
+What goes to OpenAI:
+
+- The prompts of the tasks that the remote model does, as for any model outside the machine: the code of the cells, and what each task needs. Secrets in them are masked, the review guard reads them, and "Keep data on this machine" keeps outputs and variables here.
+- Each request with `store: false`, so that the Responses API keeps no copy of the answer to look up later.
+- Your account's ID, email address and plan, which OpenAI sends back to Whybook at the sign-in. The panel shows the email address to tell the accounts apart.
+
+OpenAI's pages do not say whether the prompts of these calls train its models or how long OpenAI keeps them. ChatGPT is one of OpenAI's [services for individuals](https://help.openai.com/en/articles/5722486-how-your-data-is-used-to-improve-model-performance), whose content may train its models unless the account turns off "Improve the model for everyone" in its [data controls](https://help.openai.com/en/articles/7730893-data-controls-faq). [Using the plan](https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites) does not give Whybook access to your ChatGPT conversations or memories.
+
+The plan serves only you. With jupyter-collaboration, Whybook pauses the plan in a notebook while other people have it open, and the AI models panel names them. Anyone with the server's token or password can use your plan, so sign out before you share the server.
+
+Whybook asks some tasks without a request from you: the labels of tables and data frames, the titles of cells, and the defaults of library functions. On the plan, the remote model does these tasks only after you tick "Also in the background" under the connected model. A local model set for such a task still does it.
+
+The calls count toward the plan's usage limits and have no price per token. The panel shows "Using ChatGPT plan" in place of a cost, and "Manage usage" opens the limits of your plan on chatgpt.com. An agent's run on the plan has no cost cap: `agent_max_cells` and `agent_max_turns` still stop it.
+
+The tokens are in `keys.json`. The registration of each account (the client ID that OpenAI issued to Whybook, the account's ID and email address, and the last ID token) is in `chatgpt.json` in the same folder, which only the user can read too.
+
+"Sign out" ends the session at OpenAI and deletes the tokens and the ID token. When OpenAI does not confirm the end of the session, the panel says so, and the tokens are deleted all the same. The registration stays, so that the next sign-in with the account does not register Whybook again.
+
 ## Zero data retention on OpenRouter
 
 OpenRouter sends each request to one of the companies that serve the model. With "Zero data retention (OpenRouter)" on, the default, Whybook asks OpenRouter to send it only to those that keep neither the prompt nor the answer, and the list of models leaves out a model that no such company serves.

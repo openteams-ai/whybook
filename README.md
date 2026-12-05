@@ -79,7 +79,7 @@ jupyter lab pain_diary/pain_diary_cohort.ipynb
 
 In JupyterLab, choose "Open Notebook in Whybook" in the command palette, then press Run all. `python -m whybook.demo` writes three files of the installed release: the notebook, `prep.py` and `clinic.sqlite`. The notebook imports its helpers and data from `prep.py`, and `clinic.sqlite` holds the clinic's records as a SQLite file. In a folder that already has one of these files, the command writes none of them. The same analysis after six more hours of work is [`examples/pain_diary/pain_diary_cohort_6h.ipynb`](https://github.com/openteams-ai/whybook/blob/main/examples/pain_diary/pain_diary_cohort_6h.ipynb) on GitHub.
 
-The questions from templates work with no AI model. Questions marked needs AI, and questions that the analyst types, need a model connected in the AI models panel: OpenRouter after a sign-in, a Hugging Face access token, an API key of Anthropic, OpenAI, Google or Mistral AI, or a model server on this machine.
+The questions from templates work with no AI model. Questions marked needs AI, and questions that the analyst types, need a model connected in the AI models panel: OpenRouter after a sign-in, your ChatGPT plan after a sign-in with ChatGPT, a Hugging Face access token, an API key of Anthropic, OpenAI, Google or Mistral AI, or a model server on this machine.
 
 ## What leaves the machine
 

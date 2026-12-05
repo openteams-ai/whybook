@@ -55,7 +55,7 @@ These rules also decide, whatever the way to use models, whether a model server 
 
 ### A team on JupyterHub or Nebari, with OpenRouter
 
-Each user signs in with OpenRouter in the AI models panel, and the key stays in their own data folder.
+Each user signs in with OpenRouter in the AI models panel, and the key stays in their own data folder. A JupyterHub's server does not offer Sign in with ChatGPT, because OpenAI's terms for open-source apps do not cover a server that an organization runs for many people.
 
 ```python
 c.Whybook.openrouter_zdr_only = True
