@@ -170,8 +170,8 @@ export interface IProviderInfo {
   /** True when its model runs on this machine; null when the analyst says, for a server of their own. */
   local: boolean | null;
   base_url: string | null;
-  /** The sign-in that gives a key: 'openrouter' or 'huggingface'; null where the key is pasted, or none is needed. */
-  signin: 'openrouter' | 'huggingface' | null;
+  /** The sign-in that gives a key: 'openrouter', 'huggingface' or 'chatgpt'; null where the key is pasted, or none is needed. */
+  signin: 'openrouter' | 'huggingface' | 'chatgpt' | null;
   needs_key: boolean;
   /** The Claude Code login: development only, under Anthropic's terms, and listed only with --Whybook.claude_code_login=True. */
   dev_only: boolean;
@@ -218,12 +218,48 @@ export interface IConnectionState {
   huggingface_signin: boolean;
   /** Whether pydantic-ai-slim is installed, which every provider but the Claude Code login needs. */
   models_installed: boolean;
+  /** Sign in with ChatGPT: whybook/server/chatgpt.py, panel_state. */
+  chatgpt?: IChatGPTState;
   /**
    * Whether the server refuses every model outside this machine and its
    * network (c.Whybook.way_to_use_models = "all-local"): hosted providers
    * and the Claude Code login are off.
    */
   network_only?: boolean;
+}
+
+/** A ChatGPT account saved on the server for Sign in with ChatGPT: its id and a name to show. */
+export interface IChatGPTAccount {
+  id: string;
+  label: string;
+}
+
+/** What the AI models panel shows of Sign in with ChatGPT. The tokens never reach the browser. */
+export interface IChatGPTState {
+  /** False on a JupyterHub, which OpenAI's terms for open-source apps do not cover; why_not says so. */
+  offered: boolean;
+  why_not: string | null;
+  /** The accounts saved on this server, the one used last first. */
+  accounts: IChatGPTAccount[];
+  /** The signed-in account; null without a sign-in. */
+  active:
+    | (IChatGPTAccount & {
+        /** Whether the analyst allowed the tasks asked in the background to use the plan. */
+        background: boolean;
+      })
+    | null;
+  /** Whether the analyst read "You're using your ChatGPT plan", which shows once. */
+  welcomed: boolean;
+  /** ChatGPT's page of usage settings. */
+  usage: string;
+}
+
+/** How a sign-in with ChatGPT stands, as the server answers while the analyst approves it on chatgpt.com. */
+export interface IChatGPTPoll {
+  status: 'pending' | 'done' | 'error' | 'expired';
+  /** The account signed in, when done. */
+  label?: string;
+  message?: string;
 }
 
 /** A model that a provider lists: its id, a name, and a note such as its price or size. */
@@ -864,6 +900,54 @@ export class Api {
   }
 
   /**
+   * Start Sign in with ChatGPT: the address to open, the flow's state, and
+   * the callback on 127.0.0.1 that the browser comes back to. `account` is
+   * a saved account's id, 'new' for another account, or null for the one
+   * used last.
+   */
+  chatGPTSignIn(account: string | null = null): Promise<{
+    state: string;
+    url: string;
+    redirect_uri: string;
+  }> {
+    return requestAPI('auth/chatgpt', this._settings, {
+      method: 'POST',
+      body: JSON.stringify({ account })
+    });
+  }
+
+  /** Ask once how a sign-in with ChatGPT stands. */
+  chatGPTPoll(state: string): Promise<IChatGPTPoll> {
+    return requestAPI<IChatGPTPoll>('auth/chatgpt/poll', this._settings, {
+      method: 'POST',
+      body: JSON.stringify({ state })
+    });
+  }
+
+  /** The address that the browser ended at after the sign-in, pasted where the callback does not reach the server. */
+  chatGPTPaste(state: string, address: string): Promise<IConnectionState> {
+    return requestAPI<IConnectionState>('auth/chatgpt/paste', this._settings, {
+      method: 'POST',
+      body: JSON.stringify({ state, address })
+    });
+  }
+
+  /** The analyst's choices of the ChatGPT plan: background use, and "You're using your ChatGPT plan" read. */
+  chatGPTChoices(choices: {
+    background?: boolean;
+    welcomed?: true;
+  }): Promise<IConnectionState> {
+    return requestAPI<IConnectionState>(
+      'auth/chatgpt/choices',
+      this._settings,
+      {
+        method: 'POST',
+        body: JSON.stringify(choices)
+      }
+    );
+  }
+
+  /**
    * Keep a key pasted into the panel, after the server checks it at no cost.
    * With `check` false the server keeps it without the check, marked as not
    * checked: Save anyway, or Save without a check.
@@ -881,12 +965,13 @@ export class Api {
 
   /**
    * Forget the key of a provider on the server, or with `baseUrl` the key
-   * typed for that server's URL.
+   * typed for that server's URL. For ChatGPT, `revoked` says whether OpenAI
+   * confirmed the end of the session.
    */
   signOut(
     provider: string,
     baseUrl?: string | null
-  ): Promise<IConnectionState> {
+  ): Promise<IConnectionState & { revoked?: boolean }> {
     return requestAPI<IConnectionState>('auth/signout', this._settings, {
       method: 'POST',
       body: JSON.stringify(
@@ -925,16 +1010,22 @@ export class Api {
   /**
    * The body with `keep_data_local` when the data stays on this machine, so
    * that the server keeps values, tables and pictures from remote models,
-   * and with `zero_data_retention: false` when the analyst turned it off.
+   * with `zero_data_retention: false` when the analyst turned it off, and
+   * with `others_present` while other people have the notebook open.
    */
   private _policy(body: unknown): unknown {
     const withSpec = this._retention(this._withSpec(body));
-    return this._options.keepDataLocal?.() &&
-      withSpec &&
-      typeof withSpec === 'object' &&
-      !Array.isArray(withSpec)
-      ? { ...withSpec, keep_data_local: true }
-      : withSpec;
+    if (!withSpec || typeof withSpec !== 'object' || Array.isArray(withSpec)) {
+      return withSpec;
+    }
+    const flags: Record<string, boolean> = {};
+    if (this._options.keepDataLocal?.()) {
+      flags.keep_data_local = true;
+    }
+    if (this._options.othersPresent?.()) {
+      flags.others_present = true;
+    }
+    return Object.keys(flags).length ? { ...withSpec, ...flags } : withSpec;
   }
 
   /**
@@ -1083,6 +1174,8 @@ export namespace Api {
      * requests say so.
      */
     allowSafetyRetention?: () => boolean;
+    /** Whether other people have the notebook open, in jupyter-collaboration: the ChatGPT plan then does not answer. */
+    othersPresent?: () => boolean;
     /** The local models that the settings add: customLocalModels. */
     customModels?: () => ICustomLocalModel[];
     /** Called once for each call that reached a model, with what it cost. */

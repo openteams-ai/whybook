@@ -146,6 +146,10 @@ describe('Api, with the data kept on this machine', () => {
     'openRouterCode',
     'huggingFaceSignIn',
     'huggingFacePoll',
+    'chatGPTSignIn',
+    'chatGPTPoll',
+    'chatGPTPaste',
+    'chatGPTChoices',
     'saveKey',
     'signOut'
   ];
@@ -208,6 +212,18 @@ describe('Api, with the data kept on this machine', () => {
       Object.keys(sent).filter(route => 'keep_data_local' in sent[route])
     ).toEqual([]);
     expect(sent.solve).toEqual({ question: { text: 'q' } });
+  });
+
+  it('says in the body of every request that can reach a model that other people have the notebook open', async () => {
+    const api = new Api(server, { othersPresent: () => true });
+    for (const [, call] of REACH_A_MODEL) {
+      await call(api);
+    }
+    const sent = bodies();
+    expect(Object.keys(sent)).toHaveLength(REACH_A_MODEL.length);
+    expect(
+      Object.keys(sent).filter(route => sent[route].others_present !== true)
+    ).toEqual([]);
   });
 
   it("asks for a server's models with a POST that holds nothing of the notebook", async () => {

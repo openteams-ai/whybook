@@ -4450,6 +4450,35 @@ button.jp-Epi-textoutput:hover,
   gap: 6px;
 }
 
+/* The saved ChatGPT account that Continue with ChatGPT signs in with. */
+.jp-Epi-chatgpt-account {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--jp-ui-font-size0);
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-Epi-chatgpt-account .jp-HTMLSelect {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* "You're using your ChatGPT plan", once after the first sign-in. */
+.jp-Epi-chatgpt-welcome {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  font-size: var(--jp-ui-font-size1);
+  background: var(--jp-layout-color2);
+  border-radius: var(--jp-border-radius);
+}
+
+.jp-Epi-chatgpt-welcome .jp-Button {
+  align-self: flex-start;
+}
+
 /* A field locked while the server checks the key typed in it. */
 .jp-Epi-keyform input.jp-mod-styled:read-only,
 .jp-Epi-ownserver input.jp-mod-styled:read-only {

@@ -1,4 +1,5 @@
 import {
+  CHATGPT_POLL,
   filterExample,
   filterModels,
   messageOf,
@@ -190,6 +191,97 @@ describe('SignIns', () => {
     await failing.startOpenRouter(() => tab as unknown as Window);
     expect(tab.close).toHaveBeenCalled();
     expect(failing.error).toBe('the server is down');
+  });
+
+  it('opens chatgpt.com before the server answers, and waits until the server keeps the tokens', async () => {
+    const tab = { opener: {} as any, location: { href: '' }, close: jest.fn() };
+    const accounts: (string | null)[] = [];
+    const answers: any[] = [{ status: 'pending' }, { status: 'done' }];
+    const done: string[] = [];
+    const signIns = new SignIns(
+      {
+        chatGPTSignIn: async (account: string | null) => {
+          accounts.push(account);
+          return {
+            state: 's3',
+            url: 'https://auth.openai.com/api/accounts/authorize?state=s3',
+            redirect_uri: 'http://127.0.0.1:1455/auth/callback'
+          };
+        },
+        chatGPTPoll: async () => answers.shift()
+      } as any,
+      provider => done.push(provider)
+    );
+    const opened = jest.fn(() => tab as unknown as Window);
+    await signIns.startChatGPT('oaiapp_1', opened);
+    expect(accounts).toEqual(['oaiapp_1']);
+    expect(tab.location.href).toBe(
+      'https://auth.openai.com/api/accounts/authorize?state=s3'
+    );
+    expect(tab.opener).toBeNull();
+    expect(signIns.chatGPT).toEqual({
+      state: 's3',
+      redirectUri: 'http://127.0.0.1:1455/auth/callback'
+    });
+    jest.advanceTimersByTime(CHATGPT_POLL);
+    await flush();
+    expect(done).toEqual([]);
+    jest.advanceTimersByTime(CHATGPT_POLL);
+    await flush();
+    expect(done).toEqual(['chatgpt']);
+    expect(signIns.chatGPT).toBeNull();
+    expect(signIns.signedIn).toBe('chatgpt');
+  });
+
+  it('says why a sign-in with ChatGPT failed, and keeps no flow', async () => {
+    const signIns = new SignIns(
+      {
+        chatGPTSignIn: async () => ({
+          state: 's4',
+          url: 'https://auth.openai.com/api/accounts/authorize',
+          redirect_uri: 'http://127.0.0.1:1455/auth/callback'
+        }),
+        chatGPTPoll: async () => ({
+          status: 'error',
+          message: 'The sign-in was cancelled on chatgpt.com.'
+        })
+      } as any,
+      () => undefined
+    );
+    await signIns.startChatGPT(null, () => null);
+    jest.advanceTimersByTime(CHATGPT_POLL);
+    await flush();
+    expect(signIns.chatGPT).toBeNull();
+    expect(signIns.error).toBe('The sign-in was cancelled on chatgpt.com.');
+  });
+
+  it('takes the address that the tab ended at where the browser cannot reach the server', async () => {
+    const pasted: string[][] = [];
+    const done: string[] = [];
+    const signIns = new SignIns(
+      {
+        chatGPTSignIn: async () => ({
+          state: 's5',
+          url: 'https://auth.openai.com/api/accounts/authorize',
+          redirect_uri: 'http://127.0.0.1:1455/auth/callback'
+        }),
+        chatGPTPoll: async () => ({ status: 'pending' }),
+        chatGPTPaste: async (s: string, address: string) => {
+          pasted.push([s, address]);
+          return state(false);
+        }
+      } as any,
+      provider => done.push(provider)
+    );
+    await signIns.startChatGPT(null, () => null);
+    await signIns.pasteChatGPTAddress(
+      'http://127.0.0.1:1455/auth/callback?code=c&state=s5'
+    );
+    expect(pasted).toEqual([
+      ['s5', 'http://127.0.0.1:1455/auth/callback?code=c&state=s5']
+    ]);
+    expect(done).toEqual(['chatgpt']);
+    expect(signIns.chatGPT).toBeNull();
   });
 });
 

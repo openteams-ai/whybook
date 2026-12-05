@@ -174,6 +174,7 @@ const PROVIDER_NAMES: Record<string, string> = {
   'claude-code': 'the Claude Code login',
   openrouter: 'OpenRouter',
   huggingface: 'Hugging Face',
+  chatgpt: 'ChatGPT',
   anthropic: 'Anthropic',
   openai: 'OpenAI',
   google: 'Google Gemini',

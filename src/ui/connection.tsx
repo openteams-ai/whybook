@@ -94,6 +94,10 @@ const SAVE_ANYWAY =
 const SAVE_UNCHECKED =
   'Save the key without a check. It is marked as not checked until an answer uses it.';
 
+/** What the docs say goes to OpenAI with the ChatGPT plan, the note before the first sign-in links it. */
+const CHATGPT_DOCS =
+  'https://github.com/openteams-ai/whybook/blob/main/docs/security.md#your-chatgpt-plan';
+
 /** The companies whose models come with an API key, in the order of the panel, and what each serves. */
 const COMPANIES: [string, string][] = [
   ['anthropic', 'Claude models'],
@@ -479,6 +483,14 @@ export function ConnectionSection(props: {
           Runs on this machine: it reads the data as the local models do.
         </div>
       )}
+      {readiness.provider === 'chatgpt' && state.chatgpt?.active && (
+        <ChatGPTUse
+          model={model}
+          plan={state.chatgpt}
+          active={state.chatgpt.active}
+          onState={setState}
+        />
+      )}
       {open && (
         <div className="jp-Epi-connection-choose">
           {!state.models_installed && (
@@ -661,6 +673,19 @@ export function ConnectionSection(props: {
                 </div>
               )}
               {keyForm(huggingFace)}
+              <ChatGPTSignIn
+                model={model}
+                state={state}
+                onState={setState}
+                onModels={() => setPick({ provider: 'chatgpt' })}
+                onSignedOut={() => {
+                  refocus(() => rowButton('chatgpt'));
+                  if (pick?.provider === 'chatgpt') {
+                    setPick(null);
+                  }
+                }}
+                picker={pickerFor('chatgpt')}
+              />
               {signIns.error && (
                 <div className="jp-Epi-aipanel-note jp-mod-warning">
                   {signIns.error}
@@ -758,6 +783,248 @@ export function ConnectionSection(props: {
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * Sign in with ChatGPT: its row, the account to continue with, what goes to
+ * OpenAI before the first sign-in, the sign-in in progress with the
+ * address to paste where the callback does not reach the server, and
+ * "You're using your ChatGPT plan" once after the first sign-in. Only the
+ * Jupyter users who signed in with the account use its plan: another
+ * browser gets Continue with ChatGPT in place of Models.
+ */
+function ChatGPTSignIn(props: {
+  model: EpiModel;
+  state: IConnectionState;
+  onState: (state: IConnectionState) => void;
+  onModels: () => void;
+  onSignedOut: () => void;
+  picker: React.ReactNode;
+}): JSX.Element | null {
+  const { model, state } = props;
+  const { api, signIns } = model;
+  const [account, setAccount] = React.useState<string | null>(null);
+  // OpenAI did not confirm the end of the session at the last sign-out.
+  const [unconfirmed, setUnconfirmed] = React.useState(false);
+  const plan = state.chatgpt;
+  const row = providerOf(state, 'chatgpt');
+  if (!plan || !row) {
+    return null;
+  }
+  const active = row.signed_in ? plan.active : null;
+  const chosen =
+    account ?? (plan.accounts.length ? plan.accounts[0].id : 'new');
+  const start = (id: string | null) => {
+    setUnconfirmed(false);
+    void signIns.startChatGPT(id);
+  };
+  const signOut = () => {
+    props.onSignedOut();
+    void api.signOut('chatgpt').then(next => {
+      setUnconfirmed(next.revoked === false);
+      props.onState(next);
+    });
+  };
+  const note = !plan.offered
+    ? (plan.why_not ?? '')
+    : !active
+      ? 'GPT models with your ChatGPT Plus or Pro plan, without an API key'
+      : row.refused
+        ? `OpenAI refused the sign-in of ${active.label}: continue with ChatGPT again`
+        : `Signed in as ${active.label}: using your ChatGPT plan`;
+  const ready = !!active && !row.refused;
+  return (
+    <>
+      <ProviderRow
+        provider="chatgpt"
+        label="ChatGPT"
+        note={note}
+        wrong={!!active && !!row.refused}
+      >
+        {plan.offered &&
+          (active ? (
+            <>
+              {ready ? (
+                <Button small minimal onClick={props.onModels}>
+                  Models
+                </Button>
+              ) : (
+                <Button small minimal onClick={() => start(active.id)}>
+                  Continue with ChatGPT
+                </Button>
+              )}
+              <Button small minimal onClick={signOut}>
+                Sign out
+              </Button>
+            </>
+          ) : (
+            <Button
+              small
+              minimal
+              disabled={!row.installed}
+              onClick={() => start(chosen)}
+            >
+              Continue with ChatGPT
+            </Button>
+          ))}
+      </ProviderRow>
+      {props.picker}
+      {plan.offered && !active && !signIns.chatGPT && (
+        <>
+          {plan.accounts.length > 0 && (
+            <label className="jp-Epi-chatgpt-account">
+              Account
+              <HTMLSelect
+                value={chosen}
+                onChange={event => setAccount(event.currentTarget.value)}
+              >
+                {plan.accounts.map(saved => (
+                  <option key={saved.id} value={saved.id}>
+                    {saved.label}
+                  </option>
+                ))}
+                <option value="new">Another ChatGPT account</option>
+              </HTMLSelect>
+            </label>
+          )}
+          <div className="jp-Epi-connection-note jp-Epi-devicecode">
+            With your ChatGPT plan, Whybook sends OpenAI the prompts of the
+            tasks set to the remote model: the code of the cells, and what each
+            task needs, as &quot;Keep data on this machine&quot; allows.{' '}
+            <a href={CHATGPT_DOCS} target="_blank" rel="noopener noreferrer">
+              What goes to OpenAI
+            </a>
+          </div>
+        </>
+      )}
+      {unconfirmed && (
+        <div className="jp-Epi-aipanel-note jp-Epi-devicecode">
+          Signed out here, but OpenAI did not confirm the end of the session:
+          disconnect Whybook in your{' '}
+          <a href={plan.usage} target="_blank" rel="noopener noreferrer">
+            ChatGPT settings
+          </a>
+          .
+        </div>
+      )}
+      {signIns.chatGPT && (
+        <>
+          <div className="jp-Epi-connection-note" role="status">
+            Approve Whybook on chatgpt.com, in the new tab: this panel notices
+            when you are back.
+          </div>
+          <PasteAddress model={model} />
+        </>
+      )}
+      {ready && !plan.welcomed && (
+        <div className="jp-Epi-chatgpt-welcome jp-Epi-devicecode" role="status">
+          <strong>You&apos;re using your ChatGPT plan</strong>
+          <span>
+            The tasks set to the remote model now use the usage included in your
+            ChatGPT plan. Review and manage it in{' '}
+            <a href={plan.usage} target="_blank" rel="noopener noreferrer">
+              ChatGPT settings
+            </a>
+            .
+          </span>
+          <Button
+            small
+            onClick={() =>
+              void api.chatGPTChoices({ welcomed: true }).then(props.onState)
+            }
+          >
+            Got it
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * Under the connected model, while the ChatGPT plan answers: "Using
+ * ChatGPT plan" with Manage usage, the pause while other people have the
+ * notebook open, and whether the tasks asked in the background, such as
+ * labels and titles, may use it too.
+ */
+function ChatGPTUse(props: {
+  model: EpiModel;
+  plan: NonNullable<IConnectionState['chatgpt']>;
+  active: NonNullable<NonNullable<IConnectionState['chatgpt']>['active']>;
+  onState: (state: IConnectionState) => void;
+}): JSX.Element {
+  const { plan, active } = props;
+  const [error, setError] = React.useState<string | null>(null);
+  useSignal(props.model.othersChanged);
+  const others = props.model.othersInNotebook;
+  return (
+    <>
+      <div className="jp-Epi-connection-note jp-Epi-devicecode">
+        Using ChatGPT plan ·{' '}
+        <a href={plan.usage} target="_blank" rel="noopener noreferrer">
+          Manage usage
+        </a>
+      </div>
+      {others.length > 0 && (
+        <div className="jp-Epi-aipanel-note jp-mod-warning" role="status">
+          Paused in this notebook while {others.join(', ')}{' '}
+          {others.length > 1 ? 'have' : 'has'} it open: your ChatGPT plan serves
+          only you.
+        </div>
+      )}
+      <label className="jp-Epi-ownserver-local">
+        <input
+          type="checkbox"
+          checked={active.background}
+          onChange={event => {
+            setError(null);
+            props.model.api
+              .chatGPTChoices({ background: event.currentTarget.checked })
+              .then(props.onState)
+              .catch(reason => setError(messageOf(reason)));
+          }}
+        />
+        Also in the background: labels of tables and data frames, titles of
+        cells, and defaults of library functions
+      </label>
+      {error && (
+        <div className="jp-Epi-aipanel-note jp-mod-warning">{error}</div>
+      )}
+    </>
+  );
+}
+
+/** The address that the tab ended at after the sign-in with ChatGPT, where the browser cannot reach the server's 127.0.0.1. */
+function PasteAddress(props: { model: EpiModel }): JSX.Element {
+  const [address, setAddress] = React.useState('');
+  const flow = props.model.signIns.chatGPT;
+  const origin = flow ? flow.redirectUri.replace(/\/auth\/callback$/, '') : '';
+  return (
+    <form
+      className="jp-Epi-pastecode"
+      onSubmit={event => {
+        event.preventDefault();
+        void props.model.signIns.pasteChatGPTAddress(address.trim());
+      }}
+    >
+      <label htmlFor="jp-Epi-chatgpt-address">
+        If the tab ends at {origin} and the page does not load, the browser runs
+        on another machine than the Jupyter server: paste the address of that
+        tab
+      </label>
+      <input
+        id="jp-Epi-chatgpt-address"
+        className="jp-mod-styled"
+        value={address}
+        autoComplete="off"
+        placeholder={`${origin}/auth/callback?code=…`}
+        onChange={event => setAddress(event.currentTarget.value)}
+      />
+      <Button small type="submit" disabled={!address.trim()}>
+        Sign in
+      </Button>
+    </form>
   );
 }
 

@@ -14,6 +14,10 @@ import type {
 export const OPENROUTER_WAIT = 10 * 60 * 1000;
 /** How often the view asks the server whether OpenRouter sent the browser back. */
 export const OPENROUTER_POLL = 2000;
+/** How long a sign-in with ChatGPT may wait for the browser: the server's listener stops after 10 minutes. */
+export const CHATGPT_WAIT = 10 * 60 * 1000;
+/** How often the view asks the server how a sign-in with ChatGPT stands. */
+export const CHATGPT_POLL = 2000;
 
 /** The calls of the API that the sign-ins make. */
 export type SignInApi = Pick<
@@ -23,13 +27,18 @@ export type SignInApi = Pick<
   | 'huggingFacePoll'
   | 'openRouterSignIn'
   | 'openRouterCode'
+  | 'chatGPTSignIn'
+  | 'chatGPTPoll'
+  | 'chatGPTPaste'
 >;
 
 /**
  * The sign-ins in progress, for the AI models panel: a Hugging Face device
- * code, and a sign-in with OpenRouter that waits for the browser or for a
- * pasted code. They go on while the panel is closed, since the analyst
- * leaves it to approve on huggingface.co or on openrouter.ai.
+ * code, a sign-in with OpenRouter that waits for the browser or for a
+ * pasted code, and Sign in with ChatGPT, which waits for the browser to
+ * reach the server's callback or for the address it ended at. They go on
+ * while the panel is closed, since the analyst leaves it to approve on
+ * huggingface.co, openrouter.ai or chatgpt.com.
  */
 export class SignIns {
   constructor(
@@ -47,6 +56,8 @@ export class SignIns {
   huggingFace: IDeviceSignIn | null = null;
   /** A sign-in with OpenRouter in progress: 'code' when the analyst pastes the code that OpenRouter shows. */
   openRouter: { state: string; mode: 'callback' | 'code' } | null = null;
+  /** A sign-in with ChatGPT in progress, with the callback on 127.0.0.1 that the browser comes back to. */
+  chatGPT: { state: string; redirectUri: string } | null = null;
   /** Why the last sign-in failed, in words for the panel. */
   error: string | null = null;
   /** The provider signed in last, whose models the panel offers next. */
@@ -98,6 +109,53 @@ export class SignIns {
     }
   }
 
+  /**
+   * Open chatgpt.com in a new tab, and wait for the server to keep the
+   * tokens. The tab opens before the server answers, while the click still
+   * lets it open. `account` is a saved account's id, 'new' for another
+   * account, or null for the one used last.
+   */
+  async startChatGPT(
+    account: string | null = null,
+    open: () => Window | null = () => window.open('', '_blank')
+  ): Promise<void> {
+    this._stopChatGPT();
+    this.error = null;
+    const tab = open();
+    let started: Awaited<ReturnType<SignInApi['chatGPTSignIn']>>;
+    try {
+      started = await this._api.chatGPTSignIn(account);
+    } catch (error) {
+      tab?.close();
+      this.error = messageOf(error);
+      this._changed.emit();
+      return;
+    }
+    if (tab) {
+      // chatgpt.com gets no handle on this page.
+      tab.opener = null;
+      tab.location.href = started.url;
+    }
+    this.chatGPT = { state: started.state, redirectUri: started.redirect_uri };
+    this._changed.emit();
+    this._waitForChatGPT(Date.now() + CHATGPT_WAIT);
+  }
+
+  /** The address that the tab ended at, pasted by an analyst whose browser cannot reach the server's 127.0.0.1. */
+  async pasteChatGPTAddress(address: string): Promise<void> {
+    if (!this.chatGPT) {
+      return;
+    }
+    try {
+      await this._api.chatGPTPaste(this.chatGPT.state, address);
+    } catch (error) {
+      this.error = messageOf(error);
+      this._changed.emit();
+      return;
+    }
+    this._finish('chatgpt');
+  }
+
   /** The code that OpenRouter showed, pasted by the analyst. */
   async pasteOpenRouterCode(code: string): Promise<void> {
     if (!this.openRouter) {
@@ -116,6 +174,7 @@ export class SignIns {
   cancel(): void {
     this._stopHuggingFace();
     this._stopOpenRouter();
+    this._stopChatGPT();
     this.error = null;
     this._changed.emit();
   }
@@ -123,6 +182,7 @@ export class SignIns {
   dispose(): void {
     this._stopHuggingFace();
     this._stopOpenRouter();
+    this._stopChatGPT();
   }
 
   private _pollHuggingFace(seconds: number): void {
@@ -180,8 +240,47 @@ export class SignIns {
     }, OPENROUTER_POLL);
   }
 
+  private _waitForChatGPT(deadline: number): void {
+    this._chatGPTTimer = window.setTimeout(async () => {
+      const flow = this.chatGPT;
+      if (!flow) {
+        return;
+      }
+      try {
+        const polled = await this._api.chatGPTPoll(flow.state);
+        if (this.chatGPT !== flow) {
+          return;
+        }
+        if (polled.status === 'done') {
+          this._finish('chatgpt');
+          return;
+        }
+        if (polled.status !== 'pending') {
+          this.chatGPT = null;
+          this.error =
+            polled.status === 'expired'
+              ? 'The sign-in with ChatGPT expired: sign in again.'
+              : (polled.message ?? 'The sign-in with ChatGPT failed.');
+          this._changed.emit();
+          return;
+        }
+      } catch {
+        // The server may restart; ask again.
+      }
+      if (Date.now() > deadline) {
+        this.chatGPT = null;
+        this.error =
+          'The browser did not come back from chatgpt.com: sign in again.';
+        this._changed.emit();
+        return;
+      }
+      this._waitForChatGPT(deadline);
+    }, CHATGPT_POLL);
+  }
+
   private _finish(provider: string): void {
     this._stopOpenRouter();
+    this._stopChatGPT();
     this.signedIn = provider;
     this.error = null;
     this._changed.emit();
@@ -198,9 +297,15 @@ export class SignIns {
     this.openRouter = null;
   }
 
+  private _stopChatGPT(): void {
+    window.clearTimeout(this._chatGPTTimer);
+    this.chatGPT = null;
+  }
+
   private _changed = new Signal<this, void>(this);
   private _huggingFaceTimer: number | undefined;
   private _openRouterTimer: number | undefined;
+  private _chatGPTTimer: number | undefined;
 }
 
 /** A provider of the state, by id. */

@@ -69,6 +69,7 @@ import {
   withDataPolicy
 } from './models';
 import { modelGate } from './gate';
+import { othersIn } from './presence';
 import { barFilter, barTest, barsText, identifier } from './bars';
 import type {
   IDecisionValues,
@@ -967,6 +968,7 @@ export class EpiModel implements IDisposable {
       keepDataLocal: () => this.keepDataLocal,
       zeroDataRetention: () => this.zeroDataRetention,
       allowSafetyRetention: () => this.allowSafetyRetention,
+      othersPresent: () => this._others.length > 0,
       customModels: () => this.settings.customLocalModels,
       // Every call of this view that reached a model: its cost is kept.
       onCall: call => this._onModelCall(call),
@@ -986,6 +988,8 @@ export class EpiModel implements IDisposable {
     this._user?.userChanged.connect(this._emit, this);
     // A finished sign-in changes what the tasks can run.
     this.signIns = new SignIns(this.api, () => this.refreshStatus());
+    this.notebook?.sharedModel?.awareness?.on('change', this._onAwareness);
+    this._onAwareness();
     this.bridge = new KernelBridge(this.context.sessionContext);
     this.plotHooks = new PlotHooks(this.bridge, this.context.sessionContext);
     this.jobs = new JobManager({
@@ -1767,6 +1771,16 @@ export class EpiModel implements IDisposable {
    */
   get revision(): number {
     return this._revision;
+  }
+
+  /** The other people who have the notebook open, in jupyter-collaboration: none without it. */
+  get othersInNotebook(): readonly string[] {
+    return this._others;
+  }
+
+  /** Emitted when someone else opens or closes the notebook. */
+  get othersChanged(): ISignal<this, readonly string[]> {
+    return this._othersChanged;
   }
 
   /** Asks the current view to bring a cell into sight and flash it. */
@@ -6178,6 +6192,7 @@ export class EpiModel implements IDisposable {
     this.tableNotes.dispose();
     this.cellTitles.dispose();
     this.signIns.dispose();
+    this.notebook?.sharedModel?.awareness?.off('change', this._onAwareness);
     if (!this._agentAborts.size) {
       this._release();
     } else if (this._notebookGone()) {
@@ -10122,6 +10137,16 @@ export class EpiModel implements IDisposable {
   private _nextFound = 0;
   private _changed = new Signal<this, void>(this);
   private _cellShown = new Signal<this, string>(this);
+  private _others: readonly string[] = [];
+  private _othersChanged = new Signal<this, readonly string[]>(this);
+  private _onAwareness = (): void => {
+    const awareness = this.notebook?.sharedModel?.awareness;
+    const others = awareness ? othersIn(awareness) : [];
+    if (others.join('\n') !== this._others.join('\n')) {
+      this._others = others;
+      this._othersChanged.emit(others);
+    }
+  };
   private _litType: QuestionType | null = null;
   private _litTypeChanged = new Signal<this, QuestionType | null>(this);
   private _fileOpenRequested = new Signal<this, string>(this);
