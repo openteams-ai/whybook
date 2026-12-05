@@ -73,11 +73,21 @@ OpenAI's pages do not say whether the prompts of these calls train its models or
 
 The plan serves only you. With jupyter-collaboration, Whybook pauses the plan in a notebook while other people have it open, and the AI models panel names them. Anyone with the server's token or password can use your plan, so sign out before you share the server.
 
-Whybook asks some tasks without a request from you: the labels of tables and data frames, the titles of cells, and the defaults of library functions. On the plan, the remote model does these tasks only after you tick "Also in the background" under the connected model. A local model set for such a task still does it.
+Whybook asks these tasks without a request from you:
+
+- The labels of tables and data frames.
+- The titles of cells.
+- The defaults of library functions.
+
+On the plan, the remote model does these tasks only after you tick "Also in the background" under the connected model. A local model set for such a task still does it.
 
 The calls count toward the plan's usage limits and have no price per token. The panel shows "Using ChatGPT plan" in place of a cost, and "Manage usage" opens the limits of your plan on chatgpt.com. An agent's run on the plan has no cost cap: `agent_max_cells` and `agent_max_turns` still stop it.
 
-The tokens are in `keys.json`. The registration of each account (the client ID that OpenAI issued to Whybook, the account's ID and email address, and the last ID token) is in `chatgpt.json` in the same folder, which only the user can read too.
+The tokens are in `keys.json`. `chatgpt.json`, in the same folder, holds the registration of each account, and only the user can read it too:
+
+- The client ID that OpenAI issued to Whybook.
+- The account's ID and email address.
+- The last ID token.
 
 "Sign out" ends the session at OpenAI and deletes the tokens and the ID token. When OpenAI does not confirm the end of the session, the panel says so, and the tokens are deleted all the same. The registration stays, so that the next sign-in with the account does not register Whybook again.
 

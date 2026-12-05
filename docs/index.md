@@ -29,7 +29,15 @@ jupyter lab pain_diary/pain_diary_cohort.ipynb
 
 ## Connect a model
 
-The item of the status bar that starts with "AI:" opens the AI models panel. Connect a model there: OpenRouter after a sign-in, your ChatGPT plan after a sign-in with ChatGPT, a Hugging Face access token, an API key of Anthropic, OpenAI, Google or Mistral AI, or a model server on this machine, such as Ollama. When the first notebook opens, the screen "Three ways to use models" asks how the models may read the data, and [Security and privacy](security.md) describes each way.
+The item of the status bar that starts with "AI:" opens the AI models panel. Connect a model there in one of these ways:
+
+- OpenRouter, after a sign-in.
+- Your ChatGPT plan, after a sign-in with ChatGPT.
+- A Hugging Face access token.
+- An API key of Anthropic, OpenAI, Google or Mistral AI.
+- A model server on this machine, such as Ollama.
+
+When the first notebook opens, the screen "Three ways to use models" asks how the models may read the data, and [Security and privacy](security.md) describes each way.
 
 ## Settings
 
