@@ -8,6 +8,7 @@ import { Sanitizer } from '@jupyterlab/apputils';
 import type { IRenderMime } from '@jupyterlab/rendermime';
 import { RenderMimeRegistry } from '@jupyterlab/rendermime';
 import { standardRendererFactories } from '@jupyterlab/rendermime';
+import { ContentsManager } from '@jupyterlab/services';
 
 import { NoteCard } from '../ui/bench';
 import { benchModel } from './fakes/bench-fake';
@@ -90,12 +91,11 @@ describe('A markdown cell on the bench and in the Code view', () => {
       }
     };
     // The notebook's own folder, as the view's registry resolves it.
+    const contents = new ContentsManager();
+    contents.getDownloadUrl = async (path: string) => `/files/${path}`;
     const resolver = new RenderMimeRegistry.UrlResolver({
       path: 'study/pain.ipynb',
-      contents: {
-        getDownloadUrl: async (path: string) => `/files/${path}`,
-        driveName: () => ''
-      } as any
+      contents
     });
     const { view, model } = await drawn(
       [

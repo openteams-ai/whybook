@@ -433,7 +433,7 @@ test('shows the Whybook view again after a reload, with no second tab of the not
   expect(await views()).toEqual(['whybook']);
   expect(await notebookInFront()).toBe(false);
   // With the notebook view open beside the Whybook view, both come back,
-  // once each.
+  // once each, and the Whybook view stays in front.
   await page.evaluate(() =>
     (window as any).jupyterapp.commands
       .execute('whybook:open-notebook')
@@ -460,9 +460,11 @@ test('shows the Whybook view again after a reload, with no second tab of the not
   await expect(page.locator('.jp-Epi-bench')).toBeVisible();
   await holds(
     async () =>
-      JSON.stringify((await views()).sort()) === '["notebook","whybook"]'
+      JSON.stringify((await views()).sort()) === '["notebook","whybook"]' &&
+      (await notebookInFront()) === false
   );
   expect((await views()).sort()).toEqual(['notebook', 'whybook']);
+  expect(await notebookInFront()).toBe(false);
 });
 
 test('moves and deletes cells from their menu, and moves them by the prompt in the Code view', async ({

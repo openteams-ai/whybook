@@ -44,7 +44,7 @@ The data in the screenshots is synthetic: the demo cohort of `examples/pain_diar
 
 ## Install
 
-Whybook needs Python 3.11 or later, and JupyterLab 4.6.6 or a later 4.x release.
+Whybook needs Python 3.11 or later, and JupyterLab 4.6.7 or a later 4.x release.
 
 ```bash
 pip install "whybook[kernel,demo,models]"

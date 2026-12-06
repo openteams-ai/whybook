@@ -8,6 +8,7 @@
 
 ### Changed
 
+- Whybook needs JupyterLab 4.6.7 or later. That release fixes 12 high-severity security advisories.
 - OpenRouter now lists OpenAI's own endpoints with Safety Retention, so "Allow Safety Retention (OpenRouter)" turned off skips them too. GPT-6 Luna, the default model of the questions, still answers, through Azure.
 
 ### Fixed

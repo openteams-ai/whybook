@@ -21,14 +21,12 @@ interface IExecuted {
  * tab of that file (jupyterlab-contrib/jupyterlab-unfold#70). JupyterLab
  * writes the path of the current document there, a Whybook view's too, so
  * each reload opens the notebook of the current Whybook view a second time,
- * in JupyterLab's notebook view, in front. On JupyterLab 4.6 the URL's route
- * then shows a notebook view of the file again, and 4.7 runs no route for a
- * file that the layout restored.
+ * in JupyterLab's notebook view, in front.
  *
  * This closes each tab of the file that opens after the restore without the
  * analyst asking for it, and shows the tab that the layout made current
  * again. Drop this when jupyterlab-unfold leaves the file of the URL to
- * JupyterLab and Whybook needs JupyterLab 4.7.
+ * JupyterLab.
  */
 export function closeReloadCopy(
   app: JupyterFrontEnd,
@@ -38,24 +36,21 @@ export function closeReloadCopy(
   if (!treePath) {
     return;
   }
-  // The layout restorer and the analyst open a tab of the file with a
-  // factory, and the URL's route of JupyterLab 4.6 with none.
+  // The layout restorer and the analyst open a tab of the file with a factory.
   let asked = 0;
-  const routes: Promise<unknown>[] = [];
-  let routed = (result: Promise<unknown>) => void routes.push(result);
   const watch = (_: unknown, executed: IExecuted) => {
-    if (executed.id !== 'docmanager:open' || executed.args.path !== treePath) {
+    if (
+      executed.id !== 'docmanager:open' ||
+      executed.args.path !== treePath ||
+      !executed.args.factory
+    ) {
       return;
     }
-    if (executed.args.factory) {
-      asked += 1;
-      const done = () => {
-        asked -= 1;
-      };
-      executed.result.then(done, done);
-    } else {
-      routed(executed.result);
-    }
+    asked += 1;
+    const done = () => {
+      asked -= 1;
+    };
+    executed.result.then(done, done);
   };
   // The registry's own type of its arguments is looser than this one.
   const signal = app.commands.commandExecuted as unknown as {
@@ -98,8 +93,6 @@ export function closeReloadCopy(
       };
       const current = app.shell.currentChanged;
       current?.connect(changed);
-      routed = result => void result.then(settle, () => undefined);
-      routes.forEach(routed);
       window.setTimeout(() => {
         signal.disconnect(watch);
         current?.disconnect(changed);
