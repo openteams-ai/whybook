@@ -1,0 +1,132 @@
+# Sandboxed Jupyter kernels
+
+[![Sandbox](https://github.com/openteams-ai/whybook/actions/workflows/sandbox.yml/badge.svg)](https://github.com/openteams-ai/whybook/actions/workflows/sandbox.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](../../LICENSE)
+
+Run any Jupyter kernel inside the operating system's own sandbox. Code in a notebook can read and write the notebook's folder, but it cannot read the rest of your home folder, reach the network, or see the Jupyter server's tokens.
+
+![A plain kernel and a sandboxed kernel run the same four cells side by side in JupyterLab. Both list the notebook's folder. Only the plain kernel lists the folders next to it, prints the SSH key from the home folder, and reaches example.com.](../../screenshots/sandbox-kernels.gif)
+
+A kernel provisioner starts the kernel's own command under bubblewrap on Linux or Seatbelt on macOS, so there is no container, virtual machine or image to set up. The kernel sees:
+
+- the notebook's folder and a cache folder, read-write;
+- its environment and the system, read-only;
+- an empty home folder and an empty `/tmp`.
+
+The kernel has no network access, so it listens on Unix sockets in a private folder, and the Jupyter server connects to it there.
+
+## Requirements
+
+- Linux with bubblewrap, or macOS.
+- Jupyter Server 2.13 or later.
+- On Windows, run JupyterLab in WSL2.
+
+On Ubuntu 24.04, an administrator has to allow bubblewrap to create user namespaces once. The kernel's error message gives the two ways to do it.
+
+## Usage
+
+Pick the kernel "Python 3 (sandboxed)".
+
+To sandbox another installed kernel, make a sandboxed copy of its kernelspec:
+
+```bash
+python -m whybook.sandbox xr
+```
+
+This adds "R 4.4.3 (xr, sandboxed)" next to "R 4.4.3 (xr)".
+
+To let a sandboxed kernel read a folder outside the notebook's folder, such as a shared data folder, pass the folder with `--read-only` when you make the copy:
+
+```bash
+python -m whybook.sandbox python3 --read-only ~/data
+```
+
+Repeat the option for each folder. The list of read-only folders is kept in `metadata.kernel_provisioner.config.read_only` stanza of the `kernel.json`; you can edit it there later.
+
+The sandbox skips the home folder itself, `/tmp` and any folder that holds Jupyter's runtime folder, even when they are listed, and logs a warning.
+
+## Limitations
+
+The kernel cannot:
+- install packages (e.g. `%pip install`), because the environment is read-only,
+- download data or call web APIs,
+- use a GPU.
+
+Apple has deprecated `sandbox-exec`, but macOS 26 still ships it.
+
+## Security
+
+bubblewrap and Seatbelt are battle-tested. They also confine:
+
+- every Flatpak app, on Linux;
+- Chromium's renderers, on macOS;
+- the commands of AI coding agents: OpenAI's Codex, and Anthropic's [sandbox-runtime](https://github.com/anthropics/sandbox-runtime), which Claude Code uses.
+
+Codex's Seatbelt profiles, and so the macOS profile here, follow Chromium's.
+
+### Secure does not mean impenetrable
+
+A vulnerability in the Linux or macOS kernel could let code escape this kind of sandbox. Alternatives are not bullet-proof either:
+
+- A vulnerability in the Linux kernel could let code escape a container on Linux.
+- A vulnerability in a hypervisor or its virtual devices could let code escape a virtual machine.
+
+For high-risk work, combine the layers: run JupyterLab with the sandboxed kernel inside a virtual machine, so that an escape needs a vulnerability in both. The sandbox works unchanged in a virtual machine, such as the GitHub Actions runners that test it.
+
+### Files from the sandbox are untrusted outside it
+
+Files that the sandboxed kernel writes in the notebook's folder are untrusted outside the sandbox. This includes scripts and notebooks that you later run with a plain kernel, and the virtual environment of another kernel, such as a `.venv` that a plain kernel uses: its code runs as soon as that kernel starts.
+
+## Future plans
+
+- An option to allow package installs, from a package index only.
+- An option to allow network access, to all hosts or to a list of hosts.
+- GPU access.
+- Native Windows support.
+- An indicator in JupyterLab that shows whether a kernel runs in a sandbox.
+- A standalone package: [jupyter-ai-contrib/team-compass#4](https://github.com/jupyter-ai-contrib/team-compass/issues/4).
+
+## Comparison
+
+Other tools that confine a local kernel:
+
+| Project | Sandbox | Kernels | Files the kernel can reach | Network access |
+|--|--|--|--|--|
+| This one | bubblewrap on Linux, Seatbelt on macOS | any kernelspec | the notebook's folder; its environment and the folders you list, read-only | none |
+| [ipybox](https://github.com/gradion-ai/ipybox) | sandbox-runtime: bubblewrap on Linux, Seatbelt on macOS | IPython | reads all files but `.env`; writes the working folder | domains on an allowlist |
+| [agora-workbench](https://github.com/microsoft/agora-workbench), isolated mode | a Linux network namespace | Workbench's own | all of the user's files | none |
+| [Gateway Provisioners](https://github.com/jupyter-server/gateway_provisioners) | a Docker container | any kernel in an image | the container's files | the container's network |
+| [JupyterLite](https://github.com/jupyterlite/jupyterlite) kernels | the browser | Pyodide and xeus kernels | the browser's storage | the browser's, under CORS |
+
+> Based on each project's documentation.
+
+<details>
+<summary>Earlier projects that confined Jupyter kernels</summary>
+
+This sandbox does not use their code.
+
+| Year | Project | Sandbox | Used for |
+|--|--|--|--|
+| 2011 | [SageMathCell](https://github.com/sagemath/sagecell) | a separate user account | running public Sage code |
+| 2017 | [Enterprise Gateway](https://github.com/jupyter-server/enterprise_gateway) | Docker, Kubernetes, YARN | remote kernels on clusters |
+| 2018 | [isolate-namespace](https://github.com/AaltoSciComp/isolate-namespace) | Linux namespaces | autograding with nbgrader |
+| 2019 | [jupyter-docker-kernel](https://github.com/AaltoSciComp/jupyter-docker-kernel) | Docker | autograding |
+| 2020 | [dockernel](https://github.com/MrMino/dockernel) | Docker | kernels from Docker images |
+| 2024 | [E2B Code Interpreter](https://github.com/e2b-dev/code-interpreter) | a Firecracker microVM, in E2B's cloud | AI apps |
+| 2025 | [Jupyter under firejail](https://bnikolic.co.uk/blog/python/firejail/2025/03/05/python-isolated.html) | firejail, around the whole server | an isolated Python project |
+| 2025 | [jupyter_mcp_stdio_guard](https://github.com/agentydragon/ducktape/tree/639663e7114134eac0119f2d115fa802fe021cb4/llm/mcp/jupyter_mcp_stdio_guard) | Seatbelt | a Jupyter MCP server |
+| 2025 | [ipybox](https://github.com/gradion-ai/ipybox) | sandbox-runtime | AI agents |
+| 2026 | [CellForge](https://github.com/Subbok/CellForge) | bubblewrap | a notebook app |
+| 2026 | [grasp-agents](https://github.com/grasp-technologies/grasp-agents) | Seatbelt, sandbox-runtime | AI agents |
+| 2026 | [Claudette](https://github.com/kleeorin/Claudette) | bubblewrap | Claude sessions and their kernels |
+| 2026 | [mote](https://github.com/bushihelmy-crypto/mote) | bubblewrap | AI agents |
+| 2026 | [Tenki Sandbox provisioner](https://github.com/fichie23/jupyter_client/pull/1) | a microVM | a provisioner example |
+| 2026 | [dsh-plugins](https://github.com/hy-sde/dsh-plugins) | bubblewrap, Landlock, Seatbelt | AI agents |
+
+</details>
+
+## Acknowledgments
+
+- OpenAI wrote the [Seatbelt profiles of Codex](https://github.com/openai/codex/tree/67a709665ac7b50311b93e32612c9a8281684787/codex-rs/sandboxing/src) that the macOS profile starts from, and the two rules at its end. The profiles are in `codex/` unchanged, with their Apache-2.0 licence and notice.
+- The developers of [bubblewrap](https://github.com/containers/bubblewrap), the sandbox of Flatpak, wrote the tool that confines the kernel on Linux.
+- Kevin Bates designed the [kernel provisioners](https://jupyter-client.readthedocs.io/en/latest/provisioning.html) of jupyter_client, through which the sandbox starts any kernel.
