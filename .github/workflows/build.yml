@@ -20,6 +20,9 @@ jobs:
 
     - name: Base Setup
       uses: jupyterlab/maintainer-tools/.github/actions/base-setup@v1
+      with:
+        # pipx 1.19.3 refuses the world-writable /opt/pipx of GitHub's Ubuntu runners
+        python_package_manager: "uv pip"
 
     - name: Install dependencies
       run: python -m pip install -U "jupyterlab>=4.0.0,<5"
@@ -269,6 +272,8 @@ jobs:
 
     - name: Base Setup
       uses: jupyterlab/maintainer-tools/.github/actions/base-setup@v1
+      with:
+        python_package_manager: "uv pip"
 
     - name: Download extension package
       uses: actions/download-artifact@v8
@@ -342,6 +347,8 @@ jobs:
 
     - name: Base Setup
       uses: jupyterlab/maintainer-tools/.github/actions/base-setup@v1
+      with:
+        python_package_manager: "uv pip"
 
     - name: Install jlpm
       run: python -m pip install -U "jupyterlab>=4.0.0,<5"
@@ -407,6 +414,8 @@ jobs:
 
     - name: Base Setup
       uses: jupyterlab/maintainer-tools/.github/actions/base-setup@v1
+      with:
+        python_package_manager: "uv pip"
 
     - name: Download extension package
       uses: actions/download-artifact@v8
@@ -460,6 +469,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jupyterlab/maintainer-tools/.github/actions/base-setup@v1
+        with:
+          python_package_manager: "uv pip"
       - uses: jupyterlab/maintainer-tools/.github/actions/check-links@v1
         with:
           # INFORMS answers 403 to scripts; its DOIs open in a browser.
