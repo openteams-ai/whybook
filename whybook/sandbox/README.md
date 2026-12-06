@@ -21,7 +21,22 @@ The kernel has no network access, so it listens on Unix sockets in a private fol
 - Jupyter Server 2.13 or later.
 - On Windows, run JupyterLab in WSL2.
 
-On Ubuntu 24.04, an administrator has to allow bubblewrap to create user namespaces once. The kernel's error message gives the two ways to do it.
+Older Ubuntu versions (24.04) require an administrator to enable Ubuntu's AppArmor profile for bubblewrap, once. Ubuntu 25.04 and later enable it by default.
+
+<details>
+<summary>How to enable the profile on Ubuntu 24.04</summary>
+
+Ubuntu 24.04 ships the profile disabled, in the `apparmor-profiles` package:
+
+```bash
+sudo apt install apparmor-profiles
+sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
+sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+```
+
+The profile denies capabilities to the programs that bubblewrap starts, so it keeps the protection of Ubuntu's [restriction on user namespaces](https://documentation.ubuntu.com/release-notes/24.04/). An unconfined profile for bubblewrap, or the sysctl `kernel.apparmor_restrict_unprivileged_userns=0`, lets any program [bypass that restriction](https://bugs.launchpad.net/ubuntu/+source/apparmor/+bug/2046844).
+
+</details>
 
 ## Usage
 
@@ -41,7 +56,7 @@ To let a sandboxed kernel read a folder outside the notebook's folder, such as a
 python -m whybook.sandbox python3 --read-only ~/data
 ```
 
-Repeat the option for each folder. The list of read-only folders is kept in `metadata.kernel_provisioner.config.read_only` stanza of the `kernel.json`; you can edit it there later.
+Repeat the option for each additional folder. The list of read-only folders is kept in `metadata.kernel_provisioner.config.read_only` stanza of the `kernel.json`; you can edit it there later.
 
 The sandbox skips the home folder itself, `/tmp` and any folder that holds Jupyter's runtime folder, even when they are listed, and logs a warning.
 
@@ -67,7 +82,7 @@ The deprecation covers the command and the functions of `<sandbox.h>`, while Sea
 
 ## Security
 
-bubblewrap and Seatbelt are battle-tested. They also confine:
+The sandbox systems used here, bubblewrap and Seatbelt, are battle-tested. They also confine:
 
 - every Flatpak app, on Linux;
 - Chromium's renderers, on macOS;
@@ -82,7 +97,7 @@ A vulnerability in the Linux or macOS kernel could let code escape this kind of 
 - A vulnerability in the Linux kernel could let code escape a container on Linux.
 - A vulnerability in a hypervisor or its virtual devices could let code escape a virtual machine.
 
-For high-risk work, combine the layers: run JupyterLab with the sandboxed kernel inside a virtual machine, so that an escape needs a vulnerability in both. The sandbox works unchanged in a virtual machine, such as the GitHub Actions runners that test it.
+For high-risk work, combine the layers: run JupyterLab with the sandboxed kernel inside a virtual machine, so that an escape needs a vulnerability in both.
 
 ### Files from the sandbox are untrusted outside it
 
