@@ -7,7 +7,7 @@ Run any Jupyter kernel inside the operating system's own sandbox. Code in a note
 
 ![A plain kernel and a sandboxed kernel run the same four cells side by side in JupyterLab. Both list the notebook's folder. Only the plain kernel lists the folders next to it, prints the SSH key from the home folder, and reaches example.com.](../../screenshots/sandbox-kernels.gif)
 
-A kernel provisioner starts the kernel's own command under bubblewrap on Linux or Seatbelt on macOS, so there is no container, virtual machine or image to set up. The kernel sees:
+A kernel provisioner starts the kernel's own command under bubblewrap on Linux or Seatbelt (through `sandbox-exec`) on macOS, so there is no container, virtual machine or image to set up. The kernel sees:
 
 - the notebook's folder and a cache folder, read-write;
 - its environment and the system, read-only;
@@ -47,12 +47,23 @@ The sandbox skips the home folder itself, `/tmp` and any folder that holds Jupyt
 
 ## Limitations
 
-The kernel cannot:
+The sandboxed kernel cannot yet:
 - install packages (e.g. `%pip install`), because the environment is read-only,
 - download data or call web APIs,
 - use a GPU.
 
-Apple has deprecated `sandbox-exec`, but macOS 26 still ships it.
+Each of these widens the attack surface that the sandbox has to protect, so they are planned as options, off by default: see [Future plans](#future-plans).
+
+On macOS, the sandbox depends on `sandbox-exec`, which Apple has deprecated. macOS 26 still ships it, and the Seatbelt sandbox under it also confines every App Store app and Chromium's renderers.
+
+<details>
+<summary>Why the App Sandbox does not replace it</summary>
+
+The [man page of `sandbox-exec`](https://keith.github.io/xcode-man-pages/sandbox-exec.1.html) recommends the App Sandbox instead. The App Sandbox confines an app that is signed with its entitlements, and fixes what the app can reach when the app is built. A kernel is any program of the user's environment, such as Python or R, and the folder that it needs changes with each notebook.
+
+The deprecation covers the command and the functions of `<sandbox.h>`, while Seatbelt itself stays in use. [apple/containerization#737](https://github.com/apple/containerization/issues/737) asks Apple for a timeline and a replacement, and Feedback `FB24765111` tracks the request.
+
+</details>
 
 ## Security
 
@@ -129,4 +140,4 @@ This sandbox does not use their code.
 
 - OpenAI wrote the [Seatbelt profiles of Codex](https://github.com/openai/codex/tree/67a709665ac7b50311b93e32612c9a8281684787/codex-rs/sandboxing/src) that the macOS profile starts from, and the two rules at its end. The profiles are in `codex/` unchanged, with their Apache-2.0 licence and notice.
 - The developers of [bubblewrap](https://github.com/containers/bubblewrap), the sandbox of Flatpak, wrote the tool that confines the kernel on Linux.
-- Kevin Bates designed the [kernel provisioners](https://jupyter-client.readthedocs.io/en/latest/provisioning.html) of jupyter_client, through which the sandbox starts any kernel.
+- Kevin Bates designed the [kernel provisioners](https://jupyter-client.readthedocs.io/en/latest/provisioning.html) of `jupyter-client`, through which the sandbox starts any kernel.
