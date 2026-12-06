@@ -9,6 +9,7 @@
 ### Changed
 
 - Whybook needs JupyterLab 4.6.7 or later. That release fixes 12 high-severity security advisories.
+- On Ubuntu 24.04, the error of the sandboxed kernel gives the commands that enable Ubuntu's own AppArmor profile for bubblewrap.
 - OpenRouter now lists OpenAI's own endpoints with Safety Retention, so "Allow Safety Retention (OpenRouter)" turned off skips them too. GPT-6 Luna, the default model of the questions, still answers, through Azure.
 
 ### Fixed

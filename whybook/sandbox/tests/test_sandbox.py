@@ -424,12 +424,18 @@ def test_ubuntus_restriction_says_what_to_set(folders, tmp_path, monkeypatch):
         manager.start_kernel(kernel_name=NAME, cwd=str(folders.notebook))
     message = str(raised.value)
     assert "as Ubuntu 24.04 does" in message
-    assert f"profile bwrap {fake} flags=(unconfined) {{ userns, }}" in message
-    assert "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0" in message
+    assert "sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/" in message
+    assert "sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict" in message
     assert "bubblewrap's error: bwrap: setting up uid map: Permission denied" in message
     assert "\n" not in message
     # The failed start leaves no private folder behind.
     assert private_folders(folders) == before
+
+
+def test_ubuntus_profile_points_at_the_systems_bubblewrap(monkeypatch):
+    monkeypatch.setattr(bwrap, "_sysctl", lambda name: {"kernel.apparmor_restrict_unprivileged_userns": "1"}.get(name))
+    message = bwrap.diagnose("bwrap: setting up uid map: Permission denied", "/opt/conda/bin/bwrap")
+    assert "the sandbox runs /opt/conda/bin/bwrap: set c.SandboxProvisioner.bwrap_path to /usr/bin/bwrap" in message
 
 
 def test_other_settings_that_stop_bubblewrap(monkeypatch):

@@ -39,6 +39,10 @@ SYSTEM = (Path("/usr"), Path("/etc"))
 OPTIONAL_SYSTEM = (Path("/nix/store"),)
 MERGED_USR = ("bin", "sbin", "lib", "lib32", "lib64", "libx32")
 
+# Ubuntu's profile for bubblewrap, which 24.04 ships disabled; it covers /usr/bin/bwrap only.
+UBUNTU_PROFILE = "/usr/share/apparmor/extra-profiles/bwrap-userns-restrict"
+UBUNTU_BWRAP = "/usr/bin/bwrap"
+
 INSTALL = (
     "sudo apt install bubblewrap on Debian and Ubuntu, sudo dnf install bubblewrap on Fedora, "
     "sudo pacman -S bubblewrap on Arch"
@@ -302,14 +306,17 @@ def diagnose(stderr: str, bwrap: str) -> str:
         )
     if denied and sysctl("kernel.apparmor_restrict_unprivileged_userns") == "1":
         real = os.path.realpath(bwrap)
-        return (
+        message = (
             "The sandboxed kernel cannot start: this system restricts unprivileged user namespaces with AppArmor "
             "(kernel.apparmor_restrict_unprivileged_userns = 1), as Ubuntu 24.04 does, so bubblewrap cannot set up "
-            "the sandbox. An administrator can allow bubblewrap once, with an AppArmor profile: "
-            f'echo "abi <abi/4.0>, profile bwrap {real} flags=(unconfined) {{ userns, }}" '
-            "| sudo tee /etc/apparmor.d/bwrap && sudo apparmor_parser -r /etc/apparmor.d/bwrap. "
-            "Or they can lift the restriction for every program: "
-            "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0. "
-            f"bubblewrap's error: {error}. {OTHER_KERNEL}"
+            "the sandbox. An administrator can enable Ubuntu's profile for bubblewrap, once: "
+            f"sudo apt install apparmor-profiles && sudo cp {UBUNTU_PROFILE} /etc/apparmor.d/ "
+            "&& sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict. "
         )
+        if real != UBUNTU_BWRAP:
+            message += (
+                f"The profile covers {UBUNTU_BWRAP}, while the sandbox runs {real}: "
+                f"set c.SandboxProvisioner.bwrap_path to {UBUNTU_BWRAP}. "
+            )
+        return message + f"bubblewrap's error: {error}. {OTHER_KERNEL}"
     return f"bubblewrap could not start the sandboxed kernel: {error}"
