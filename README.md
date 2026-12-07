@@ -28,7 +28,7 @@ Three videos show Whybook at work:
 ## What it does
 
 > [!NOTE]
-> Whybook's features, settings and notebook metadata can change without deprecation while it remains in the prototype phase.
+> Whybook's features, settings and notebook metadata can change without deprecation while it is in alpha.
 
 - **Ask by pointing at the data.** The analyst drags a variable, a column, a file, or a table of a SQLite file or of a database on a server onto a cell, or clicks the two in Click mode. Whybook then offers up to 12 ranked questions of five types (descriptive, data quality, association, causal and model check), each with a place in the notebook. Most of them run code from a template at once, with no model call.
 - **Every choice in plain sight.** After a cell runs, Whybook reads its code against the live kernel and shows each value that it finds the result depends on as a chip, such as `MIN_DAYS 14`, or `inner join ×2` for two merges that keep pandas' default. A constant defined in an imported file shows on the cell that uses it.

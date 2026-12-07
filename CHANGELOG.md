@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
 
 ### New
 
+- "Continue with ChatGPT" in the AI models panel connects OpenAI's models on your ChatGPT plan, with no API key. It is offered on a Jupyter server that you run yourself, and not on JupyterHub.
 - The Databases panel lists databases on a server, such as PostgreSQL, MySQL or SQL Server. Drag one of their tables onto a cell for its questions, as with a table of a SQLite file.
 - Administrators name these databases with `c.Whybook.databases`, each with the environment variable that holds its URL. The code that Whybook writes reads the URL from that variable, so the notebook holds no password.
 - Administrators can list the model servers that count as running in your network, with `c.Whybook.inside_servers`. Every other model server then counts as outside, such as a proxy that sends prompts on to a hosted model.

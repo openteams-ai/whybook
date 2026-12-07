@@ -10,7 +10,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE", "whybook/sandbox/codex/LICENSE", "whybook/sandbox/codex/NOTICE"]
 requires-python = ">=3.11"
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
     "Topic :: Scientific/Engineering :: Information Analysis",
     "Framework :: Jupyter",
