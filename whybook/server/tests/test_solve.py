@@ -93,6 +93,40 @@ def test_a_dragged_table_goes_to_the_model_with_its_columns_and_the_code_that_lo
     assert """pd.read_sql_query('SELECT * FROM "visits"', _db)""" in selected["load"]
 
 
+def test_a_table_of_a_database_on_a_server_goes_to_the_model_without_its_url(tmp_path, monkeypatch):
+    pytest.importorskip("sqlalchemy")
+    with closing(sqlite3.connect(tmp_path / "clinic.sqlite")) as db:
+        db.execute("CREATE TABLE visits (patient_id TEXT, crp REAL)")
+        db.commit()
+    monkeypatch.setenv("CLINIC_URL", f"sqlite:///{tmp_path / 'clinic.sqlite'}")
+    table = {"kind": "table", "name": "clinic::visits", "label": "visits", "connection": "clinic", "table": "visits"}
+    request = SolveRequest.from_json({"question": ADD, "placement": "new", "selection": {"source": table, "target": None}})
+    selected = json.loads(request.with_sources(None, {"clinic": "CLINIC_URL"}).prompt())["selected"][0]
+    assert (selected["database"], selected["table"]) == ("clinic", "visits")
+    assert [c["name"] for c in selected["columns"]] == ["patient_id", "crp"]
+    assert """pd.read_sql_query("SELECT * FROM visits", os.environ["CLINIC_URL"])""" in selected["load"]
+    assert str(tmp_path) not in json.dumps(selected)
+
+
+@pytest.mark.parametrize("case", ["data kept here", "R kernel"])
+def test_a_table_of_a_database_on_a_server_names_its_variable_where_the_model_gets_no_load_code(tmp_path, monkeypatch, case):
+    pytest.importorskip("sqlalchemy")
+    from whybook.server import privacy
+
+    with closing(sqlite3.connect(tmp_path / "clinic.sqlite")) as db:
+        db.execute("CREATE TABLE visits (patient_id TEXT, crp REAL)")
+        db.commit()
+    monkeypatch.setenv("CLINIC_URL", f"sqlite:///{tmp_path / 'clinic.sqlite'}")
+    table = {"kind": "table", "name": "clinic::visits", "label": "visits", "connection": "clinic", "table": "visits"}
+    body = {"question": ADD, "placement": "new", "selection": {"source": table, "target": None}, "language": "r" if case == "R kernel" else "python"}
+    request = SolveRequest.from_json(body)
+    if case == "data kept here":
+        request = privacy.local_request(request)
+    selected = json.loads(request.with_sources(None, {"clinic": "CLINIC_URL"}).prompt())["selected"][0]
+    assert "load" not in selected
+    assert (selected["database"], selected["url_variable"], selected["dialect"]) == ("clinic", "CLINIC_URL", "sqlite")
+
+
 def test_a_dragged_file_goes_to_the_model_with_its_header_and_the_code_that_reads_it(tmp_path):
     (tmp_path / "data").mkdir()
     (tmp_path / "data" / "visits.csv").write_text("patient_id,crp\nP1,1.0\n")

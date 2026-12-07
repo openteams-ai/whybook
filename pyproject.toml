@@ -61,6 +61,11 @@ models = [
 kernel = [
     "narwhals>=2",
 ]
+# Databases on a server, named in c.Whybook.databases, in the server's
+# environment and the kernel's, with the database's own driver.
+databases = [
+    "sqlalchemy>=2",
+]
 # What the pain diary demo notebook imports, in the kernel's environment.
 demo = [
     "numpy",
@@ -115,13 +120,19 @@ test = [
     "pytest",
     "pytest-asyncio",
     "pytest-cov",
-    "pytest-jupyter[server]>=0.6.0"
+    "pytest-jupyter[server]>=0.6.0",
+    # test_database_urls.py: SQLite through SQLAlchemy, and PostgreSQL where CI runs one.
+    "sqlalchemy>=2",
+    # No psycopg-binary wheels for Python 3.15 yet; the PostgreSQL tests skip there.
+    "psycopg[binary]>=3.1; python_version < '3.15'",
 ]
 
 [dependency-groups]
 # Imported by single galata tests, beyond the demo, kernel and plots extras.
 ui-tests = [
     "matplotlib",
+    # The database of the test server's c.Whybook.databases.
+    "sqlalchemy>=2",
     "ninejs",
     "plotnine",
     "polars",

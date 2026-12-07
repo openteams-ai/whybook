@@ -2731,9 +2731,20 @@ export class EpiModel implements IDisposable {
     | (Pick<IItem, 'kind' | 'name' | 'label' | 'path' | 'table'> & {
         kernel_path: string;
       })
+    | Pick<IItem, 'kind' | 'name' | 'label' | 'connection' | 'schema' | 'table'>
     | IColumn
     | Omit<IVariable, 'columns' | 'groups' | 'terms'>
     | null {
+    if (item.kind === 'table' && item.connection) {
+      return {
+        kind: item.kind,
+        name: item.name,
+        label: item.label,
+        connection: item.connection,
+        schema: item.schema,
+        table: item.table
+      };
+    }
     if ((item.kind === 'file' || item.kind === 'table') && item.path) {
       return {
         kind: item.kind,

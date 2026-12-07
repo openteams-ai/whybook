@@ -425,7 +425,7 @@ Rules for the code:
 - In a figure or a table, show a coded column by what its codes mean, as a codebook gives
   them, such as "Several times a day" for 6, and name the axes in words.
 - A file or a database table in "selected" is not in the kernel yet: load it first, with the
-  code in its "load" field.
+  code in its "load" field, or with the URL in its "url_variable".
 
 Another notebook:
 - "kernels" lists the kernels of this server, and "files" the files of the analyst's folder.

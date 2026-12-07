@@ -14,7 +14,7 @@ from jupyter_server.utils import url_path_join
 from tornado.iostream import StreamClosedError
 from tornado.web import HTTPError
 
-from . import agent, agent_files, cell_titles, chatgpt, connection, databases, decision_models, dependencies, frame_notes, guard, library_defaults, local_models, model_client, privacy, providers, signin, sorting, speech, table_notes, tiers
+from . import agent, agent_files, cell_titles, chatgpt, connection, database_urls, databases, decision_models, dependencies, frame_notes, guard, library_defaults, local_models, model_client, privacy, providers, signin, sorting, speech, table_notes, tiers
 from .keystore import KeyStore
 from .config import Whybook
 from .questions import claude_questions, ranking, review, split, templates, values
@@ -219,7 +219,7 @@ class DropHandler(BaseHandler):
             if kind == "table":
                 # A table from the Databases panel; reading its schema blocks.
                 table = TableDrop.from_json(body)
-                result = await asyncio.to_thread(table_options, table, root)
+                result = await asyncio.to_thread(table_options, table, root, self.future_config.databases)
                 self.finish(json.dumps(for_kernel(result, table.context)))
                 return
             request = DropRequest.from_json(body)
@@ -229,28 +229,36 @@ class DropHandler(BaseHandler):
 
 
 class DatabasesHandler(BaseHandler):
-    """The SQLite files under the server's root."""
+    """The SQLite files under the server's root, and the databases of c.Whybook.databases."""
 
     @tornado.web.authenticated
     @authorized
     async def get(self):
         root = getattr(self.contents_manager, "root_dir", None)
-        if root is None:
-            self.finish(json.dumps({"databases": [], "complete": True, "depth": 0}))
-            return
-        self.finish(json.dumps(await asyncio.to_thread(databases.discover, root)))
+        found = await asyncio.to_thread(databases.discover, root) if root is not None else {"databases": [], "complete": True, "depth": 0}
+        found["connections"] = await asyncio.to_thread(database_urls.listing, self.future_config.databases)
+        self.finish(json.dumps(found))
 
 
 class DatabaseTablesHandler(BaseHandler):
-    """The tables of one SQLite file, with columns and row counts."""
+    """The tables of one SQLite file, with columns and row counts, or of one database of c.Whybook.databases, with columns."""
 
     @tornado.web.authenticated
     @authorized
     async def get(self):
+        connection = self.get_query_argument("connection", "")
+        if connection:
+            try:
+                self.finish(json.dumps(await asyncio.to_thread(database_urls.describe, self.future_config.databases, connection)))
+            except database_urls.UnknownDatabase as error:
+                raise HTTPError(404, str(error)) from error
+            except database_urls.DatabaseError as error:
+                raise HTTPError(400, str(error)) from error
+            return
         root = getattr(self.contents_manager, "root_dir", None)
         path = self.get_query_argument("path", "")
         if root is None or not path:
-            raise HTTPError(400, "a database path is needed")
+            raise HTTPError(400, "a database path or name is needed")
         try:
             described = await asyncio.to_thread(databases.describe, root, path)
         except databases.OutsideRoot as error:
@@ -708,7 +716,7 @@ class SolveHandler(BaseHandler):
         if keep:
             request = privacy.local_request(request)
         # A file or a table dragged in: its columns come from the server's files.
-        request = await asyncio.to_thread(request.with_sources, getattr(self.contents_manager, "root_dir", None))
+        request = await asyncio.to_thread(request.with_sources, getattr(self.contents_manager, "root_dir", None), self.future_config.databases)
         await self.stream(solve(request, self.future_config))
 
 
@@ -727,7 +735,7 @@ class AgentHandler(BaseHandler):
         except InvalidRequest as error:
             raise HTTPError(400, str(error)) from error
         root = getattr(self.contents_manager, "root_dir", None)
-        request = dataclasses.replace(request, solve=await asyncio.to_thread(request.solve.with_sources, root))
+        request = dataclasses.replace(request, solve=await asyncio.to_thread(request.solve.with_sources, root, self.future_config.databases))
         driver = connection.agent_driver(self.future_config)
         await self.stream(plain_errors(agent.run_events(request, self.future_config, driver), self.future_config))
 

@@ -720,8 +720,12 @@ export interface IItem {
   name: string;
   label: string;
   parent?: string;
-  /** For a file, or a table's database: the path in the server's contents. */
+  /** For a file, or a table's SQLite file: the path in the server's contents. */
   path?: string;
+  /** For a table of a database that the server lists in c.Whybook.databases: the database's name. */
+  connection?: string;
+  /** For a table of such a database outside its default schema: the schema. */
+  schema?: string;
   /** For a table: its name in the database. */
   table?: string;
 }

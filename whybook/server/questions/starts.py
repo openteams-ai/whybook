@@ -117,7 +117,11 @@ def shape_of(sample: object) -> Shape:
         series = frame[column]
         if is_id(str(column)):
             continue
-        distinct = series.nunique(dropna=True)
+        try:
+            distinct = series.nunique(dropna=True)
+        except TypeError:
+            # Lists and dicts, as a Parquet list column or a PostgreSQL jsonb column gives them, are neither levels nor numbers.
+            continue
         numeric = pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series)
         fractional = pd.api.types.is_float_dtype(series)
         few = 0 < distinct <= FEW_LEVELS and 2 * distinct <= len(series) and not fractional

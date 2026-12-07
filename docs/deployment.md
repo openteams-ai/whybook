@@ -90,3 +90,21 @@ The server's settings that decide what leaves the machine, and what the models m
 | `claude_code_login` | `False` | Offers Claude with the Claude Code login of the machine. It is for development only: Anthropic's terms do not allow a product to offer that login to its users. |
 
 Whybook's routes ask the server's Authorizer for the resource `whybook`, as Jupyter Server's own routes ask for `contents` or `kernels`: "read" for what the panels show, and "write" for everything else. The default Authorizer allows both to every user. A server with its own Authorizer must allow both on `whybook` to the users who may use Whybook.
+
+## Databases on a server
+
+The Databases panel lists the SQLite files under the server's root. It also lists PostgreSQL, MySQL, SQL Server and any other database that SQLAlchemy can open, once the setting `databases` names it. Each entry is the name that the panel shows and the environment variable that holds the database's SQLAlchemy URL:
+
+```python
+c.Whybook.databases = {"warehouse": "WAREHOUSE_URL"}
+```
+
+Set the variable in the environment that starts the server, such as `WAREHOUSE_URL=postgresql://analyst:password@db.example.org/clinic`. A kernel starts with the server's environment, so the code that Whybook writes into a notebook reads the URL from the same variable, with `os.environ["WAREHOUSE_URL"]`. The notebook then holds no password, and a colleague who runs it sets the variable in their own environment. Every cell can read the variable, as it can read the rest of the environment. The masking of secrets that [Security and privacy](security.md) describes covers the password of a URL.
+
+The server's environment and the kernel's need SQLAlchemy and the database's driver, such as psycopg for PostgreSQL:
+
+```bash
+pip install "whybook[databases]" "psycopg[binary]"
+```
+
+The panel lists the tables and views of every schema, the first 200, with their columns. On MySQL and MariaDB, whose schemas are the server's databases, it lists those of the URL's database. A database in a file, such as SQLite or DuckDB, needs the absolute path of an existing file in its URL, since a kernel starts in its notebook's folder. Whybook's server only reads them, in a read-only transaction on PostgreSQL. It counts the rows of a dropped table on PostgreSQL, MySQL, MariaDB and SQLite, and stops the count after 0.3 seconds; a table that it cannot count gets the option to load its first 10,000 rows first. A sandboxed kernel has no network and none of the server's environment, so its notebooks cannot read these databases.

@@ -84,6 +84,9 @@ class Variable:
     path: str | None = None
     kernel_path: str | None = None
     table: str | None = None
+    # A table of a database of c.Whybook.databases: the database's name, and the table's schema.
+    connection: str | None = None
+    schema: str | None = None
     # The library of the frame, or of the frame a column belongs to, when its
     # code is not pandas code: "polars". A frame names its type, a column its
     # library.
@@ -133,6 +136,8 @@ class Variable:
             path=str(data["path"]) if kind in ("file", "table") and data.get("path") else None,
             kernel_path=str(data["kernel_path"]) if kind in ("file", "table") and data.get("kernel_path") else None,
             table=str(data["table"]) if kind == "table" and data.get("table") else None,
+            connection=str(data["connection"]) if kind == "table" and data.get("connection") else None,
+            schema=str(data["schema"]) if kind == "table" and data.get("connection") and data.get("schema") else None,
             library=_library(data),
             minimum=_scalar(data.get("min")),
             maximum=_scalar(data.get("max")),
@@ -147,7 +152,12 @@ class Variable:
                 state[key] = value
         if self.levels:
             state["levels"] = list(self.levels)
-        if self.kind in ("file", "table"):
+        if self.kind in ("file", "table") and self.connection:
+            state["database"] = self.connection
+            if self.schema:
+                state["schema"] = self.schema
+            state["table"] = self.table
+        elif self.kind in ("file", "table"):
             # The path that code in the kernel opens.
             state["path"] = self.kernel_path or self.path
             if self.table:

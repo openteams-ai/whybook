@@ -384,7 +384,9 @@ def _item_names(item: Variable, context: Context) -> list[str]:
     if item.kind == "dataframe":
         names += list(context.frames.get(item.label) or context.frames.get(item.name) or {})
     elif item.kind in ("file", "table"):
-        names.append(re.sub(r"\.[A-Za-z0-9]+$", "", item.label.rsplit("/", 1)[-1]))
+        # A table of a database on a server is labelled sales.orders, where the dot is no extension.
+        if not item.connection:
+            names.append(re.sub(r"\.[A-Za-z0-9]+$", "", item.label.rsplit("/", 1)[-1]))
         if item.table:
             names.append(item.table)
     return [name for name in names if name]

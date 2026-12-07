@@ -6,6 +6,8 @@ JavaScript objects through the global window variable.
 """
 import json
 import os
+import sqlite3
+from contextlib import closing
 from tempfile import mkdtemp
 
 from jupyterlab.galata import configure_jupyter_server
@@ -41,6 +43,16 @@ c.Whybook.claude_code_login = True
 # that gets past a test's route, such as one whose pattern does not match the
 # URL, reaches a CLI that does not exist and fails, and no model runs.
 c.Whybook.claude_cli_path = "/nonexistent/whybook-tests-never-call-claude"
+
+# A database on a server for the Databases panel, which SQLite through
+# SQLAlchemy stands in for: the kernels inherit the variable with its URL.
+clinic = os.path.join(mkdtemp(prefix="galata-databases-"), "clinic.sqlite")
+with closing(sqlite3.connect(clinic)) as db:
+    db.execute("CREATE TABLE visits (patient_id TEXT, crp REAL)")
+    db.executemany("INSERT INTO visits VALUES (?, ?)", [("P1", 1.0), ("P2", 2.5)])
+    db.commit()
+os.environ["WHYBOOK_GALATA_CLINIC_URL"] = f"sqlite:///{clinic}"
+c.Whybook.databases = {"clinic": "WHYBOOK_GALATA_CLINIC_URL"}
 
 # Uncomment to set server log level to debug level
 # c.ServerApp.log_level = "DEBUG"

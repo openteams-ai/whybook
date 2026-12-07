@@ -1,8 +1,9 @@
 """Server-side settings, set with ``c.Whybook.<name>`` in ``jupyter_server_config.py``."""
 
 import os
+import re
 
-from traitlets import Bool, Enum, Float, Int, List, TraitError, Unicode, default, validate
+from traitlets import Bool, Dict, Enum, Float, Int, List, TraitError, Unicode, default, validate
 from traitlets.config import Configurable
 
 from . import network
@@ -286,6 +287,30 @@ class Whybook(Configurable):
                 network.parse_server(value)
             except ValueError as error:
                 raise TraitError(f"c.Whybook.inside_servers: {value!r} is no model server such as 'https://llm.corp.example/v1' ({error})") from error
+        return proposal["value"]
+
+    databases = Dict(
+        key_trait=Unicode(),
+        value_trait=Unicode(),
+        default_value={},
+        help=(
+            "Databases on a server, such as PostgreSQL, for the Databases panel: the"
+            " name that the panel shows for each, and the environment variable that"
+            " holds its SQLAlchemy URL, such as {'warehouse': 'WAREHOUSE_URL'}. The"
+            " server reads the URL from its environment, and the code that Whybook"
+            " writes reads it from the kernel's, so a notebook names the variable and"
+            " holds no password. The server's environment and the kernel's need"
+            " SQLAlchemy and the database's driver, such as psycopg for PostgreSQL."
+        ),
+    ).tag(config=True)
+
+    @validate("databases")
+    def _valid_databases(self, proposal):
+        for name, variable in proposal["value"].items():
+            if not name.strip():
+                raise TraitError("c.Whybook.databases: a database needs a name")
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable):
+                raise TraitError(f"c.Whybook.databases: {variable!r} is no name of an environment variable, such as 'WAREHOUSE_URL'")
         return proposal["value"]
 
     @property

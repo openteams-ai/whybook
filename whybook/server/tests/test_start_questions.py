@@ -347,3 +347,10 @@ def test_the_join_of_a_table_that_was_there_before_says_how_many_rows_found_a_ma
     # Rows of the frame that the table lacks find none.
     printed, _, _ = run(join["code"], sites=pd.DataFrame({"site_id": list("ABXY"), "region": ["n", "s", "e", "w"]}))
     assert printed.strip() == "50% of sites rows found a match in site_list"
+
+
+def test_a_column_of_lists_does_not_stop_the_questions_to_start_with(tmp_path):
+    # A Parquet list column, as a PostgreSQL array or jsonb column through SQLAlchemy, holds values that nunique() cannot hash.
+    pd.DataFrame({"site": list("AABB"), "tags": [["a"], ["b"], [], ["a", "b"]], "crp_mg_l": [1.5, 2.0, 2.5, 3.0]}).to_parquet(tmp_path / "visits.parquet")
+    options = file_options_of(tmp_path, "visits.parquet", [], EMPTY_CONTEXT)
+    assert "What does one row of visits.parquet hold?" in texts(options)

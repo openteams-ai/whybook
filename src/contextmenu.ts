@@ -4,9 +4,10 @@ import type { NotebookPanel } from '@jupyterlab/notebook';
 
 import type { ICellItem } from './cellmenu';
 import { CELL, addCellItem, cellUnderMenu, makeCellMenu } from './cellmenu';
+import { tableItem } from './databases';
 import type { EpiModel, EpiSettings } from './model/epimodel';
 import { EXPLORED_ORDERS, exploredOrder } from './model/exploredorder';
-import type { IAnchor, IItem } from './tokens';
+import type { IAnchor } from './tokens';
 import { plainText } from './model/inlinecode';
 
 namespace CommandIDs {
@@ -251,17 +252,13 @@ export function addContextMenus(
       const node = hit('table');
       const current = model();
       const path = node?.dataset.database;
+      const connection = node?.dataset.connection;
+      const schema = node?.dataset.schema;
       const table = node?.dataset.table;
-      if (!current || !path || !table) {
+      if (!current || !(path || connection) || !table) {
         return;
       }
-      const item: IItem = {
-        kind: 'table',
-        name: `${path}::${table}`,
-        label: table,
-        path,
-        table
-      };
+      const item = tableItem({ path, connection, schema }, table);
       void current.askDrop(
         item,
         {},

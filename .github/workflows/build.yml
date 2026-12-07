@@ -14,6 +14,20 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
+    services:
+      # The PostgreSQL of the tests of databases on a server (test_database_urls.py).
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: whybook-tests
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
     - name: Checkout
       uses: actions/checkout@v7
@@ -47,6 +61,8 @@ jobs:
         jlpm run test
 
     - name: Build the extension
+      env:
+        WHYBOOK_TEST_POSTGRES_URL: postgresql+psycopg://postgres:whybook-tests@localhost:5432/postgres
       run: |
         set -eux
         python -m pip install ".[test,models]"

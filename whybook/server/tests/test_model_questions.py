@@ -263,3 +263,11 @@ async def test_a_local_model_reads_the_two_newest_findings_and_its_questions_are
     assert [question["text"] for question in events[-1]["questions"]] == ["How many readings per home_id are there"]
     assert [item["question"] for item in seen["user"]["found_so_far"]] == [NO_ARM["question"], "second"]
     assert all(len(item["answer"]) <= 300 for item in seen["user"]["found_so_far"])
+
+
+async def test_a_table_of_a_schema_is_not_used_by_a_question_that_names_the_schema(model):
+    # The table orders of the schema sales: a question about sales in general does not use it.
+    orders = {"name": "warehouse::sales.orders", "label": "sales.orders", "kind": "table", "connection": "warehouse", "schema": "sales", "table": "orders"}
+    model.answer = ask("How did sales change over the year?", "Which orders were returned?")
+    result = await result_of({"source": orders, "target": None}, {"frames": VISITS})
+    assert texts(result) == ["Which orders were returned?"]

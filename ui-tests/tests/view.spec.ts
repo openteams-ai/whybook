@@ -1248,6 +1248,40 @@ test('loads a table from the Databases panel', async ({ page, tmpPath }) => {
   ).toBeVisible();
 });
 
+test('loads a table of a database that the server names', async ({
+  page,
+  tmpPath
+}) => {
+  await newNotebook(page, `${tmpPath}/server-tables.ipynb`, [
+    'patients = ["P1", "P2"]'
+  ]);
+  await openInWhybook(page, `${tmpPath}/server-tables.ipynb`);
+  await kernelIdle(page);
+
+  await page.sidebar.openTab('epi-databases');
+  const panel = page.locator('#epi-databases');
+  await panel
+    .locator('button.jp-Epi-tree-row[data-connection="clinic"]')
+    .click();
+  const table = panel.locator('.jp-Epi-tree-row.jp-mod-table', {
+    hasText: 'visits'
+  });
+  await expect(table).toBeVisible();
+
+  await drag(page, table, page.locator('.jp-Epi-bench'));
+  await expect(popover(page)).toContainText('Load visits as visits');
+  await popover(page)
+    .locator('.jp-Epi-option', { hasText: 'Load visits as visits' })
+    .click();
+  await expect(
+    page.locator('.jp-Epi-title', { hasText: 'Load visits as visits' })
+  ).toBeVisible();
+  await page.sidebar.openTab('epi-variables');
+  await expect(
+    page.locator('.jp-Epi-variable', { hasText: 'visits' })
+  ).toBeVisible({ timeout: 60000 });
+});
+
 /** A table as pandas writes it: an index column of <th>, values in <td>. */
 function frameHtml(rows: number, columns: number, value: string): string {
   const head = Array.from({ length: columns }, (_, c) => `<th>col_${c}</th>`);

@@ -129,6 +129,10 @@ VARIABLE_FIELDS = (
     "formula",
     "path",
     "table",
+    "database",
+    "schema",
+    "dialect",
+    "url_variable",
 )
 COLUMN_FIELDS = ("label", "name", "tag", "library")
 # What a remote model may read of an output that a tool ran: its kind and size, and what a local model wrote.

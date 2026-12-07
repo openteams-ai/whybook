@@ -91,7 +91,8 @@ def test_the_rules_keep_the_prompt_short():
     # and 6,428 became 6,765 with the codes in a figure and the causal diagram
     # (design iteration 1.108), 6,810 with the rule for a second notebook (1.113),
     # 6,920 with how to write a small p-value, and 6,953 with the number of cells
-    # that most answers take, in place of the limit of 8 cells (1.127).
+    # that most answers take, in place of the limit of 8 cells (1.127), and 6,992 with
+    # the "url_variable" of a table of a database on a server (1.161).
     assert len(request().system_prompt()) < 7000
 
 

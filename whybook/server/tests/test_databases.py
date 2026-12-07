@@ -1,4 +1,4 @@
-"""SQLite files for the Databases panel, and the options for a dropped table."""
+"""SQLite files for the Databases panel, and the options for a dropped table, of a SQLite file or of a database of c.Whybook.databases."""
 
 import os
 import sqlite3
@@ -10,6 +10,7 @@ import pytest
 from whybook.server import databases
 from whybook.server.questions.tables import TableDrop, sample_rows, table_options
 from whybook.server.questions.marks import plain
+from whybook.server.questions.models import InvalidRequest
 
 
 def make_db(path, tables):
@@ -112,3 +113,70 @@ def test_a_table_loads_and_joins_per_patient(demo, tmp_path):
     assert len(joined) == len(demo.shell.user_ns["model_data"])
     assert joined.loc[joined["patient_id"] == "P001", "crp"].iloc[0] == 3.0
     assert "week_y" not in joined.columns
+
+
+def drop_body(source, demo=None):
+    return {
+        "source": {"kind": "table", **source},
+        "target": {"cell": demo.cell("lmm")} if demo else None,
+        "cells": demo.cells_json() if demo else [],
+        "context": demo.context() if demo else {},
+    }
+
+
+def test_a_table_needs_either_a_file_or_a_database():
+    with pytest.raises(InvalidRequest):
+        TableDrop.from_json(drop_body({"table": "visits"}))
+    with pytest.raises(InvalidRequest):
+        TableDrop.from_json(drop_body({"table": "visits", "path": "c.db", "connection": "clinic"}))
+
+
+def test_a_count_that_takes_too_long_offers_a_sample_first(tmp_path):
+    make_db(tmp_path / "c.db", {"t": (["a"], [(1,)])})
+    with closing(sqlite3.connect(tmp_path / "c.db")) as db:
+        db.execute("CREATE VIEW endless AS WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT max(x) AS x FROM c")
+    result = within(10, table_options, TableDrop.from_json(drop_body({"path": "c.db", "table": "endless"})), str(tmp_path))
+    first = result["options"][0]
+    assert plain(first["text"]) == "Load the first 10,000 rows of endless"
+    assert first["effect"] == "Too many rows to count quickly: a sample first"
+
+
+def test_a_database_that_the_server_does_not_list_gives_a_note():
+    result = table_options(TableDrop.from_json(drop_body({"connection": "warehouse", "table": "visits"})), None, {})
+    assert result["options"] == []
+    assert result["note"] == "Cannot read warehouse: the server lists no database named 'warehouse'"
+
+
+@pytest.mark.demo
+def test_a_table_of_a_database_on_a_server_loads_and_joins_per_patient(demo, tmp_path, monkeypatch):
+    pytest.importorskip("sqlalchemy")
+    rows = [("P001", 1, 2.0), ("P001", 5, 4.0), ("P002", 2, 3.0)]
+    make_db(tmp_path / "clinic.sqlite", {"visits": (["patient_id TEXT", "week INTEGER", "crp REAL"], rows)})
+    monkeypatch.setenv("CLINIC_URL", f"sqlite:///{tmp_path / 'clinic.sqlite'}")
+    drop = TableDrop.from_json(drop_body({"connection": "clinic", "table": "visits"}, demo))
+    result = table_options(drop, None, {"clinic": "CLINIC_URL"})
+    texts = [plain(option["text"]) for option in result["options"]]
+    assert result["title"] == "visits (clinic) onto [5]"
+    assert "Load visits as visits" in texts
+    assert "Join the per-patient_id means of visits to model_data" in texts
+    for option in result["options"]:
+        if option["code"]:
+            # The notebook names the variable: the URL stays in the environment.
+            assert 'os.environ["CLINIC_URL"]' in option["code"] and "sqlite:///" not in option["code"]
+            demo.run(option["code"])
+    joined = demo.shell.user_ns["model_data_visits"]
+    assert joined.loc[joined["patient_id"] == "P001", "crp"].iloc[0] == 3.0
+
+
+@pytest.mark.demo
+def test_a_join_whose_rows_per_key_are_not_known_stops_where_the_key_repeats(demo, tmp_path, monkeypatch):
+    # A database that takes no time limit, such as SQL Server, gives no count of distinct keys.
+    monkeypatch.setattr(databases, "distinct", lambda *args, **kwargs: None)
+    rows = [("P001", 1, 2.0), ("P001", 5, 4.0), ("P002", 2, 3.0)]
+    make_db(tmp_path / "clinic.sqlite", {"visits": (["patient_id TEXT", "week INTEGER", "crp REAL"], rows)})
+    drop = TableDrop.from_json(drop_body({"path": "clinic.sqlite", "kernel_path": str(tmp_path / "clinic.sqlite"), "table": "visits"}, demo))
+    join = next(o for o in table_options(drop, str(tmp_path))["options"] if plain(o["text"]).startswith("Join"))
+    assert join["effect"] == "Left join on the shared key; stops if patient_id repeats in visits"
+    # Two visits of P001 would repeat its rows of model_data: the cell raises in place of a wrong frame.
+    with pytest.raises(Exception, match="not a many-to-one merge"):
+        demo.run(join["code"])

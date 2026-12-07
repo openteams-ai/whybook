@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, AsyncIterator
 
-from . import claude, codegen, connection, databases, languages, privacy
+from . import claude, codegen, connection, database_urls, databases, languages, privacy
 from .config import Whybook
 from .questions import files, tables
 from .questions.models import TYPES, InvalidRequest, Selection, Variable
@@ -47,7 +47,8 @@ Rules for the code:
 - Write the code in the library of the data frames it uses: a variable's "type" names it{frames}.
   Do not convert a frame to another library.
 - A file or a database table in "selected" is not in the kernel yet: load it first, with the
-  code in its "load" field when it has one.
+  code in its "load" field when it has one, or with the URL in the environment variable
+  that its "url_variable" names.
 - Do not change existing variables. Work on copies.
 - Keep the kernel namespace clean: the analyst sees every variable the cell leaves behind.
   Leave at most one new variable, named after what it holds, and delete the other
@@ -370,12 +371,12 @@ class SolveRequest:
             language=languages.name_of(data.get("language")),
         )
 
-    def with_sources(self, root: str | None) -> SolveRequest:
-        """The request with what the server's files say about a dragged file or table."""
+    def with_sources(self, root: str | None, connections: dict[str, str] | None = None) -> SolveRequest:
+        """The request with what the server's files and databases say about a dragged file or table."""
         if self.selection is None:
             return self
         found = {
-            item.name: describe_source(item, root, self.language)
+            item.name: describe_source(item, root, self.language, connections)
             for item in (self.selection.source, self.selection.target)
             if item is not None and item.kind in ("file", "table")
         }
@@ -425,7 +426,7 @@ class SolveRequest:
         return [{"media_type": self.image["mime"], "data": self.image["data"]}] if self.image else []
 
 
-def describe_source(item: Variable, root: str | None, language: str = "python") -> dict[str, Any]:
+def describe_source(item: Variable, root: str | None, language: str = "python", connections: dict[str, str] | None = None) -> dict[str, Any]:
     """The code that loads a dragged file or table in the kernel, and its columns.
 
     The code is Python's: in a kernel of another language the model writes it.
@@ -434,13 +435,20 @@ def describe_source(item: Variable, root: str | None, language: str = "python") 
     kernel_path = item.kernel_path or item.path or item.name
     described: dict[str, Any] = {}
     if item.kind == "table" and item.table:
-        if python:
-            described["load"] = "\n".join(tables.read_lines(kernel_path, f"SELECT * FROM {databases.quote(item.table)}"))
         try:
-            found = databases.describe(root, item.path) if root and item.path else None
+            source = tables.table_source(root, connections, item.table, item.path or "", kernel_path, item.connection, item.schema)
+        except (ValueError, database_urls.UnknownDatabase):
+            return described
+        if isinstance(source, database_urls.Table):
+            # Without the load code, as in an R kernel or with the data kept here, the model still connects.
+            described["url_variable"] = source.variable
+            described["dialect"] = source.url.get_backend_name()
+        if python:
+            described["load"] = "\n".join(source.lines(source.select()))
+        try:
+            table = source.describe() if item.connection or (root and item.path) else None
         except (databases.OutsideRoot, ValueError, sqlite3.Error):
-            found = None
-        table = next((t for t in (found or {}).get("tables", []) if t["name"] == item.table), None)
+            table = None
         if table is not None:
             if table["rows"] is not None:
                 described["rows"] = table["rows"]

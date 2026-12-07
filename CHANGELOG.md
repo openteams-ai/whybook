@@ -4,6 +4,8 @@
 
 ### New
 
+- The Databases panel lists databases on a server, such as PostgreSQL, MySQL or SQL Server. Drag one of their tables onto a cell for its questions, as with a table of a SQLite file.
+- Administrators name these databases with `c.Whybook.databases`, each with the environment variable that holds its URL. The code that Whybook writes reads the URL from that variable, so the notebook holds no password.
 - Administrators can list the model servers that count as running in your network, with `c.Whybook.inside_servers`. Every other model server then counts as outside, such as a proxy that sends prompts on to a hosted model.
 
 ### Changed
@@ -11,10 +13,12 @@
 - Whybook needs JupyterLab 4.6.7 or later. That release fixes 12 high-severity security advisories.
 - On Ubuntu 24.04, the error of the sandboxed kernel gives the commands that enable Ubuntu's own AppArmor profile for bubblewrap.
 - OpenRouter now lists OpenAI's own endpoints with Safety Retention, so "Allow Safety Retention (OpenRouter)" turned off skips them too. GPT-6 Luna, the default model of the questions, still answers, through Azure.
+- A table whose rows Whybook cannot count in 0.3 seconds gets the option to load only its first 10,000 rows.
 
 ### Fixed
 
 - The AI models panel no longer says "Runs on this machine" for a model server that Whybook counts as outside.
+- Dragging a Parquet file with a column of lists into a new notebook no longer fails.
 
 ## 0.8.0
 
