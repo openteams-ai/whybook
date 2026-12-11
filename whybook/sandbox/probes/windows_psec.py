@@ -401,6 +401,36 @@ print("RESULT", json.dumps(results), flush=True)
 '''
 
 
+# Which part of the interrupt scripts ends the process with 0xC0000008 at
+# exit: a thread waiting on the event in stdin, and what it calls when the
+# parent sets the event. The main thread sleeps 10 s, then exits normally.
+EXIT_CHECKS = r'''
+import ctypes, signal, sys, threading, time, _thread
+mode = sys.argv[1]
+kernel32 = ctypes.WinDLL("kernel32")
+kernel32.GetStdHandle.restype = ctypes.c_void_p
+kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+kernel32.WaitForSingleObject.restype = ctypes.c_uint32
+event = kernel32.GetStdHandle(-10)
+def watch():
+    while kernel32.WaitForSingleObject(event, 0xFFFFFFFF) == 0:
+        if mode == "raise_signal":
+            signal.raise_signal(signal.SIGINT)
+        elif mode == "interrupt_main":
+            _thread.interrupt_main()
+if mode != "no thread":
+    threading.Thread(target=watch, daemon=True).start()
+print("READY", flush=True)
+try:
+    time.sleep(10)
+    print("slept 10 s", flush=True)
+except KeyboardInterrupt:
+    print("interrupted", flush=True)
+'''
+
+EXIT_MODES = ("no thread", "thread, event not set", "interrupt_main", "raise_signal")
+
+
 # What a check must give for the sandbox to be any use: True means it must
 # succeed, False that it must fail. Checks that are not listed are reported.
 EXPECTED = {
@@ -526,30 +556,33 @@ class Sandboxed:
     """A program started in a new security environment, in a job that kills it when the job closes."""
 
     def __init__(
-        self, spec: bytes, argv: list[str], env: dict[str, str], cwd: str, inherit: list[int], output: int | None,
+        self, spec: bytes | None, argv: list[str], env: dict[str, str], cwd: str, inherit: list[int], output: int | None,
         stdin: int | None = None, handle_list: bool = True,
     ):
+        """With `spec` None, starts the program the same way but outside any security environment, for comparison."""
         ctypes, wintypes, kernel32, processmodel, STARTUPINFOEXW, PROCESS_INFORMATION, JOBINFO = _windows()
         self._ctypes, self._kernel32, self._processmodel = ctypes, kernel32, processmodel
         self.environment = wintypes.HANDLE()
-        spec_buffer = ctypes.create_string_buffer(spec, len(spec))
-        result = processmodel.CreateProcessSecurityEnvironment(spec_buffer, len(spec), 0, ctypes.byref(self.environment))
-        if result < 0:
-            raise OSError(f"CreateProcessSecurityEnvironment failed with {hresult(result)}")
+        if spec is not None:
+            spec_buffer = ctypes.create_string_buffer(spec, len(spec))
+            result = processmodel.CreateProcessSecurityEnvironment(spec_buffer, len(spec), 0, ctypes.byref(self.environment))
+            if result < 0:
+                raise OSError(f"CreateProcessSecurityEnvironment failed with {hresult(result)}")
 
         handles = sorted(set(inherit))
-        attributes = 2 if handles and handle_list else 1
+        attributes = (1 if spec is not None else 0) + (1 if handles and handle_list else 0)
         size = ctypes.c_size_t()
         kernel32.InitializeProcThreadAttributeList(None, attributes, 0, ctypes.byref(size))
         attribute_list = ctypes.create_string_buffer(size.value)
         if not kernel32.InitializeProcThreadAttributeList(attribute_list, attributes, 0, ctypes.byref(size)):
             error = ctypes.WinError(ctypes.get_last_error(), "InitializeProcThreadAttributeList")
-            processmodel.CloseProcessSecurityEnvironment(self.environment)
+            if self.environment:
+                processmodel.CloseProcessSecurityEnvironment(self.environment)
             raise error
         environment_value = wintypes.HANDLE(self.environment.value)
         handle_array = (wintypes.HANDLE * max(1, len(handles)))(*handles)
         try:
-            if not kernel32.UpdateProcThreadAttribute(
+            if spec is not None and not kernel32.UpdateProcThreadAttribute(
                 attribute_list, 0, PROC_THREAD_ATTRIBUTE_SECURITY_ENVIRONMENT,
                 ctypes.addressof(environment_value), ctypes.sizeof(environment_value), None, None,
             ):
@@ -579,7 +612,8 @@ class Sandboxed:
             ):
                 raise ctypes.WinError(ctypes.get_last_error(), "CreateProcessW in the security environment")
         except BaseException:
-            processmodel.CloseProcessSecurityEnvironment(self.environment)
+            if self.environment:
+                processmodel.CloseProcessSecurityEnvironment(self.environment)
             raise
         finally:
             kernel32.DeleteProcThreadAttributeList(attribute_list)
@@ -869,6 +903,44 @@ def run_handles(spec: bytes, folders: Folders) -> list[dict]:
     return reports
 
 
+def run_exits(spec: bytes, folders: Folders) -> list[dict]:
+    """Runs EXIT_CHECKS in each mode and reports how the program ended."""
+    from jupyter_client.win_interrupt import create_interrupt_event, send_interrupt
+
+    reports = []
+    code = "import base64; exec(base64.b64decode(" + repr(base64.b64encode(EXIT_CHECKS.encode()).decode()) + "))"
+    for mode, place in [(mode, place) for mode in EXIT_MODES for place in ("in the sandbox", "outside")]:
+        report: dict = {"mode": f"{mode}, {place}"}
+        event = int(create_interrupt_event())
+        log = folders.logs / f"exit-{len(reports)}.txt"
+        output_file, output_handle = inheritable_output(log)
+        try:
+            sandboxed = Sandboxed(
+                spec if place == "in the sandbox" else None, [sys.executable, "-I", "-c", code, mode], folders.env(),
+                str(folders.notebook), [output_handle, event], output_handle, stdin=event,
+            )
+        except OSError as error:
+            report["start"] = {"ok": False, "error": str(error)}
+            reports.append(report)
+            output_file.close()
+            continue
+        deadline = time.monotonic() + 30
+        sent = False
+        exit_code = None
+        while exit_code is None and time.monotonic() < deadline:
+            exit_code = sandboxed.wait(0.2)
+            if not sent and mode in ("interrupt_main", "raise_signal") and "READY" in log.read_text(encoding="utf-8", errors="replace"):
+                time.sleep(0.5)
+                send_interrupt(event)
+                sent = True
+        sandboxed.close()
+        output_file.close()
+        report["exit code"] = f"0x{exit_code:08X}" if exit_code is not None else "still running after 30 s"
+        report["output"] = log.read_text(encoding="utf-8", errors="replace").strip()[-500:]
+        reports.append(report)
+    return reports
+
+
 def connect_inbound(port: int) -> dict:
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=4) as connection:
@@ -1113,12 +1185,22 @@ def summary(report: dict) -> str:
             if key != "mode":
                 lines.append(f"- {key}: {json.dumps(value) if not isinstance(value, str) else value}"[:300])
         lines.append("")
+    if report.get("exits"):
+        lines.append("| Thread in the program | Exit code | Output |")
+        lines.append("|--|--|--|")
+        for item in report["exits"]:
+            output = item.get("output", item.get("start", {}).get("error", "")).replace("|", "/").replace("\n", " ")[:120]
+            lines.append(f"| {item['mode']} | {item.get('exit code')} | {output} |")
+        lines.append("")
     for kernel in report.get("kernels", []):
         lines.append(f"Kernel under {kernel['variant']}:")
         lines.append("")
         for name in ("start", "ready", "execute", "read_secret", "internet", "interrupt", "after_interrupt", "interrupt_sleep"):
             if name in kernel:
                 lines.append(f"- {name}: {cell(kernel[name])}")
+        if "exit code after shutdown" in kernel:
+            code = kernel["exit code after shutdown"]
+            lines.append(f"- exit code after shutdown: {code if code is None else f'0x{code:08X}'}")
         lines.append("")
     failures = report.get("failures", [])
     lines.append("Expected results that did not hold: " + ("; ".join(failures) if failures else "none") + ".")
@@ -1159,6 +1241,7 @@ def probe(require: bool, logs: Path) -> dict:
 
     if "no-network" in specs:
         report["handles"] = run_handles(specs["no-network"], folders)
+        report["exits"] = run_exits(specs["no-network"], folders)
 
     # Every policy with networkLoopback let the host connect in on the first run; one is enough for the kernels.
     reachable = [variant["variant"] for variant in report["variants"] if variant.get("host_to_sandbox", {}).get("ok")]
