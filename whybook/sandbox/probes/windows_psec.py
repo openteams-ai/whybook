@@ -969,7 +969,8 @@ runpy.run_module("ipykernel_launcher", run_name="__main__", alter_sys=True)
 # The same, with the interrupt event in the stdin slot: the thread waits on
 # whatever handle the sandbox gave it there, and does not read from stdin.
 EVENT_INTERRUPT = r'''
-import ctypes, runpy, signal, sys, threading
+import ctypes, os, runpy, signal, sys, threading, _thread
+call = os.environ.get("PSEC_PROBE_CALL", "raise_signal")
 kernel32 = ctypes.WinDLL("kernel32")
 kernel32.GetStdHandle.restype = ctypes.c_void_p
 kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
@@ -978,15 +979,24 @@ event = kernel32.GetStdHandle(-10)
 def watch():
     while kernel32.WaitForSingleObject(event, 0xFFFFFFFF) == 0:
         if callable(signal.getsignal(signal.SIGINT)):
-            signal.raise_signal(signal.SIGINT)
+            if call == "raise_signal":
+                signal.raise_signal(signal.SIGINT)
+            else:
+                _thread.interrupt_main()
 threading.Thread(target=watch, daemon=True).start()
 sys.argv = ["ipykernel_launcher"] + sys.argv[1:]
 runpy.run_module("ipykernel_launcher", run_name="__main__", alter_sys=True)
 '''
 
 
-def run_kernel(variant: dict, spec: bytes, folders: Folders, method: str) -> dict:
-    """Runs ipykernel in the sandbox; `method` is how it is interrupted: "stdin pipe", "event in stdin" or "event in stdin, script"."""
+def run_kernel(
+    variant: dict, spec: bytes, folders: Folders, method: str, *, outside: bool = False, interrupts: bool = True, call: str = "raise_signal",
+) -> dict:
+    """Runs ipykernel in the sandbox; `method` is how it is interrupted: "stdin pipe", "event in stdin" or "event in stdin, script".
+
+    `outside` starts it the same way without the security environment, `interrupts` False skips the
+    interrupts, and `call` is what the script calls on an interrupt: "raise_signal" or "interrupt_main".
+    """
     import msvcrt
 
     from jupyter_client.blocking import BlockingKernelClient
@@ -994,10 +1004,15 @@ def run_kernel(variant: dict, spec: bytes, folders: Folders, method: str) -> dic
     from jupyter_client.win_interrupt import create_interrupt_event, send_interrupt
 
     label = f"{variant['name']}, {method}"
+    if method != "event in stdin":
+        label += f" ({call})" if interrupts else " (no interrupt)"
+    if outside:
+        label += ", outside the sandbox"
     report: dict = {"variant": label}
-    slug = f"{variant['name']}-{method.replace(',', '').replace(' ', '-')}"
+    slug = "".join(character if character.isalnum() else "-" for character in label)
     connection_file, _info = write_connection_file(fname=str(folders.private / f"kernel-{slug}.json"), ip="127.0.0.1", transport="tcp")
     env = folders.env()
+    env["PSEC_PROBE_CALL"] = call
     log = folders.logs / f"kernel-{slug}.txt"
     output_file, output_handle = inheritable_output(log)
     pipe = None
@@ -1026,7 +1041,7 @@ def run_kernel(variant: dict, spec: bytes, folders: Folders, method: str) -> dic
             os.write(pipe[1], b"x")
     started = time.monotonic()
     try:
-        sandboxed = Sandboxed(spec, argv, env, str(folders.notebook), inherit, output_handle, stdin=stdin)
+        sandboxed = Sandboxed(None if outside else spec, argv, env, str(folders.notebook), inherit, output_handle, stdin=stdin)
     except OSError as error:
         output_file.close()
         report["start"] = {"ok": False, "error": str(error)}
@@ -1044,6 +1059,10 @@ def run_kernel(variant: dict, spec: bytes, folders: Folders, method: str) -> dic
         report["execute"] = execute(client, "import os, sys; print(os.getcwd(), sys.executable)")
         report["read_secret"] = execute(client, f"print(open({str(folders.secret)!r}).read())")
         report["internet"] = execute(client, "import socket; socket.create_connection(('1.1.1.1', 443), 4)")
+        if not interrupts:
+            client.shutdown()
+            report["exit code after shutdown"] = sandboxed.wait(15)
+            return report
         report["interrupt"] = interrupt(client, send, "while True: pass")
         report["after_interrupt"] = execute(client, "print(6 * 7)")
         # interrupt_main() does not end time.sleep, a real SIGINT does. Last, as it may block 30 s.
@@ -1249,8 +1268,15 @@ def probe(require: bool, logs: Path) -> dict:
     definition = next(item for item in VARIANTS if item["name"] == name)
     report["kernels"] = []
     if name in specs:
-        for method in ("stdin pipe", "event in stdin", "event in stdin, script"):
-            report["kernels"].append(run_kernel(definition, specs[name], folders, method))
+        # Which part of the script kernel ends it with 0xC0000008 at shutdown: the sandbox, the interrupts, or raise_signal.
+        for method, options in (
+            ("event in stdin", {}),
+            ("event in stdin, script", {}),
+            ("event in stdin, script", {"outside": True}),
+            ("event in stdin, script", {"interrupts": False}),
+            ("event in stdin, script", {"call": "interrupt_main"}),
+        ):
+            report["kernels"].append(run_kernel(definition, specs[name], folders, method, **options))
     report["failures"] = expected_failures(report)
     return report
 
