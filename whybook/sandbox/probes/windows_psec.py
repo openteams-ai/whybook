@@ -894,8 +894,27 @@ runpy.run_module("ipykernel_launcher", run_name="__main__", alter_sys=True)
 '''
 
 
+# The same, with the interrupt event in the stdin slot: the thread waits on
+# whatever handle the sandbox gave it there, and does not read from stdin.
+EVENT_INTERRUPT = r'''
+import ctypes, runpy, signal, sys, threading
+kernel32 = ctypes.WinDLL("kernel32")
+kernel32.GetStdHandle.restype = ctypes.c_void_p
+kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+kernel32.WaitForSingleObject.restype = ctypes.c_uint32
+event = kernel32.GetStdHandle(-10)
+def watch():
+    while kernel32.WaitForSingleObject(event, 0xFFFFFFFF) == 0:
+        if callable(signal.getsignal(signal.SIGINT)):
+            signal.raise_signal(signal.SIGINT)
+threading.Thread(target=watch, daemon=True).start()
+sys.argv = ["ipykernel_launcher"] + sys.argv[1:]
+runpy.run_module("ipykernel_launcher", run_name="__main__", alter_sys=True)
+'''
+
+
 def run_kernel(variant: dict, spec: bytes, folders: Folders, method: str) -> dict:
-    """Runs ipykernel in the sandbox; `method` is how it is interrupted: "stdin pipe" or "event in stdin"."""
+    """Runs ipykernel in the sandbox; `method` is how it is interrupted: "stdin pipe", "event in stdin" or "event in stdin, script"."""
     import msvcrt
 
     from jupyter_client.blocking import BlockingKernelClient
@@ -904,18 +923,22 @@ def run_kernel(variant: dict, spec: bytes, folders: Folders, method: str) -> dic
 
     label = f"{variant['name']}, {method}"
     report: dict = {"variant": label}
-    slug = f"{variant['name']}-{method.replace(' ', '-')}"
+    slug = f"{variant['name']}-{method.replace(',', '').replace(' ', '-')}"
     connection_file, _info = write_connection_file(fname=str(folders.private / f"kernel-{slug}.json"), ip="127.0.0.1", transport="tcp")
     env = folders.env()
     log = folders.logs / f"kernel-{slug}.txt"
     output_file, output_handle = inheritable_output(log)
     pipe = None
-    if method == "event in stdin":
-        # Only the standard handles reach the sandbox, duplicated: the second run found stdin at 4 in every program.
+    if method.startswith("event in stdin"):
         event = create_interrupt_event()
-        env["JPY_INTERRUPT_EVENT"] = "4"
-        argv = [sys.executable, "-m", "ipykernel_launcher", "-f", connection_file]
         inherit, stdin = [output_handle, int(event)], int(event)
+        if method == "event in stdin":
+            # Only the standard handles reach the sandbox, duplicated: the third run found stdin at 4 in every program.
+            env["JPY_INTERRUPT_EVENT"] = "4"
+            argv = [sys.executable, "-m", "ipykernel_launcher", "-f", connection_file]
+        else:
+            bootstrap = "import base64; exec(base64.b64decode(" + repr(base64.b64encode(EVENT_INTERRUPT.encode()).decode()) + "))"
+            argv = [sys.executable, "-c", bootstrap, "-f", connection_file]
 
         def send():
             send_interrupt(event)
@@ -1143,7 +1166,7 @@ def probe(require: bool, logs: Path) -> dict:
     definition = next(item for item in VARIANTS if item["name"] == name)
     report["kernels"] = []
     if name in specs:
-        for method in ("stdin pipe", "event in stdin"):
+        for method in ("stdin pipe", "event in stdin", "event in stdin, script"):
             report["kernels"].append(run_kernel(definition, specs[name], folders, method))
     report["failures"] = expected_failures(report)
     return report
