@@ -27,6 +27,7 @@ import stat
 import subprocess
 from pathlib import Path
 
+from . import landlock_exec
 from .policy import OTHER_KERNEL, Policy, SandboxUnavailable, is_within, plan_binds, resolved, symlink_chain
 
 NAME = "bubblewrap"
@@ -47,6 +48,9 @@ INSTALL = (
     "sudo pacman -S bubblewrap on Arch"
 )
 
+# bubblewrap's errors when the system refuses its mounts, as many containers do.
+MOUNT_REFUSED = ("Failed to make / slave", "Failed to mount", "Can't mount")
+
 # Where the kernel sees its private folder. A kernel of the xeus family
 # (xeus-zmq 4.0.0: xeus-r, xeus-python, xeus-cpp) reads each socket's address
 # back into 32 bytes, so it stops with "Invalid argument" when "ipc://" and
@@ -55,13 +59,24 @@ INSTALL = (
 PRIVATE_INSIDE = Path("/run/kernel")
 
 
+def landlock_instead() -> str:
+    """A sentence that names the setting for Landlock; empty where this Linux kernel's Landlock cannot refuse TCP."""
+    if landlock_exec.abi() < landlock_exec.MIN_ABI:
+        return ""
+    return (
+        "Where bubblewrap cannot be installed or run, the kernel can run under Landlock instead, which confines it "
+        'less: set c.SandboxProvisioner.linux_sandbox to "landlock" in the configuration of the Jupyter server. '
+    )
+
+
 def find(configured: str) -> str:
     """The bubblewrap executable, or SandboxUnavailable with the commands that install it."""
     found = shutil.which(configured)
     if found is None:
         raise SandboxUnavailable(
             f"The sandboxed kernel needs bubblewrap, and {configured} is not installed. "
-            f"Install the package bubblewrap ({INSTALL}), then start the kernel again. {OTHER_KERNEL}"
+            f"Install the package bubblewrap ({INSTALL}), then start the kernel again. "
+            f"{landlock_instead()}{OTHER_KERNEL}"
         )
     return found
 
@@ -291,17 +306,25 @@ def diagnose(stderr: str, bwrap: str) -> str:
     sysctl = _sysctl
     error = next((line.strip() for line in stderr.splitlines() if line.strip()), "no message")
     denied = any(word in stderr for word in ("Permission denied", "Operation not permitted", "namespace"))
+    # Checked first: mybinder.org's pods refuse mounts and also set the sysctl of Ubuntu's restriction.
+    if denied and any(refused in stderr for refused in MOUNT_REFUSED):
+        return (
+            "The sandboxed kernel cannot start: this system refuses the mounts that bubblewrap makes, as many "
+            f"containers do. {landlock_instead()}bubblewrap's error: {error}. {OTHER_KERNEL}"
+        )
     if denied and sysctl("kernel.unprivileged_userns_clone") == "0":
         return (
             "The sandboxed kernel cannot start: this system turns off unprivileged user namespaces "
             "(kernel.unprivileged_userns_clone = 0), which bubblewrap needs. An administrator can turn them on: "
-            f"sudo sysctl -w kernel.unprivileged_userns_clone=1. bubblewrap's error: {error}. {OTHER_KERNEL}"
+            f"sudo sysctl -w kernel.unprivileged_userns_clone=1. {landlock_instead()}"
+            f"bubblewrap's error: {error}. {OTHER_KERNEL}"
         )
     if denied and sysctl("user.max_user_namespaces") == "0":
         return (
             "The sandboxed kernel cannot start: this system allows no user namespaces "
             "(user.max_user_namespaces = 0), which bubblewrap needs. An administrator can allow them: "
-            f"sudo sysctl -w user.max_user_namespaces=15000. bubblewrap's error: {error}. {OTHER_KERNEL}"
+            f"sudo sysctl -w user.max_user_namespaces=15000. {landlock_instead()}"
+            f"bubblewrap's error: {error}. {OTHER_KERNEL}"
         )
     if denied and sysctl("kernel.apparmor_restrict_unprivileged_userns") == "1":
         real = os.path.realpath(bwrap)
@@ -317,5 +340,5 @@ def diagnose(stderr: str, bwrap: str) -> str:
                 f"The profile covers {UBUNTU_BWRAP}, while the sandbox runs {real}: "
                 f"set c.SandboxProvisioner.bwrap_path to {UBUNTU_BWRAP}. "
             )
-        return message + f"bubblewrap's error: {error}. {OTHER_KERNEL}"
+        return message + f"{landlock_instead()}bubblewrap's error: {error}. {OTHER_KERNEL}"
     return f"bubblewrap could not start the sandboxed kernel: {error}"

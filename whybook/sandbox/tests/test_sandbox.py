@@ -622,6 +622,51 @@ def test_other_settings_that_stop_bubblewrap(monkeypatch):
     assert message == "bubblewrap could not start the sandboxed kernel: bwrap: Can't find source path /x: No such file or directory"
 
 
+LANDLOCK_SETTING = 'set c.SandboxProvisioner.linux_sandbox to "landlock" in the configuration of the Jupyter server'
+
+
+def test_missing_bubblewrap_names_the_setting_for_landlock(monkeypatch):
+    monkeypatch.setattr(landlock_exec, "abi", lambda: 4)
+    with pytest.raises(SandboxUnavailable) as raised:
+        bwrap.find("/nonexistent/bwrap")
+    assert LANDLOCK_SETTING in str(raised.value)
+
+
+def test_a_linux_whose_landlock_cannot_refuse_tcp_gets_no_setting_for_it(monkeypatch):
+    monkeypatch.setattr(landlock_exec, "abi", lambda: 3)
+    with pytest.raises(SandboxUnavailable) as raised:
+        bwrap.find("/nonexistent/bwrap")
+    assert "Landlock" not in str(raised.value)
+
+
+def test_a_container_that_refuses_mounts_gets_the_setting_for_landlock(monkeypatch):
+    # As on mybinder.org: the pod refuses mounts, and its node sets Ubuntu's restriction.
+    monkeypatch.setattr(bwrap, "_sysctl", lambda name: {"kernel.apparmor_restrict_unprivileged_userns": "1"}.get(name))
+    monkeypatch.setattr(landlock_exec, "abi", lambda: 4)
+    message = bwrap.diagnose("bwrap: Failed to make / slave: Permission denied", "/srv/conda/envs/notebook/bin/bwrap")
+    assert message == (
+        "The sandboxed kernel cannot start: this system refuses the mounts that bubblewrap makes, as many containers "
+        "do. Where bubblewrap cannot be installed or run, the kernel can run under Landlock instead, which confines "
+        f"it less: {LANDLOCK_SETTING}. bubblewrap's error: bwrap: Failed to make / slave: Permission denied. "
+        "Pick another kernel to run without a sandbox."
+    )
+
+
+@pytest.mark.parametrize(
+    "setting, value",
+    [
+        ("kernel.unprivileged_userns_clone", "0"),
+        ("user.max_user_namespaces", "0"),
+        ("kernel.apparmor_restrict_unprivileged_userns", "1"),
+    ],
+)
+def test_a_setting_that_stops_bubblewrap_names_the_setting_for_landlock(monkeypatch, setting, value):
+    monkeypatch.setattr(bwrap, "_sysctl", lambda name: value if name == setting else None)
+    monkeypatch.setattr(landlock_exec, "abi", lambda: 4)
+    message = bwrap.diagnose("bwrap: setting up uid map: Permission denied", "/usr/bin/bwrap")
+    assert LANDLOCK_SETTING in message
+
+
 def test_missing_sandbox_exec_says_so():
     with pytest.raises(SandboxUnavailable, match="this Mac does not have it"):
         seatbelt.find("/nonexistent/sandbox-exec")
