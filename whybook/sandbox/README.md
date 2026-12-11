@@ -17,7 +17,7 @@ The kernel has no network access, so it listens on Unix sockets in a private fol
 
 ## Requirements
 
-- Linux with bubblewrap, or macOS.
+- Linux with bubblewrap, or macOS. In a container where bubblewrap cannot run, Linux 6.7 or later: see [Containers where bubblewrap cannot run](#containers-where-bubblewrap-cannot-run).
 - Jupyter Server 2.13 or later.
 - On Windows, run JupyterLab in WSL2.
 
@@ -74,6 +74,29 @@ python -m kernel_sandbox python3 --read-only ~/data
 Repeat the option for each additional folder. The list of read-only folders is kept in `metadata.kernel_provisioner.config.read_only` stanza of the `kernel.json`; you can edit it there later.
 
 The sandbox skips the home folder itself, `/tmp` and any folder that holds Jupyter's runtime folder, even when they are listed, and logs a warning.
+
+## Containers where bubblewrap cannot run
+
+bubblewrap mounts folders, and many containers refuse mounts, as the containers of mybinder.org do. There the kernel can run under [Landlock](https://docs.kernel.org/userspace-api/landlock.html), a security module of the Linux kernel that needs no mounts and no privileges. It needs Linux 6.7 or later. Set it in the configuration of the Jupyter server:
+
+```python
+c.SandboxProvisioner.linux_sandbox = "landlock"
+```
+
+Landlock confines the kernel less than bubblewrap:
+
+| What the kernel can reach | Under bubblewrap | Under Landlock |
+|--|--|--|
+| The user's files outside the notebook's folder | none | none to read or list, but it can tell whether a file exists, and its size |
+| Other processes | none | their command lines, not their environment |
+| TCP | none | none |
+| UDP, which DNS uses | none | any address |
+| Unix sockets of other programs, such as the D-Bus session bus | none | those it can name by their path |
+| Abstract Unix sockets, and signals to other processes | none | any, before Linux 6.12 |
+| `/tmp` and the home folder | its own, empty | none: temporary files go to its private folder |
+| `/dev/shm`, which `multiprocessing` pools need | its own | none, because every program of the user shares it |
+
+A Landlock rule can only add rights, so a `.git` or a Python environment inside the notebook's folder cannot stay read-only there. The kernel does not start in such a folder under Landlock, and the error says why.
 
 ## Limitations
 
@@ -133,7 +156,7 @@ Other tools that confine a local kernel:
 
 | Project | Sandbox | Kernels | Files the kernel can reach | Network access |
 |--|--|--|--|--|
-| This one | bubblewrap on Linux, Seatbelt on macOS | any kernelspec | the notebook's folder; its environment and the folders you list, read-only | none |
+| This one | bubblewrap or Landlock on Linux, Seatbelt on macOS | any kernelspec | the notebook's folder; its environment and the folders you list, read-only | none |
 | [ipybox](https://github.com/gradion-ai/ipybox) | sandbox-runtime: bubblewrap on Linux, Seatbelt on macOS | IPython | reads all files but `.env`; writes the working folder | domains on an allowlist |
 | [agora-workbench](https://github.com/microsoft/agora-workbench), isolated mode | a Linux network namespace | Workbench's own | all of the user's files | none |
 | [Gateway Provisioners](https://github.com/jupyter-server/gateway_provisioners) | a Docker container | any kernel in an image | the container's files | the container's network |
@@ -170,4 +193,5 @@ This sandbox does not use their code.
 
 - OpenAI wrote the [Seatbelt profiles of Codex](https://github.com/openai/codex/tree/67a709665ac7b50311b93e32612c9a8281684787/codex-rs/sandboxing/src) that the macOS profile starts from, and the two rules at its end. The profiles are in `kernel_sandbox/codex/` unchanged, with their Apache-2.0 licence and notice.
 - The developers of [bubblewrap](https://github.com/containers/bubblewrap), the sandbox of Flatpak, wrote the tool that confines the kernel on Linux.
+- Mickaël Salaün and the developers of [Landlock](https://landlock.io/) wrote the module of the Linux kernel that confines the kernel where bubblewrap cannot run.
 - Kevin Bates designed the [kernel provisioners](https://jupyter-client.readthedocs.io/en/latest/provisioning.html) of `jupyter-client`, through which the sandbox starts any kernel.

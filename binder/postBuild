@@ -3,3 +3,9 @@ set -euo pipefail
 settings="$(python -c 'import sys; print(sys.prefix)')/share/jupyter/lab/settings"
 mkdir -p "$settings"
 cp binder/overrides.json "$settings/overrides.json"
+
+# bubblewrap cannot mount in mybinder.org's pods: the sandboxed kernel runs under Landlock there.
+config="$(python -c 'import sys; print(sys.prefix)')/etc/jupyter"
+mkdir -p "$config"
+test ! -e "$config/jupyter_server_config.json"
+cp binder/jupyter_server_config.json "$config/jupyter_server_config.json"

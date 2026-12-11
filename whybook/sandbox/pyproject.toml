@@ -12,7 +12,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE", "kernel_sandbox/codex/LICENSE", "kernel_sandbox/codex/NOTICE"]
 requires-python = ">=3.11"
 authors = [{ name = "Michal Krassowski" }]
-keywords = ["jupyter", "kernel", "sandbox", "bubblewrap", "seatbelt"]
+keywords = ["jupyter", "kernel", "sandbox", "bubblewrap", "landlock", "seatbelt"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Framework :: Jupyter",

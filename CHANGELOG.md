@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### New
+
+- The sandboxed kernel can run under Landlock on Linux, in containers where bubblewrap cannot start, such as on mybinder.org. Administrators turn it on with `c.SandboxProvisioner.linux_sandbox = "landlock"`. Landlock confines the kernel less than bubblewrap: the README of kernel-sandbox lists what it lets through.
+
 ### Changed
 
 - The sandbox of the sandboxed kernels is now a standalone package, [kernel-sandbox](https://pypi.org/project/kernel-sandbox/), which Whybook installs. `python -m kernel_sandbox <kernel name>` makes a sandboxed copy of a kernel, in place of `python -m whybook.sandbox`. The copies that earlier versions made keep working.

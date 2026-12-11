@@ -1,10 +1,10 @@
 """The sandboxed kernel (kernel_sandbox/), started through jupyter_client as the Jupyter server starts it.
 
 The kernels come from the kernelspec tests/kernels/python3-sandboxed, which
-names the provisioner as a sandboxed copy does, and run under bubblewrap on
-Linux and under Seatbelt on macOS. The tests that start one skip when the system's
-sandbox cannot run on this machine; the others check the arguments, the
-profile and the messages on any system.
+names the provisioner as a sandboxed copy does. The tests of a running kernel
+run under bubblewrap and under Landlock on Linux, and under Seatbelt on macOS,
+and each skips when its sandbox cannot run on this machine; the others check
+the arguments, the profile and the messages on any system.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from jupyter_client.kernelspec import KernelSpecManager
 from jupyter_client.provisioning.factory import KernelProvisionerFactory
 from traitlets.config import Config
 
-from kernel_sandbox import SandboxUnavailable, bwrap, kernelspec, seatbelt
+from kernel_sandbox import SandboxUnavailable, bwrap, kernelspec, landlock_exec, seatbelt
 from kernel_sandbox.policy import Policy, symlink_chain
 from kernel_sandbox.provisioner import CHECK_EXECUTABLE, INSIDE_CONNECTION_FILE
 
@@ -41,8 +41,13 @@ ENTRY_POINT = "kernel_sandbox:SandboxProvisioner"
 GROUP = "jupyter_client.kernel_provisioners"
 
 
-def cannot_sandbox() -> str | None:
-    """Why the system's sandbox cannot run on this machine, or None."""
+def cannot_sandbox(sandbox: str | None = None) -> str | None:
+    """Why `sandbox`, by default the system's own, cannot run on this machine, or None."""
+    if sys.platform.startswith("linux") and sandbox == "landlock":
+        version = landlock_exec.abi()
+        if version < landlock_exec.MIN_ABI:
+            return f"this Linux kernel has Landlock ABI {version}, and the sandbox needs {landlock_exec.MIN_ABI}"
+        return None
     if sys.platform.startswith("linux"):
         found = shutil.which("bwrap")
         if found is None:
@@ -87,6 +92,8 @@ needs_r = pytest.mark.skipif(
 )
 macos = pytest.mark.skipif(sys.platform != "darwin" or CANNOT is not None, reason="Seatbelt runs on macOS")
 linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="bubblewrap runs on Linux")
+# The sandboxes that the tests of a running kernel start it in.
+SANDBOXES = ["bubblewrap", "landlock"] if sys.platform.startswith("linux") else ["Seatbelt"]
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -132,10 +139,14 @@ class Sandboxed:
     """A kernel of a sandboxed kernelspec, started as the Jupyter server starts one, and a blocking client.
 
     By default the kernelspec is "Python 3 (sandboxed)"; `kernels` and `name`
-    give another one, such as the sandboxed copy of an R kernelspec.
+    give another one, such as the sandboxed copy of an R kernelspec. `sandbox`
+    picks the sandbox on Linux, "bubblewrap" or "landlock".
     """
 
-    def __init__(self, folders, kernels: Path = KERNELS, name: str = NAME, **config):
+    def __init__(self, folders, kernels: Path = KERNELS, name: str = NAME, sandbox: str = "bubblewrap", **config):
+        self.sandbox = sandbox if sys.platform.startswith("linux") else "Seatbelt"
+        if sys.platform.startswith("linux"):
+            config["linux_sandbox"] = sandbox
         spec = KernelSpecManager(kernel_dirs=[str(kernels)])
         settings = Config({"SandboxProvisioner": {"cache_dir": str(folders.cache), **config}})
         self.manager = MultiKernelManager(kernel_spec_manager=spec, config=settings)
@@ -210,11 +221,18 @@ class Sandboxed:
         self.log.close()
 
 
+@pytest.fixture(scope="module", params=SANDBOXES)
+def sandbox(request) -> str:
+    """The sandbox that the kernel starts in; the test skips where it cannot run."""
+    reason = cannot_sandbox(request.param)
+    if reason is not None:
+        pytest.skip(f"No sandbox: {reason}")
+    return request.param
+
+
 @pytest.fixture(scope="module")
-def kernel(folders):
-    if CANNOT is not None:
-        pytest.skip(f"No sandbox: {CANNOT}")
-    started = Sandboxed(folders)
+def kernel(folders, sandbox):
+    started = Sandboxed(folders, sandbox=sandbox)
     yield started
     started.close()
 
@@ -228,7 +246,6 @@ def attempt(code: str) -> str:
     return f"try:\n    {code}\n    print('ok')\nexcept OSError as e:\n    print(type(e).__name__)"
 
 
-@needs_sandbox
 def test_runs_code_in_the_notebooks_folder_and_writes_there(kernel, folders):
     result = kernel.run("import os\nprint(os.getcwd())\nopen('from-kernel.txt', 'w').write('written in the sandbox')")
     assert result["status"] == "ok"
@@ -237,22 +254,22 @@ def test_runs_code_in_the_notebooks_folder_and_writes_there(kernel, folders):
     assert (folders.notebook / "from-kernel.txt").read_text() == "written in the sandbox"
 
 
-@needs_sandbox
 def test_sees_no_other_part_of_the_home_folder(kernel, folders):
     secret = folders.root / "secret.txt"
     assert kernel.run(attempt(f"open({str(secret)!r}).read()"))["stdout"].strip() in (
         "FileNotFoundError",
         "PermissionError",
     )
-    # A write beside the notebook's folder never reaches the home folder: on
-    # Linux it goes to the sandbox's own home folder, in memory; on macOS it is denied.
+    # A write beside the notebook's folder never reaches the home folder: under
+    # bubblewrap it goes to the sandbox's own home folder, in memory; under
+    # Landlock and on macOS it is denied.
     kernel.run(attempt(f"open({str(folders.root / 'beside.txt')!r}, 'w').write('x')"))
     kernel.run(attempt(f"open({str(secret)!r}, 'a').write('changed')"))
     assert not (folders.root / "beside.txt").exists()
     assert secret.read_text() == "not for the kernel"
     # Folders and files that hold keys, when this home folder has them: the
-    # kernel cannot list or read them. On Linux it does not see them at all; on
-    # macOS it can tell that a folder exists (seatbelt.py).
+    # kernel cannot list or read them. Under bubblewrap it does not see them at
+    # all; under Landlock and on macOS it can tell that they exist (landlock.py, seatbelt.py).
     private = [name for name in (".ssh", ".claude", ".gnupg", ".config", ".bash_history") if (Path.home() / name).exists()]
     probe = (
         "import json, os\n"
@@ -267,17 +284,15 @@ def test_sees_no_other_part_of_the_home_folder(kernel, folders):
     )
     found = kernel.json(probe)
     assert not any(found["opened"])
-    if sys.platform.startswith("linux"):
+    if kernel.sandbox == "bubblewrap":
         assert not any(found["seen"])
 
 
-@needs_sandbox
 def test_the_python_environment_is_read_only(kernel):
     result = kernel.run("import os, sysconfig\n" + attempt("open(os.path.join(sysconfig.get_paths()['purelib'], 'x.txt'), 'w')"))
     assert result["stdout"].strip() in ("OSError", "PermissionError"), result
 
 
-@needs_sandbox
 def test_has_no_network(kernel):
     # A port on the host's loopback, where a Jupyter server or a model server may listen.
     listener = socket.socket()
@@ -289,18 +304,32 @@ def test_has_no_network(kernel):
         assert kernel.run(code)["stdout"].strip() in ("ConnectionRefusedError", "PermissionError")
     finally:
         listener.close()
-    if sys.platform.startswith("linux"):
+    # Only bubblewrap gives the kernel a network of its own.
+    if kernel.sandbox == "bubblewrap":
         interfaces = kernel.json("import json, socket\nprint(json.dumps([n for _, n in socket.if_nameindex()]))")
         assert interfaces == ["lo"]
 
 
-@needs_sandbox
+def test_cannot_read_the_servers_environment(kernel):
+    # Under bubblewrap the server's process is outside the kernel's PID namespace;
+    # under Landlock it is in sight, and Landlock refuses the read.
+    code = attempt(f"open('/proc/{os.getpid()}/environ', 'rb').read()")
+    assert kernel.run(code)["stdout"].strip() in ("FileNotFoundError", "PermissionError")
+
+
+def test_temporary_files_do_not_reach_the_shared_tmp(kernel):
+    name = kernel.run("import tempfile\nprint(tempfile.mkstemp()[1])")["stdout"].strip()
+    # bubblewrap writes them into the sandbox's own /tmp, in memory; Landlock and Seatbelt into the private folder.
+    private = Path(kernel.km.connection_file).parent
+    assert not Path(name).exists() or Path(name).parent == private / "tmp"
+
+
 def test_has_none_of_the_servers_variables(kernel, folders):
     env = kernel.json("import json, os\nprint(json.dumps(dict(os.environ)))")
     assert "OPENAI_API_KEY" not in env
     # ipykernel exits when JPY_PARENT_PID names a process that is not its parent,
-    # as the server's process is not inside a PID namespace.
-    if sys.platform.startswith("linux"):
+    # as the server's process is not inside bubblewrap's PID namespace.
+    if kernel.sandbox == "bubblewrap":
         assert "JPY_PARENT_PID" not in env
     assert env["JPY_SESSION_NAME"] == str(folders.notebook / "a.ipynb")
     kept = {"HOME", "PATH", "LANG", "USER", "LOGNAME", "TZ", "JPY_SESSION_NAME", "JPY_PARENT_PID", "IPYTHONDIR"}
@@ -312,7 +341,6 @@ def test_has_none_of_the_servers_variables(kernel, folders):
     assert set(env) - kept - {key for key in env if key.startswith("LC_")} == set()
 
 
-@needs_sandbox
 def test_matplotlib_keeps_its_cache_in_the_cache_folder(kernel, folders):
     code = "import os\nd = os.environ['MPLCONFIGDIR']\nprint(d)\nopen(os.path.join(d, 'check'), 'w').write('x')"
     result = kernel.run(code)
@@ -320,7 +348,6 @@ def test_matplotlib_keeps_its_cache_in_the_cache_folder(kernel, folders):
     assert (folders.cache / "matplotlib" / "check").exists()
 
 
-@needs_sandbox
 def test_two_subshells_run_at_once(kernel):
     info = kernel.kc.kernel_info(reply=True, timeout=30)["content"]
     assert "kernel subshells" in info.get("supported_features", [])
@@ -339,7 +366,6 @@ def test_two_subshells_run_at_once(kernel):
     assert took < 1.8, f"two sleeps of 1 s took {took:.2f} s"
 
 
-@needs_sandbox
 def test_an_interrupt_stops_a_running_cell(kernel):
     msg_id = kernel.send("import time\ntime.sleep(30)")
     time.sleep(1)
@@ -352,9 +378,8 @@ def test_an_interrupt_stops_a_running_cell(kernel):
     assert kernel.run("print(6 * 7)")["stdout"].strip() == "42"
 
 
-@needs_sandbox
-def test_a_restart_keeps_the_sandbox_and_a_shutdown_removes_its_folder(folders):
-    started = Sandboxed(folders)
+def test_a_restart_keeps_the_sandbox_and_a_shutdown_removes_its_folder(folders, sandbox):
+    started = Sandboxed(folders, sandbox=sandbox)
     try:
         connection = started.km.connection_file
         private = Path(connection).parent
@@ -718,15 +743,14 @@ def test_a_kernel_that_is_not_on_the_path_says_so(folders, tmp_path):
     assert private_folders(folders) == before
 
 
-@needs_sandbox
 @linux
-def test_an_interrupt_by_signal_reaches_the_kernel_inside_bubblewrap(folders, tmp_path):
-    # A signal to bubblewrap would end it, and the kernel with it.
+def test_an_interrupt_by_signal_reaches_the_kernel_inside_the_sandbox(folders, sandbox, tmp_path):
+    # A signal to bubblewrap would end it, and the kernel with it; under Landlock the kernel gets it itself.
     kernels = tmp_path / "kernels"
     shutil.copytree(KERNELS / NAME, kernels / "python3-signal")
     spec_file = kernels / "python3-signal" / "kernel.json"
     spec_file.write_text(json.dumps({**json.loads(spec_file.read_text()), "interrupt_mode": "signal"}))
-    started = Sandboxed(folders, kernels=kernels, name="python3-signal")
+    started = Sandboxed(folders, kernels=kernels, name="python3-signal", sandbox=sandbox)
     try:
         assert started.km.kernel_spec.interrupt_mode == "signal"
         msg_id = started.send("import time\ntime.sleep(30)")

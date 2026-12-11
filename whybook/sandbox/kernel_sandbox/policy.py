@@ -1,7 +1,8 @@
 """What the sandbox lets the kernel reach, whichever system sandbox enforces it.
 
 The provisioner fills a `Policy`; `bwrap.py` turns it into bubblewrap's
-arguments on Linux, and `seatbelt.py` into a Seatbelt profile on macOS.
+arguments on Linux, `landlock.py` into Landlock's rules when the provisioner is
+set to use Landlock there, and `seatbelt.py` into a Seatbelt profile on macOS.
 """
 
 from __future__ import annotations

@@ -8,11 +8,12 @@ the copies of kernelspecs that `python -m kernel_sandbox` writes do
 
 Before each start, and each restart, it:
 
-1. finds the system's sandbox: bubblewrap on Linux, sandbox-exec on macOS.
-   With a bubblewrap that has --bind-fd, it opens the notebook's folder once,
-   checks the real path of that descriptor, and bubblewrap mounts the folder
-   by it, so that a link put in the folder's place after the check is not
-   followed;
+1. finds the system's sandbox: bubblewrap on Linux, or Landlock when the
+   setting `linux_sandbox` asks for it, and sandbox-exec on macOS. With a
+   bubblewrap that has --bind-fd, and with Landlock, it opens the notebook's
+   folder once, checks the real path of that descriptor, and the sandbox
+   mounts the folder by it, or gives the kernel its rights by it, so that a
+   link put in the folder's place after the check is not followed;
 2. moves the connection file and the kernel's sockets into a private folder of
    its own, with the IPC transport, so that the kernel needs no network and
    cannot read other kernels' connection files or the server's token;
@@ -26,11 +27,12 @@ Before each start, and each restart, it:
    them, and so does a `.git` of the notebook's folder, since git outside the
    sandbox runs the programs that it names;
 4. clears the environment down to a short list, which drops every key or
-   token of the server. jupyter_client then adds JPY_PARENT_PID. On Linux,
-   bubblewrap's --clearenv drops it too: in a new PID namespace the kernel's
+   token of the server. jupyter_client then adds JPY_PARENT_PID. Under
+   bubblewrap, --clearenv drops it too: in a new PID namespace the kernel's
    parent is process 1, and ipykernel would take the server for gone and
-   exit. On macOS there is no PID namespace, and the variable lets the kernel
-   exit with the server, as --die-with-parent does on Linux;
+   exit. Under Landlock and on macOS there is no PID namespace, and the
+   variable lets the kernel exit with the server, as --die-with-parent does
+   under bubblewrap;
 5. runs the kernel's Python once in the sandbox, or for another kernel checks
    that its executable is there, so that a sandbox that cannot start raises
    an error with the cause and the fix, where the kernel would otherwise die
@@ -41,8 +43,8 @@ with the Jupyter server's own interpreter (KernelManager.format_kernel_cmd), as
 it does for ipykernel's own kernelspec, so the kernel runs in the environment
 of the Jupyter server.
 
-An interrupt by signal reaches the kernel inside the sandbox: on Linux the
-provisioner sends it to the sandbox's own process group, since a SIGINT to
+An interrupt by signal reaches the kernel inside the sandbox: under bubblewrap
+the provisioner sends it to the sandbox's own process group, since a SIGINT to
 bubblewrap would end bubblewrap and the kernel with it.
 """
 
@@ -62,9 +64,9 @@ from pathlib import Path
 from typing import Any
 
 from jupyter_client.provisioning import LocalProvisioner
-from traitlets import List, Unicode, default
+from traitlets import Enum, List, Unicode, default
 
-from . import bwrap, seatbelt
+from . import bwrap, landlock, seatbelt
 from .policy import OTHER_KERNEL, Policy, SandboxUnavailable, is_within, resolved, shared_folders
 
 # The environment the kernel keeps from the server's, besides what the
@@ -221,7 +223,7 @@ def clear_connection_file(path: Path) -> None:
 
 
 class SandboxProvisioner(LocalProvisioner):
-    """Runs the kernelspec's command under bubblewrap on Linux and under Seatbelt on macOS.
+    """Runs the kernelspec's command under bubblewrap or Landlock on Linux and under Seatbelt on macOS.
 
     The kernel reads and writes the notebook's folder at its own path, reads
     its own environment (Python's, or R's), and writes a cache folder of its
@@ -236,6 +238,15 @@ class SandboxProvisioner(LocalProvisioner):
         help="A folder that sandboxed kernels read and write, kept between kernels: matplotlib's font cache.",
     )
     bwrap_path = Unicode("bwrap", config=True, help="The bubblewrap executable, a name on the PATH or a path.")
+    linux_sandbox = Enum(
+        ["bubblewrap", "landlock"],
+        default_value="bubblewrap",
+        config=True,
+        help=(
+            "The sandbox on Linux. Landlock needs no mounts, so it runs in containers where bubblewrap cannot, "
+            "such as on mybinder.org, and it confines the kernel less: see the README of kernel-sandbox."
+        ),
+    )
     sandbox_exec_path = Unicode(seatbelt.SANDBOX_EXEC, config=True, help="macOS's sandbox-exec.")
     read_only = List(
         Unicode(),
@@ -251,7 +262,9 @@ class SandboxProvisioner(LocalProvisioner):
         return str(_default_cache_dir())
 
     _private: Path | None = None
-    # The descriptors that bubblewrap mounts, by path, until it runs.
+    # The module of the sandbox that the last start used.
+    _sandbox: Any = None
+    # The descriptors that bubblewrap mounts, or that Landlock's rules name, by path, until it runs.
     _descriptors: dict[Path, int]
 
     def __init__(self, **kwargs: Any) -> None:
@@ -265,6 +278,8 @@ class SandboxProvisioner(LocalProvisioner):
 
     def _backend(self):
         """The module of this system's sandbox and its executable."""
+        if sys.platform.startswith("linux") and self.linux_sandbox == "landlock":
+            return landlock, landlock.find(sys.executable)
         if sys.platform.startswith("linux"):
             return bwrap, bwrap.find(self.bwrap_path)
         if sys.platform == "darwin":
@@ -273,6 +288,7 @@ class SandboxProvisioner(LocalProvisioner):
 
     async def pre_launch(self, **kwargs: Any) -> dict[str, Any]:
         backend, tool = self._backend()
+        self._sandbox = backend
         home = Path.home()
         workdir = Path(os.path.abspath(kwargs.get("cwd") or os.getcwd()))
         self._close_descriptors()
@@ -325,10 +341,10 @@ class SandboxProvisioner(LocalProvisioner):
             raise
 
     async def _open_folder(self, backend, tool: str, workdir: Path) -> Path:
-        """The real path of the notebook's folder: under a bubblewrap with --bind-fd, that of a descriptor that bubblewrap mounts."""
-        if backend is not bwrap:
+        """The real path of the notebook's folder: under a bubblewrap with --bind-fd and under Landlock, that of a descriptor that the sandbox uses."""
+        if backend is seatbelt:
             return resolved(workdir)
-        if not await asyncio.to_thread(bwrap.has_bind_fd, tool):
+        if backend is bwrap and not await asyncio.to_thread(bwrap.has_bind_fd, tool):
             self._warn_without_bind_fd(tool)
             return resolved(workdir)
         descriptor, real = bwrap.open_folder(workdir)
@@ -378,7 +394,7 @@ class SandboxProvisioner(LocalProvisioner):
 
         cache = Path(self.cache_dir).expanduser()
         (cache / "matplotlib").mkdir(mode=0o700, parents=True, exist_ok=True)
-        env = self._kernel_env(server_env, home, executable, inside, cache)
+        env = self._kernel_env(server_env, home, executable, inside, cache, own_tmp=backend is bwrap)
 
         python = runs_python(executable)
         if python:
@@ -426,7 +442,11 @@ class SandboxProvisioner(LocalProvisioner):
             checked=checked,
         )
         prefix = backend.command(tool, policy)
-        passed = bwrap.mounted_descriptors(prefix, self._descriptors) if self._descriptors else []
+        passed: list[int] = []
+        if backend is bwrap and self._descriptors:
+            passed = bwrap.mounted_descriptors(prefix, self._descriptors)
+        elif backend is landlock and self._descriptors:
+            passed = landlock.passed_descriptors(prefix, self._descriptors)
         if python:
             check = [executable, "-I", "-S", "-c", ""]
         else:
@@ -519,11 +539,12 @@ class SandboxProvisioner(LocalProvisioner):
         return read_only
 
     def _kernel_env(
-        self, server_env: dict[str, str], home: Path, executable: str, private: Path, cache: Path
+        self, server_env: dict[str, str], home: Path, executable: str, private: Path, cache: Path, own_tmp: bool
     ) -> dict[str, str]:
         """The kernel's environment: a short list, and no other variable of the server's.
 
-        `private` is the private folder where the kernel sees it.
+        `private` is the private folder where the kernel sees it; `own_tmp`
+        says whether the sandbox gives the kernel a /tmp of its own.
         """
         env = {
             key: value
@@ -544,10 +565,10 @@ class SandboxProvisioner(LocalProvisioner):
                 "XDG_CACHE_HOME": str(cache),
             }
         )
-        if sys.platform == "darwin":
-            # There is no private /tmp as on Linux: temporary files go to the private folder.
+        if not own_tmp:
+            # Only bubblewrap gives the kernel a /tmp of its own: temporary files go to the private folder.
             env["TMPDIR"] = str(private / "tmp")
-        else:
+        if sys.platform != "darwin":
             env.setdefault("LANG", "C.UTF-8")
         return env
 
@@ -647,14 +668,15 @@ class SandboxProvisioner(LocalProvisioner):
         """Send a signal to the kernel inside the sandbox; SIGTERM and SIGKILL end the sandbox itself.
 
         jupyter_client signals the process group of the process it started,
-        which on Linux is bubblewrap. bubblewrap handles no SIGINT, so an
-        interrupt would end it, and --die-with-parent would end the kernel.
+        which under bubblewrap is bubblewrap. bubblewrap handles no SIGINT, so
+        an interrupt would end it, and --die-with-parent would end the kernel.
         So a signal other than those two goes to the sandbox's own process
-        group, where the kernel runs. On macOS, sandbox-exec becomes the
-        kernel's own process, and a signal goes as for any kernel.
+        group, where the kernel runs. landlock_exec.py and macOS's
+        sandbox-exec become the kernel's own process, and a signal goes as for
+        any kernel.
         """
         group = None
-        if signum not in (signal.SIGTERM, signal.SIGKILL) and self.pid and sys.platform.startswith("linux"):
+        if signum not in (signal.SIGTERM, signal.SIGKILL) and self.pid and self._sandbox is bwrap:
             group = bwrap.sandbox_group(self.pid)
         if group is None:
             await super().send_signal(signum)

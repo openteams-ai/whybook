@@ -137,7 +137,7 @@ A guard model on this machine can also read the prompts and the code, in additio
 
 ## The sandboxed kernel
 
-The kernel "Python 3 (sandboxed)" sees the notebook's folder and no network, under bubblewrap on Linux and Seatbelt on macOS, and holds no secrets in its environment. `python -m kernel_sandbox <kernel name>` makes a sandboxed copy of another kernel, such as R. The review guard asks about less in the sandbox, since code there cannot reach the network or the files outside the folder.
+The kernel "Python 3 (sandboxed)" sees the notebook's folder and no network, under bubblewrap on Linux and Seatbelt on macOS, and holds no secrets in its environment. In a container where bubblewrap cannot start, such as on mybinder.org, administrators can run it under Landlock with `c.SandboxProvisioner.linux_sandbox = "landlock"`. Landlock confines the kernel less: the [README of kernel-sandbox](https://github.com/openteams-ai/whybook/tree/main/whybook/sandbox#containers-where-bubblewrap-cannot-run) lists what it lets through. `python -m kernel_sandbox <kernel name>` makes a sandboxed copy of another kernel, such as R. The review guard asks about less in the sandbox, since code there cannot reach the network or the files outside the folder.
 
 The folder's `.git` is read-only in the sandbox: a cell can read the repository, and cannot commit or change its settings. A notebook's folder that is a link to a place outside the Jupyter server's folder gets no sandboxed kernel.
 
