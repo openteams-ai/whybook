@@ -1,0 +1,46 @@
+name: Windows PSEC probe
+
+on:
+  push:
+    branches: windows-psec-probe
+  workflow_dispatch:
+
+jobs:
+  probe:
+    name: Process security environment on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The only GitHub-hosted image with processmodel.dll (Windows 11 25H2).
+          - os: windows-11-arm
+            require: --require
+          # Windows Server 2025, expected to have no PSEC.
+          - os: windows-latest
+            require: ''
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7
+
+    - name: Set up Python
+      uses: actions/setup-python@v7
+      with:
+        python-version: '3.12'
+
+    - name: Install ipykernel and jupyter_client
+      run: python -m pip install ipykernel jupyter_client
+
+    - name: Probe the process security environment
+      run: python whybook/sandbox/probes/windows_psec.py ${{ matrix.require }} --report psec-report.json --logs psec-logs
+
+    - name: Upload the report and the output of sandboxed programs
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: psec-${{ matrix.os }}
+        path: |
+          psec-report.json
+          psec-logs/
+        if-no-files-found: ignore
