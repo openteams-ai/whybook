@@ -1,10 +1,9 @@
-"""The kernel provisioner `whybook-sandbox`: the kernelspec's command, run under the system's own sandbox.
+"""The kernel provisioner `kernel-sandbox`: the kernelspec's command, run under the system's own sandbox.
 
 jupyter_client finds it by its entry point in the group
 `jupyter_client.kernel_provisioners` (pyproject.toml), and starts it for a
 kernelspec whose `metadata.kernel_provisioner.provisioner_name` names it, as
-"Python 3 (sandboxed)" does (jupyter-config/kernels/python3-sandboxed), and as
-the copies of other kernelspecs that `python -m whybook.sandbox` writes do
+the copies of kernelspecs that `python -m kernel_sandbox` writes do
 (kernelspec.py).
 
 Before each start, and each restart, it:
@@ -40,7 +39,7 @@ Before each start, and each restart, it:
 A kernelspec's argv may start with "python": jupyter_client replaces that word
 with the Jupyter server's own interpreter (KernelManager.format_kernel_cmd), as
 it does for ipykernel's own kernelspec, so the kernel runs in the environment
-that Whybook is installed in.
+of the Jupyter server.
 
 An interrupt by signal reaches the kernel inside the sandbox: on Linux the
 provisioner sends it to the sandbox's own process group, since a SIGINT to
@@ -170,7 +169,7 @@ def _default_cache_dir() -> Path:
         base = Path.home() / "Library" / "Caches"
     else:
         base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-    return base / "whybook" / "kernel-sandbox"
+    return base / "kernel-sandbox"
 
 
 def _private_roots() -> list[Path]:
@@ -178,8 +177,8 @@ def _private_roots() -> list[Path]:
     from jupyter_core.paths import jupyter_runtime_dir
 
     return [
-        Path(jupyter_runtime_dir()) / "whybook-sandbox",
-        Path(tempfile.gettempdir()) / f"whybook-sandbox-{os.getuid()}",
+        Path(jupyter_runtime_dir()) / "kernel-sandbox",
+        Path(tempfile.gettempdir()) / f"kernel-sandbox-{os.getuid()}",
     ]
 
 

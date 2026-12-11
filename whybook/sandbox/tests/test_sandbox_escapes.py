@@ -22,9 +22,9 @@ import subprocess
 import threading
 from pathlib import Path
 
-from whybook.sandbox import bwrap
-from whybook.sandbox.policy import Policy, is_within
-from whybook.sandbox.provisioner import INSIDE_CONNECTION_FILE
+from kernel_sandbox import bwrap
+from kernel_sandbox.policy import Policy, is_within
+from kernel_sandbox.provisioner import INSIDE_CONNECTION_FILE
 
 from .test_sandbox import Sandboxed, attempt, folders, linux, needs_sandbox, provisioner
 

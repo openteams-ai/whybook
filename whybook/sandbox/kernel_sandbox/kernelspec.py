@@ -1,10 +1,10 @@
-"""A sandboxed copy of an installed kernelspec: `python -m whybook.sandbox <kernel name>`.
+"""A sandboxed copy of an installed kernelspec: `python -m kernel_sandbox <kernel name>`.
 
-The copy runs the same command under the provisioner `whybook-sandbox`, with
+The copy runs the same command under the provisioner `kernel-sandbox`, with
 the same language, environment and interrupt mode. Its display name says that
 it is sandboxed, "R 4.4.3 (xr)" gives "R 4.4.3 (xr, sandboxed)", and its name
 comes from its language: the copy of `xr` is `r-sandboxed`. Its icon is the
-kernel's own logo in a box (design iteration 1.46), as an SVG, which
+kernel's own logo in a box, as an SVG, which
 JupyterLab shows before a PNG; the PNGs stay the kernel's own, since drawing
 them takes a browser. The package ships no logo of another project for it.
 
@@ -29,7 +29,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-PROVISIONER = "whybook-sandbox"
+PROVISIONER = "kernel-sandbox"
 # A kernelspec's logos, in the order an icon is drawn from them.
 LOGOS = ("logo-svg.svg", "logo-64x64.png", "logo-32x32.png")
 
@@ -106,7 +106,7 @@ def write_icon(folder: Path, kernel: str) -> str:
     logo = next((folder / name for name in LOGOS if (folder / name).exists()), None)
     if logo is None:
         return "no icon: the kernelspec has no logo"
-    note = f"The logo of the kernelspec {kernel}, unaltered and scaled, in the box of a sandboxed kernel (Whybook)."
+    note = f"The logo of the kernelspec {kernel}, unaltered and scaled, in the box of a sandboxed kernel (kernel-sandbox)."
     (folder / "logo-svg.svg").write_text(icon_svg(logo_href(logo), note) + "\n")
     return f"its logo, from {logo.name}, in a box"
 
@@ -158,7 +158,7 @@ def install(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="python -m whybook.sandbox",
+        prog="python -m kernel_sandbox",
         description=(
             "Write a sandboxed copy of an installed kernelspec: the same kernel, run under bubblewrap on Linux "
             "or Seatbelt on macOS, with the notebook's folder writable and no network."

@@ -93,7 +93,7 @@ describe('the question before a kernel starts outside the sandbox', () => {
       'This notebook runs in the sandbox. The AI asks for the kernel R 4.4.3 (xr), and R has no sandboxed kernel here.',
       'Code in that kernel reaches every file, program and network address that you can.',
       "The review guard reads the AI's code for that kernel before it runs.",
-      'To keep the work in the sandbox, make a sandboxed copy of the kernel: python -m whybook.sandbox xr'
+      'To keep the work in the sandbox, make a sandboxed copy of the kernel: python -m kernel_sandbox xr'
     ]);
   });
 
@@ -113,7 +113,7 @@ describe('the question before a kernel starts outside the sandbox', () => {
       guarded: true
     });
     await shown.press("Don't start");
-    expect(shown.command).toBe('python -m whybook.sandbox sas-licence-needed');
+    expect(shown.command).toBe('python -m kernel_sandbox sas-licence-needed');
   });
 
   it('has "Don\'t start" first, with the focus', async () => {

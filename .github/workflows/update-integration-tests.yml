@@ -31,7 +31,7 @@ jobs:
         run: |
           set -eux
           jlpm
-          python -m pip install .
+          python -m pip install ./whybook/sandbox .
 
       - uses: jupyterlab/maintainer-tools/.github/actions/update-snapshots@v1
         with:

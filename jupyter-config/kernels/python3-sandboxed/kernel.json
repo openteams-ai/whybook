@@ -5,7 +5,7 @@
   "interrupt_mode": "message",
   "metadata": {
     "kernel_provisioner": {
-      "provisioner_name": "whybook-sandbox"
+      "provisioner_name": "kernel-sandbox"
     }
   }
 }

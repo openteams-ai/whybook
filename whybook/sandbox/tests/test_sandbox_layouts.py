@@ -18,9 +18,9 @@ from jupyter_client import MultiKernelManager
 from jupyter_client.kernelspec import KernelSpecManager
 from traitlets.config import Config
 
-from whybook.sandbox import SandboxUnavailable, seatbelt
-from whybook.sandbox.policy import Policy
-from whybook.sandbox.provisioner import repository_of
+from kernel_sandbox import SandboxUnavailable, seatbelt
+from kernel_sandbox.policy import Policy
+from kernel_sandbox.provisioner import repository_of
 
 from .test_sandbox import KERNELS, NAME, provisioner
 
@@ -43,12 +43,12 @@ def test_refuses_a_notebooks_folder_that_holds_the_cache_folder_of_sandboxed_ker
 def test_refuses_a_notebooks_folder_inside_jupyters_runtime_folder(tmp_path, monkeypatch):
     # The private folders of the other sandboxed kernels, with their keys, are in the runtime folder.
     runtime = tmp_path / "runtime"
-    project = runtime / "whybook-sandbox" / "notebooks"
+    project = runtime / "kernel-sandbox" / "notebooks"
     project.mkdir(parents=True)
     monkeypatch.setenv("JUPYTER_RUNTIME_DIR", str(runtime))
     with pytest.raises(SandboxUnavailable, match="is inside"):
         manager(cache_dir=str(tmp_path / "cache")).start_kernel(kernel_name=NAME, cwd=str(project))
-    assert [path.name for path in (runtime / "whybook-sandbox").iterdir()] == ["notebooks"]
+    assert [path.name for path in (runtime / "kernel-sandbox").iterdir()] == ["notebooks"]
 
 
 def checked_policy(tmp_path: Path) -> tuple[Policy, Path, Path]:

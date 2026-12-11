@@ -6,11 +6,11 @@ import { expect, parallelRuns, test } from './fixtures';
 /**
  * The view against the sandboxed kernels (whybook/sandbox): the kernelspec
  * "Python 3 (sandboxed)" runs ipykernel under bubblewrap, and the sandboxed
- * copy of an R kernelspec, which `python -m whybook.sandbox xr` writes, runs
+ * copy of an R kernelspec, which `python -m kernel_sandbox xr` writes, runs
  * xeus-r there. Each test needs bubblewrap, and a test server that lists its
- * kernelspec: an install of the package brings the Python one with the
- * provisioner's entry point, and JUPYTER_PATH finds the R one; without
- * either a test skips (TESTING.md).
+ * kernelspec: an install of the package brings the Python one, kernel-sandbox
+ * brings the provisioner's entry point, and JUPYTER_PATH finds the R one;
+ * without either a test skips (TESTING.md).
  */
 
 const KERNEL = 'python3-sandboxed';
@@ -63,8 +63,9 @@ async function sandboxedR(
     const found = Object.values(specs.specs?.kernelspecs ?? {}).find(
       (spec: any) =>
         spec?.language?.toLowerCase() === 'r' &&
-        spec?.metadata?.kernel_provisioner?.provisioner_name ===
-          'whybook-sandbox'
+        ['kernel-sandbox', 'whybook-sandbox'].includes(
+          spec?.metadata?.kernel_provisioner?.provisioner_name
+        )
     ) as { name: string } | undefined;
     return found?.name ?? null;
   });

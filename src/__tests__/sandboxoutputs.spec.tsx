@@ -39,7 +39,7 @@ const KERNELSPECS = {
     display_name: 'Python 3 (sandboxed)',
     language: 'python',
     argv: IPYKERNEL,
-    metadata: { kernel_provisioner: { provisioner_name: 'whybook-sandbox' } }
+    metadata: { kernel_provisioner: { provisioner_name: 'kernel-sandbox' } }
   }
 };
 

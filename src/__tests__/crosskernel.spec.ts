@@ -35,7 +35,7 @@ const XR = [
   '-f',
   '{connection_file}'
 ];
-const SANDBOX = { kernel_provisioner: { provisioner_name: 'whybook-sandbox' } };
+const SANDBOX = { kernel_provisioner: { provisioner_name: 'kernel-sandbox' } };
 
 /** The kernelspecs of this machine, as /api/kernelspecs lists them. */
 const SPECS: Record<string, IKernelSpecLike> = {
@@ -104,6 +104,18 @@ describe('kernelChoices', () => {
     ]);
     expect(choices[2].program).toBe(XR[0]);
     expect(kernelChoices(null)).toEqual([]);
+  });
+
+  it('reads the sandbox of a copy that Whybook 0.9 wrote', () => {
+    const [choice] = kernelChoices({
+      'r-sandboxed': {
+        ...SPECS['r-sandboxed'],
+        metadata: {
+          kernel_provisioner: { provisioner_name: 'whybook-sandbox' }
+        }
+      }
+    });
+    expect(choice.sandboxed).toBe(true);
   });
 });
 

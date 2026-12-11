@@ -1,11 +1,11 @@
 """The kernel under Seatbelt, on macOS, through /usr/bin/sandbox-exec.
 
-It was written from Codex's profiles and research/kernel-sandbox.md; its
-tests run on macOS in .github/workflows/sandbox.yml.
+It was written from Codex's profiles; its tests run on macOS in
+.github/workflows/sandbox.yml.
 
 The profile is Codex's base profile and its read-only platform defaults
 (codex/, Apache-2.0, at a pinned commit): everything is denied, then the
-system's libraries and settings may be read. Whybook's rules follow. The
+system's libraries and settings may be read. This package's rules follow. The
 kernel may read the Python environment and map its libraries, read and write
 the notebook's folder, the cache folder and the private folder, and bind and
 reach Unix sockets in the private folder only. No rule allows the network, so
@@ -114,7 +114,7 @@ def profile(policy: Policy) -> tuple[str, dict[str, str]]:
     private = param("PRIVATE", policy.private)
     sections = [(CODEX / name).read_text() for name in CODEX_PROFILES]
     sections += [
-        "; Whybook: the kernel's sandbox, from whybook/sandbox/seatbelt.py.",
+        "; kernel-sandbox: the kernel's sandbox, from kernel_sandbox/seatbelt.py.",
         "; The system.",
         _rule("allow file-read* file-test-existence", [f'(subpath "{path}")' for path in SYSTEM_READ]),
         _rule("allow file-map-executable", [f'(subpath "{path}")' for path in SYSTEM_EXEC]),

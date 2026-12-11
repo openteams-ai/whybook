@@ -6,7 +6,6 @@ on:
   pull_request:
     paths:
       - 'whybook/sandbox/**'
-      - 'jupyter-config/kernels/python3-sandboxed/**'
       - '.github/workflows/sandbox.yml'
   workflow_dispatch:
 
@@ -38,12 +37,13 @@ jobs:
         # Ubuntu 24.04 lets AppArmor refuse unprivileged user namespaces, which bwrap needs.
         sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-    - name: Install the test dependencies
-      run: python -m pip install pytest ipykernel jupyter_client
+    - name: Install kernel-sandbox with the test dependencies
+      run: python -m pip install "./whybook/sandbox[test]"
 
     - name: Test the sandboxed kernel
-      # --noconftest: the suite needs only whybook.sandbox, not the server's fixtures.
-      run: python -m pytest -v -r ap --noconftest whybook/sandbox/tests
+      working-directory: whybook/sandbox
+      # --noconftest: the suite needs only kernel_sandbox, not Whybook's fixtures.
+      run: python -m pytest -v -r ap --noconftest tests
 
     - name: Show what Seatbelt denied
       if: failure() && runner.os == 'macOS'

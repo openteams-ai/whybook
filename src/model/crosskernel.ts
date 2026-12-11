@@ -38,8 +38,11 @@ export interface IKernelChoice {
   program: string;
 }
 
-/** The provisioner of Whybook's sandbox, in a kernelspec's metadata. */
-const SANDBOX = 'whybook-sandbox';
+/**
+ * The names of kernel-sandbox's provisioner, in a kernelspec's metadata. The
+ * sandboxed copies that Whybook 0.9 and earlier wrote name whybook-sandbox.
+ */
+const SANDBOX = new Set(['kernel-sandbox', 'whybook-sandbox']);
 
 /** The language's name in the view's messages: python gives Python. */
 export function languageLabel(language: string): string {
@@ -69,7 +72,7 @@ export function kernelChoices(
       displayName: spec.display_name || spec.name,
       language: spec.language ?? '',
       label: languageLabel(spec.language ?? ''),
-      sandboxed: provisioner === SANDBOX,
+      sandboxed: typeof provisioner === 'string' && SANDBOX.has(provisioner),
       program: argv[0] ?? spec.name
     });
   }

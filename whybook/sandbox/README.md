@@ -1,11 +1,11 @@
 # Sandboxed Jupyter kernels
 
 [![Sandbox](https://github.com/openteams-ai/whybook/actions/workflows/sandbox.yml/badge.svg)](https://github.com/openteams-ai/whybook/actions/workflows/sandbox.yml)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](../../LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/openteams-ai/whybook/blob/main/whybook/sandbox/LICENSE)
 
 Run any Jupyter kernel inside the operating system's own sandbox. Code in a notebook can read and write the notebook's folder, but it cannot read the rest of your home folder, reach the network, or see the Jupyter server's tokens.
 
-![A plain kernel and a sandboxed kernel run the same four cells side by side in JupyterLab. Both list the notebook's folder. Only the plain kernel lists the folders next to it, prints the SSH key from the home folder, and reaches example.com.](../../screenshots/sandbox-kernels.gif)
+![A plain kernel and a sandboxed kernel run the same four cells side by side in JupyterLab. Both list the notebook's folder. Only the plain kernel lists the folders next to it, prints the SSH key from the home folder, and reaches example.com.](https://raw.githubusercontent.com/openteams-ai/whybook/main/screenshots/sandbox-kernels.gif)
 
 A kernel provisioner starts the kernel's own command under bubblewrap on Linux or Seatbelt (through `sandbox-exec`) on macOS, so there is no container, virtual machine or image to set up. The kernel sees:
 
@@ -40,20 +40,35 @@ The profile denies capabilities to the programs that bubblewrap starts, so it ke
 
 ## Usage
 
-Pick the kernel "Python 3 (sandboxed)".
-
-To sandbox another installed kernel, make a sandboxed copy of its kernelspec:
+Install the package in the environment of the Jupyter server:
 
 ```bash
-python -m whybook.sandbox xr
+pip install kernel-sandbox
 ```
 
-This adds "R 4.4.3 (xr, sandboxed)" next to "R 4.4.3 (xr)".
+To sandbox an installed kernel, make a sandboxed copy of its kernelspec:
+
+```bash
+python -m kernel_sandbox python3
+python -m kernel_sandbox xr
+```
+
+This adds "Python 3 (ipykernel, sandboxed)" next to "Python 3 (ipykernel)", and "R 4.4.3 (xr, sandboxed)" next to "R 4.4.3 (xr)".
+
+A copy names the provisioner in its `kernel.json`, and so can a kernelspec that you write:
+
+```json
+"metadata": {
+  "kernel_provisioner": {
+    "provisioner_name": "kernel-sandbox"
+  }
+}
+```
 
 To let a sandboxed kernel read a folder outside the notebook's folder, such as a shared data folder, pass the folder with `--read-only` when you make the copy:
 
 ```bash
-python -m whybook.sandbox python3 --read-only ~/data
+python -m kernel_sandbox python3 --read-only ~/data
 ```
 
 Repeat the option for each additional folder. The list of read-only folders is kept in `metadata.kernel_provisioner.config.read_only` stanza of the `kernel.json`; you can edit it there later.
@@ -110,7 +125,7 @@ Files that the sandboxed kernel writes in the notebook's folder are untrusted ou
 - GPU access.
 - Native Windows support.
 - An indicator in JupyterLab that shows whether a kernel runs in a sandbox.
-- A standalone package: [jupyter-ai-contrib/team-compass#4](https://github.com/jupyter-ai-contrib/team-compass/issues/4).
+- A move to a separate repository: [jupyter-ai-contrib/team-compass#4](https://github.com/jupyter-ai-contrib/team-compass/issues/4).
 
 ## Comparison
 
@@ -153,6 +168,6 @@ This sandbox does not use their code.
 
 ## Acknowledgments
 
-- OpenAI wrote the [Seatbelt profiles of Codex](https://github.com/openai/codex/tree/67a709665ac7b50311b93e32612c9a8281684787/codex-rs/sandboxing/src) that the macOS profile starts from, and the two rules at its end. The profiles are in `codex/` unchanged, with their Apache-2.0 licence and notice.
+- OpenAI wrote the [Seatbelt profiles of Codex](https://github.com/openai/codex/tree/67a709665ac7b50311b93e32612c9a8281684787/codex-rs/sandboxing/src) that the macOS profile starts from, and the two rules at its end. The profiles are in `kernel_sandbox/codex/` unchanged, with their Apache-2.0 licence and notice.
 - The developers of [bubblewrap](https://github.com/containers/bubblewrap), the sandbox of Flatpak, wrote the tool that confines the kernel on Linux.
 - Kevin Bates designed the [kernel provisioners](https://jupyter-client.readthedocs.io/en/latest/provisioning.html) of `jupyter-client`, through which the sandbox starts any kernel.

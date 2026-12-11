@@ -8,7 +8,6 @@ the notebook's folder, the cache folder and the private folder read-write. The
 home folder and `/tmp` are empty, in memory. The kernel gets new user, PID,
 network, IPC, UTS and cgroup namespaces: its network is its own loopback, so it
 reaches the Jupyter server only through the Unix sockets in the private folder.
-research/kernel-sandbox.md has the check this follows.
 
 A bubblewrap with --bind-fd (0.10.0 or later) mounts the notebook's folder,
 and each path that the sandbox shows inside it, by an open descriptor. A

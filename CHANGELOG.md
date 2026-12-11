@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The sandbox of the sandboxed kernels is now a standalone package, [kernel-sandbox](https://pypi.org/project/kernel-sandbox/), which Whybook installs. `python -m kernel_sandbox <kernel name>` makes a sandboxed copy of a kernel, in place of `python -m whybook.sandbox`. The copies that earlier versions made keep working.
+
 ## 0.9.0
 
 ### New

@@ -32,9 +32,9 @@ from jupyter_client.kernelspec import KernelSpecManager
 from jupyter_client.provisioning import LocalProvisioner
 from traitlets.config import Config
 
-from whybook.sandbox import SandboxUnavailable, bwrap
-from whybook.sandbox import provisioner as provisioner_module
-from whybook.sandbox.policy import is_within
+from kernel_sandbox import SandboxUnavailable, bwrap
+from kernel_sandbox import provisioner as provisioner_module
+from kernel_sandbox.policy import is_within
 
 from .test_sandbox import CANNOT, KERNELS, NAME, Sandboxed, executable, folders, linux, provisioner
 from .test_sandbox_folder import ServerKernels, repository
@@ -356,7 +356,7 @@ def test_without_bind_fd_the_notebooks_folder_is_mounted_by_its_path(folders, tm
 def test_without_bind_fd_the_server_logs_one_warning(folders, tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(provisioner_module, "_warned_without_bind_fd", False, raising=False)
     fake = fake_bwrap(tmp_path / "fake", HELP_WITHOUT_FD, version="bubblewrap 0.9.0")
-    log = logging.getLogger("whybook.sandbox.tests.fd_binds")
+    log = logging.getLogger("kernel_sandbox.tests.fd_binds")
     notebook = tmp_path / "project"
     notebook.mkdir()
     with caplog.at_level(logging.WARNING, logger=log.name):

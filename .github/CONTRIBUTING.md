@@ -22,10 +22,10 @@ The extra `claude` serves the Claude Code login, for development only: the serve
 
 ## Set up a checkout
 
-Whybook is one Python package, `whybook`: the helpers that a notebook imports (`import whybook`), the server extension (`whybook.server`) and the frontend extension of the same name. The editable install builds the frontend extension, so it needs [Node.js](https://nodejs.org/en/download), in its latest LTS release. From a clone of this repository:
+Whybook is one Python package, `whybook`: the helpers that a notebook imports (`import whybook`), the server extension (`whybook.server`) and the frontend extension of the same name. The sandbox of the sandboxed kernel is a standalone package, kernel-sandbox, in `whybook/sandbox/`. The editable install builds the frontend extension, so it needs [Node.js](https://nodejs.org/en/download), in its latest LTS release. From a clone of this repository:
 
 ```bash
-pip install --editable ".[dev,test,claude,kernel,demo,models]"
+pip install --editable ./whybook/sandbox --editable ".[dev,test,claude,kernel,demo,models]"
 jupyter-builder develop . --overwrite
 jupyter server extension enable whybook
 jlpm build

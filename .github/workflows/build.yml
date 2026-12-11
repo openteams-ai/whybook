@@ -65,7 +65,7 @@ jobs:
         WHYBOOK_TEST_POSTGRES_URL: postgresql+psycopg://postgres:whybook-tests@localhost:5432/postgres
       run: |
         set -eux
-        python -m pip install ".[test,models]"
+        python -m pip install ./whybook/sandbox ".[test,models]"
 
         pytest -vv -r ap --cov whybook
         jupyter server extension list
@@ -86,13 +86,18 @@ jobs:
 
         pip install build
         python -m build
-        pip uninstall -y "whybook" jupyterlab
+        python -m build whybook/sandbox --outdir dist
+        pip uninstall -y "whybook" kernel-sandbox jupyterlab
 
     - name: Upload extension packages
       uses: actions/upload-artifact@v7
       with:
         name: extension-artifacts
-        path: dist/whybook*
+        # kernel-sandbox's wheel goes with Whybook's, so that every job installs
+        # the kernel-sandbox of this commit instead of the release on PyPI.
+        path: |
+          dist/whybook*
+          dist/kernel_sandbox*
         if-no-files-found: error
 
   test_isolated:
@@ -115,7 +120,7 @@ jobs:
         sudo rm -rf $(which node)
         sudo rm -rf $(which node)
 
-        pip install "jupyterlab>=4.0.0,<5" whybook*.whl
+        pip install "jupyterlab>=4.0.0,<5" whybook*.whl kernel_sandbox*.whl
 
 
         jupyter server extension list
@@ -178,7 +183,7 @@ jobs:
       working-directory: ${{ runner.temp }}
       run: |
         set -eux
-        python -m pip install --only-binary=:all: "$(ls dist/whybook-*.whl)[kernel,demo,models]"
+        python -m pip install --only-binary=:all: "$(ls dist/whybook-*.whl)[kernel,demo,models]" dist/kernel_sandbox-*.whl
 
     - name: Check that the extensions are enabled
       run: |
@@ -261,7 +266,7 @@ jobs:
     # The wheel brings the kernelspec of the sandboxed kernel, and the tests
     # import whybook from the checkout.
     - name: Install the wheel with the dependencies of the tests
-      run: pip install "$(ls whybook*.whl)[test,models]"
+      run: pip install "$(ls whybook*.whl)[test,models]" kernel_sandbox*.whl
 
     - name: Run the Python tests
       run: pytest -vv -r ap
@@ -301,7 +306,7 @@ jobs:
         set -eux
         # --group needs pip 25.1.
         python -m pip install -U "pip>=25.1"
-        python -m pip install "jupyterlab>=4.0.0,<5" "$(ls whybook*.whl)[demo,kernel,plots]"
+        python -m pip install "jupyterlab>=4.0.0,<5" "$(ls whybook*.whl)[demo,kernel,plots]" kernel_sandbox*.whl
         python -m pip install --group ui-tests
 
     - name: Install bubblewrap for the sandboxed kernel
@@ -443,7 +448,7 @@ jobs:
         set -eux
         # --group needs pip 25.1.
         python -m pip install -U "pip>=25.1"
-        python -m pip install --group ui-tests-lite "$(ls whybook*.whl)"
+        python -m pip install --group ui-tests-lite "$(ls whybook*.whl)" kernel_sandbox*.whl
 
     - name: Install the dependencies of the tests
       working-directory: ui-tests

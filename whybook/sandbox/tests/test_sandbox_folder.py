@@ -30,9 +30,9 @@ from jupyter_client.provisioning import LocalProvisioner
 from traitlets import Unicode
 from traitlets.config import Config
 
-from whybook.sandbox import SandboxUnavailable, bwrap, seatbelt
-from whybook.sandbox.policy import is_within
-from whybook.sandbox.provisioner import SandboxProvisioner
+from kernel_sandbox import SandboxUnavailable, bwrap, seatbelt
+from kernel_sandbox.policy import is_within
+from kernel_sandbox.provisioner import SandboxProvisioner
 
 from .test_sandbox import (
     CANNOT,

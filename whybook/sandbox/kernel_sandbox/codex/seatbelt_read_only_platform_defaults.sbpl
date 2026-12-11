@@ -2,7 +2,7 @@
 ; at commit 67a709665ac7b50311b93e32612c9a8281684787,
 ; https://github.com/openai/codex/blob/67a709665ac7b50311b93e32612c9a8281684787/codex-rs/sandboxing/src/seatbelt_read_only_platform_defaults.sbpl
 ; OpenAI Codex, Copyright 2025 OpenAI. Licensed under the Apache License, Version 2.0:
-; see LICENSE and NOTICE in this folder. whybook/sandbox/seatbelt.py adds Whybook's rules after it.
+; see LICENSE and NOTICE in this folder. kernel_sandbox/seatbelt.py adds its own rules after it.
 ; macOS platform defaults included when a split filesystem policy requests `:minimal`.
 
 ; Read access to standard system paths

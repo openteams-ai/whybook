@@ -53,7 +53,7 @@ const SPECS = {
 
 /** The metadata of a kernelspec that runs in Whybook's sandbox. */
 const IN_THE_SANDBOX = {
-  metadata: { kernel_provisioner: { provisioner_name: 'whybook-sandbox' } }
+  metadata: { kernel_provisioner: { provisioner_name: 'kernel-sandbox' } }
 };
 /** The kernels of SPECS, and two kernels of Whybook's sandbox. */
 const WITH_SANDBOX = {

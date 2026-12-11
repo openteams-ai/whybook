@@ -53,7 +53,7 @@ function SandboxQuestion(props: {
       </p>
       <p>
         To keep the work in the sandbox, make a sandboxed copy of the kernel:{' '}
-        <code>python -m whybook.sandbox {kernel}</code>
+        <code>python -m kernel_sandbox {kernel}</code>
       </p>
     </div>
   );

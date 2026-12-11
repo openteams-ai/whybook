@@ -1,8 +1,8 @@
-"""The sandboxed kernel (whybook/sandbox/), started through jupyter_client as the Jupyter server starts it.
+"""The sandboxed kernel (kernel_sandbox/), started through jupyter_client as the Jupyter server starts it.
 
-The kernels come from the kernelspec that the package installs,
-jupyter-config/kernels/python3-sandboxed, and run under bubblewrap on Linux
-and under Seatbelt on macOS. The tests that start one skip when the system's
+The kernels come from the kernelspec tests/kernels/python3-sandboxed, which
+names the provisioner as a sandboxed copy does, and run under bubblewrap on
+Linux and under Seatbelt on macOS. The tests that start one skip when the system's
 sandbox cannot run on this machine; the others check the arguments, the
 profile and the messages on any system.
 """
@@ -10,13 +10,11 @@ profile and the messages on any system.
 from __future__ import annotations
 
 import base64
-import importlib.util
 import json
 import os
 import re
 import shutil
 import socket
-import struct
 import subprocess
 import sys
 import tempfile
@@ -32,14 +30,14 @@ from jupyter_client.kernelspec import KernelSpecManager
 from jupyter_client.provisioning.factory import KernelProvisionerFactory
 from traitlets.config import Config
 
-from whybook.sandbox import SandboxUnavailable, bwrap, kernelspec, seatbelt
-from whybook.sandbox.policy import Policy, symlink_chain
-from whybook.sandbox.provisioner import CHECK_EXECUTABLE, INSIDE_CONNECTION_FILE
+from kernel_sandbox import SandboxUnavailable, bwrap, kernelspec, seatbelt
+from kernel_sandbox.policy import Policy, symlink_chain
+from kernel_sandbox.provisioner import CHECK_EXECUTABLE, INSIDE_CONNECTION_FILE
 
-REPO = Path(__file__).resolve().parents[3]
-KERNELS = REPO / "jupyter-config" / "kernels"
+REPO = Path(__file__).resolve().parents[1]
+KERNELS = Path(__file__).resolve().parent / "kernels"
 NAME = "python3-sandboxed"
-ENTRY_POINT = "whybook.sandbox:SandboxProvisioner"
+ENTRY_POINT = "kernel_sandbox:SandboxProvisioner"
 GROUP = "jupyter_client.kernel_provisioners"
 
 
@@ -99,12 +97,12 @@ def provisioner():
     checks that pyproject.toml gives the same name the same class.
     """
     factory = KernelProvisionerFactory.instance()
-    added = not factory._check_availability("whybook-sandbox")
+    added = not factory._check_availability(kernelspec.PROVISIONER)
     if added:
-        factory.provisioners["whybook-sandbox"] = EntryPoint("whybook-sandbox", ENTRY_POINT, GROUP)
+        factory.provisioners[kernelspec.PROVISIONER] = EntryPoint(kernelspec.PROVISIONER, ENTRY_POINT, GROUP)
     yield
     if added:
-        factory.provisioners.pop("whybook-sandbox", None)
+        factory.provisioners.pop(kernelspec.PROVISIONER, None)
 
 
 @pytest.fixture(scope="module")
@@ -117,7 +115,7 @@ def folders():
     """
     base = Path.home() / ".cache"
     base.mkdir(exist_ok=True)
-    root = Path(tempfile.mkdtemp(dir=base, prefix="whybook-sandbox-test-"))
+    root = Path(tempfile.mkdtemp(dir=base, prefix="kernel-sandbox-test-"))
     runtime = Path(tempfile.mkdtemp(prefix="wbrt"))
     cache = Path(tempfile.mkdtemp(prefix="wbcache"))
     notebook = root / "analysis"
@@ -222,7 +220,7 @@ def kernel(folders):
 
 
 def private_folders(folders) -> set[Path]:
-    return set((folders.runtime / "whybook-sandbox").glob("k*"))
+    return set((folders.runtime / "kernel-sandbox").glob("k*"))
 
 
 def attempt(code: str) -> str:
@@ -361,7 +359,7 @@ def test_a_restart_keeps_the_sandbox_and_a_shutdown_removes_its_folder(folders):
         connection = started.km.connection_file
         private = Path(connection).parent
         # On macOS /var is a link to /private/var, which the provisioner resolves.
-        assert private.parent.resolve() == (folders.runtime / "whybook-sandbox").resolve()
+        assert private.parent.resolve() == (folders.runtime / "kernel-sandbox").resolve()
         assert started.run("x = 1")["status"] == "ok"
         started.km.restart_kernel(now=True)
         started.kc.wait_for_ready(timeout=60)
@@ -458,23 +456,10 @@ def test_missing_sandbox_exec_says_so():
     assert "macOS does not nest them" in nested
 
 
-def test_the_kernelspec_names_the_provisioner_and_interrupts_by_message():
-    spec = json.loads((KERNELS / NAME / "kernel.json").read_text())
-    assert spec["display_name"] == "Python 3 (sandboxed)"
-    # jupyter_client replaces "python" with the Jupyter server's interpreter.
-    assert spec["argv"] == ["python", "-m", "ipykernel_launcher", "-f", "{connection_file}"]
-    # The provisioner passes a signal into the sandbox too; the shipped spec
-    # keeps message interrupts, and a copy keeps the original's mode.
-    assert spec["interrupt_mode"] == "message"
-    assert spec["metadata"]["kernel_provisioner"] == {"provisioner_name": "whybook-sandbox"}
-
-
-def test_pyproject_registers_the_provisioner_and_installs_the_kernelspec():
+def test_pyproject_registers_the_provisioner():
     tomllib = pytest.importorskip("tomllib")
     project = tomllib.loads((REPO / "pyproject.toml").read_text())
-    assert project["project"]["entry-points"][GROUP] == {"whybook-sandbox": ENTRY_POINT}
-    shared = project["tool"]["hatch"]["build"]["targets"]["wheel"]["shared-data"]
-    assert shared[f"jupyter-config/kernels/{NAME}"] == f"share/jupyter/kernels/{NAME}"
+    assert project["project"]["entry-points"][GROUP] == {kernelspec.PROVISIONER: ENTRY_POINT}
 
 
 def policy(tmp_path: Path) -> Policy:
@@ -489,7 +474,7 @@ def policy(tmp_path: Path) -> Policy:
     (env / "bin" / "python").touch()
     private = tmp_path / "runtime" / "k1"
     private.mkdir(parents=True)
-    cache = home / ".cache" / "whybook"
+    cache = home / ".cache" / "kernel-sandbox"
     cache.mkdir(parents=True)
     return Policy(
         workdir=home / "link" / "analysis",
@@ -614,7 +599,7 @@ def test_the_profile_compiles_and_runs_python(tmp_path):
 
 
 # Kernels that do not run Python: their environment, their signals, and the
-# sandboxed copy of their kernelspec (whybook/sandbox/kernelspec.py).
+# sandboxed copy of their kernelspec (kernel_sandbox/kernelspec.py).
 
 
 def executable(path: Path, text: str) -> Path:
@@ -651,7 +636,7 @@ def test_the_command_of_a_kernel_that_is_not_python(folders, tmp_path, monkeypat
                 "env": {"R_HOME": r_home, "LD_LIBRARY_PATH": r_lib},
                 "metadata": {
                     "kernel_provisioner": {
-                        "provisioner_name": "whybook-sandbox",
+                        "provisioner_name": "kernel-sandbox",
                         "config": {"read_only": [str(depot), str(holder)]},
                     }
                 },
@@ -719,7 +704,7 @@ def test_a_kernel_that_is_not_on_the_path_says_so(folders, tmp_path):
                 "argv": ["no-such-kernel-anywhere", "{connection_file}"],
                 "display_name": "Gone",
                 "language": "gone",
-                "metadata": {"kernel_provisioner": {"provisioner_name": "whybook-sandbox"}},
+                "metadata": {"kernel_provisioner": {"provisioner_name": "kernel-sandbox"}},
             }
         )
     )
@@ -880,7 +865,7 @@ def test_a_sandboxed_copy_of_a_kernelspec(tmp_path, monkeypatch, capsys):
     assert f'Installed "R 4.4.3 (xr, sandboxed)" in {copy}' in capsys.readouterr().out
     spec = json.loads((copy / "kernel.json").read_text())
     assert spec["display_name"] == "R 4.4.3 (xr, sandboxed)"
-    assert spec["metadata"] == {"debugger": False, "kernel_provisioner": {"provisioner_name": "whybook-sandbox"}}
+    assert spec["metadata"] == {"debugger": False, "kernel_provisioner": {"provisioner_name": "kernel-sandbox"}}
     # The same command, language and environment; the original's interrupt mode, here the default.
     assert {key: spec[key] for key in ("argv", "language", "env")} == {key: original[key] for key in ("argv", "language", "env")}
     assert "interrupt_mode" not in spec
@@ -904,27 +889,10 @@ def test_the_names_and_settings_of_a_sandboxed_copy():
     assert kernelspec.sandboxed_display_name("Julia 1.11") == "Julia 1.11 (sandboxed)"
     spec = kernelspec.sandboxed_spec({"display_name": "Julia 1.11", "language": "julia"}, read_only=["~/.julia"])
     assert spec["metadata"]["kernel_provisioner"] == {
-        "provisioner_name": "whybook-sandbox",
+        "provisioner_name": "kernel-sandbox",
         "config": {"read_only": ["~/.julia"]},
     }
     other = {"display_name": "Remote", "metadata": {"kernel_provisioner": {"provisioner_name": "docker-provisioner"}}}
     with pytest.raises(kernelspec.KernelspecError, match="through the provisioner docker-provisioner"):
         kernelspec.sandboxed_spec(other)
 
-
-def png_size(path: Path) -> tuple[int, int]:
-    data = path.read_bytes()
-    assert data[:8] == b"\x89PNG\r\n\x1a\n"
-    return struct.unpack(">II", data[16:24])
-
-
-def test_the_python_icon_is_ipykernels_logo_in_the_box():
-    icon = (KERNELS / NAME / "logo-svg.svg").read_text()
-    assert f'stroke="{kernelspec.EDGE}"' in icon and "python.org/psf/trademarks" in icon
-    found = importlib.util.find_spec("ipykernel")
-    logo = Path(found.origin).parent / "resources" / "logo-svg.svg" if found else None
-    if logo is not None and logo.exists():
-        # The logo unaltered, as ipykernel ships it.
-        assert kernelspec.logo_href(logo) in icon
-    for size in (32, 64):
-        assert png_size(KERNELS / NAME / f"logo-{size}x{size}.png") == (size, size)

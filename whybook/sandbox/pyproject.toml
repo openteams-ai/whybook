@@ -1,0 +1,52 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kernel-sandbox"
+version = "0.1.0"
+description = "Run any Jupyter kernel in the operating system's own sandbox: bubblewrap on Linux, Seatbelt on macOS."
+readme = "README.md"
+license = "Apache-2.0"
+# The Seatbelt profiles in kernel_sandbox/codex/ are OpenAI Codex's: their LICENSE and NOTICE ship with them.
+license-files = ["LICENSE", "kernel_sandbox/codex/LICENSE", "kernel_sandbox/codex/NOTICE"]
+requires-python = ">=3.11"
+authors = [{ name = "Michal Krassowski" }]
+keywords = ["jupyter", "kernel", "sandbox", "bubblewrap", "seatbelt"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Framework :: Jupyter",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Security",
+]
+dependencies = [
+    # The floor of Jupyter Server 2.13, the oldest server that the sandbox supports.
+    "jupyter_client>=7.4.4",
+    "jupyter_core",
+    "traitlets",
+]
+
+[project.optional-dependencies]
+test = [
+    "ipykernel",
+    "pytest",
+]
+
+[project.urls]
+Source = "https://github.com/openteams-ai/whybook/tree/main/whybook/sandbox"
+Issues = "https://github.com/openteams-ai/whybook/issues"
+
+[project.entry-points."jupyter_client.kernel_provisioners"]
+kernel-sandbox = "kernel_sandbox:SandboxProvisioner"
+
+[tool.hatch.build.targets.wheel]
+packages = ["kernel_sandbox"]

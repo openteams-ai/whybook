@@ -137,13 +137,13 @@ A guard model on this machine can also read the prompts and the code, in additio
 
 ## The sandboxed kernel
 
-The kernel "Python 3 (sandboxed)" sees the notebook's folder and no network, under bubblewrap on Linux and Seatbelt on macOS, and holds no secrets in its environment. `python -m whybook.sandbox <kernel name>` makes a sandboxed copy of another kernel, such as R. The review guard asks about less in the sandbox, since code there cannot reach the network or the files outside the folder.
+The kernel "Python 3 (sandboxed)" sees the notebook's folder and no network, under bubblewrap on Linux and Seatbelt on macOS, and holds no secrets in its environment. `python -m kernel_sandbox <kernel name>` makes a sandboxed copy of another kernel, such as R. The review guard asks about less in the sandbox, since code there cannot reach the network or the files outside the folder.
 
 The folder's `.git` is read-only in the sandbox: a cell can read the repository, and cannot commit or change its settings. A notebook's folder that is a link to a place outside the Jupyter server's folder gets no sandboxed kernel.
 
 A sandboxed kernel shares its folder with the kernels and the programs that start there later, outside the sandbox: what it writes into the folder stays there. The review guard asks when an agent's code names a file that such programs run when they start in the folder, such as `sitecustomize.py`, `.Rprofile` or a module with the name of an installed package. This is a warning and no guarantee: the guard reads the agent's code as it is written, does not see a file name that the code builds, and does not read your own cells.
 
-An agent of a notebook in the sandbox keeps its work there. When it needs another language, as for "Would I get the same results in R?", it takes the sandboxed kernel of that language. Where the language has none, Whybook asks you before a kernel starts outside the sandbox; `python -m whybook.sandbox <kernel name>` makes the sandboxed copy that avoids the question.
+An agent of a notebook in the sandbox keeps its work there. When it needs another language, as for "Would I get the same results in R?", it takes the sandboxed kernel of that language. Where the language has none, Whybook asks you before a kernel starts outside the sandbox; `python -m kernel_sandbox <kernel name>` makes the sandboxed copy that avoids the question.
 
 ![In a notebook on the kernel "Python 3 (sandboxed)", Whybook asks "Start a kernel outside the sandbox?", because the AI asks for the kernel R 4.4.3 (xr) and R has no sandboxed kernel. The question gives the command python -m whybook.sandbox xr, and the buttons are "Don't start" and "Start outside the sandbox".](img/security-sandbox-kernel.png)
 

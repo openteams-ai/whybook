@@ -36,7 +36,7 @@ Three videos show Whybook at work:
 - **Branch in parallel.** Shift+drop turns a question into a branch, and Alt+drop starts several branches at once. Each branch runs in its own kernel subshell (JEP 91, ipykernel 7), on the same data, and the notebook stays one list of cells.
 - **Answers that need AI.** For a question that needs a new cell, an agent adds and runs the cells it needs, and ends with a short answer that links the cells that show it. An edit, a branch or a preview gets one cell. Every cell that a model wrote is marked, and one click removes the cells of a run.
 - **Python and R.** In an R kernel, Whybook lists the variables, shows the chips and offers the questions, and a model writes the code of each answer in R. The templates write Python only.
-- **A kernel in a sandbox.** "Python 3 (sandboxed)" sees the notebook's folder and no network, under bubblewrap on Linux and Seatbelt on macOS. `python -m whybook.sandbox <kernel name>` makes a sandboxed copy of any other kernel, such as R.
+- **A kernel in a sandbox.** "Python 3 (sandboxed)" sees the notebook's folder and no network, under bubblewrap on Linux and Seatbelt on macOS. `python -m kernel_sandbox <kernel name>` makes a sandboxed copy of any other kernel, such as R.
 
 ![A selection of weeks 14 to 24 on the plot of cell [4]. Whybook counts 2,050 rows and 262 patients behind it, reports that A minus B is +1.86 there and +1.33 elsewhere, and offers five questions, each with its place in the notebook.](https://raw.githubusercontent.com/openteams-ai/whybook/main/screenshots/plot-selection.png)
 
@@ -101,7 +101,7 @@ Report a problem or ask a question in [the issues](https://github.com/openteams-
 pip uninstall whybook
 ```
 
-pip leaves Whybook's folder in Jupyter's data folder, with the keys and sign-ins of the AI models panel in `keys.json`. To remove them, delete the `whybook` folder in the folder that `jupyter --data-dir` prints. The models that Whybook downloaded stay in the caches of Hugging Face and moonshine-voice, and in `~/.cache/whybook`. A kernel copied with `python -m whybook.sandbox` stays until `jupyter kernelspec remove <name>`. Whybook also installs jupyterlab-unfold, and the file browser stays a tree until `pip uninstall jupyterlab-unfold`.
+pip leaves Whybook's folder in Jupyter's data folder, with the keys and sign-ins of the AI models panel in `keys.json`. To remove them, delete the `whybook` folder in the folder that `jupyter --data-dir` prints. The models that Whybook downloaded stay in the caches of Hugging Face and moonshine-voice, and in `~/.cache/whybook`. A kernel copied with `python -m kernel_sandbox` stays until `jupyter kernelspec remove <name>`. Whybook also installs jupyterlab-unfold, and the file browser stays a tree until `pip uninstall jupyterlab-unfold`.
 
 ## Troubleshoot
 
@@ -124,4 +124,4 @@ jupyter labextension list
 
 ## License
 
-Whybook is under the Apache License 2.0: see [LICENSE](https://github.com/openteams-ai/whybook/blob/main/LICENSE). The Seatbelt profiles in `whybook/sandbox/codex/` come from OpenAI Codex, under the same licence, with its LICENSE and NOTICE.
+Whybook is under the Apache License 2.0: see [LICENSE](https://github.com/openteams-ai/whybook/blob/main/LICENSE).
