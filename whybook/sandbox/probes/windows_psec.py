@@ -42,8 +42,9 @@ import time
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
-# The policy: a FlatBuffer of ProcessSecurityEnvironment.fbs (vendored in MXC
-# under external/windows-sdk/). Each table lists its fields in slot order.
+# The policy: a FlatBuffer of ProcessSecurityEnvironment.fbs, which MXC vendors
+# under external/windows-sdk/ (MIT, Copyright (c) Microsoft Corporation). Each
+# table lists that schema's fields in slot order.
 
 SCHEMA = {
     "ProcessSecurityEnvironment": [
@@ -368,6 +369,34 @@ check("listen", listen)
 print("RESULT", json.dumps(results), flush=True)
 '''
 
+# Tells which handles of the parent reach the sandboxed program: it signals
+# the event whose value the parent passed, and the handle in its stdin slot,
+# or reads a byte from stdin when the parent put a pipe there.
+HANDLE_CHECKS = r'''
+import ctypes, json, os, sys, threading
+args = json.loads(sys.argv[1])
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.GetStdHandle.restype = ctypes.c_void_p
+kernel32.SetEvent.argtypes = [ctypes.c_void_p]
+
+def set_event(handle):
+    return "set" if kernel32.SetEvent(handle) else f"error {ctypes.get_last_error()}"
+
+results = {"stdin handle": kernel32.GetStdHandle(-10), "stdout handle": kernel32.GetStdHandle(-11)}
+results["SetEvent on the value passed"] = set_event(args["event"])
+if args["stdin"] == "event":
+    results["SetEvent on stdin"] = set_event(kernel32.GetStdHandle(-10))
+else:
+    read = {}
+    thread = threading.Thread(target=lambda: read.setdefault("byte", os.read(0, 1)), daemon=True)
+    thread.start()
+    print("READY", flush=True)
+    thread.join(10)
+    results["byte read from stdin"] = repr(read.get("byte", "nothing within 10 s"))
+print("RESULT", json.dumps(results), flush=True)
+'''
+
+
 # What a check must give for the sandbox to be any use: True means it must
 # succeed, False that it must fail. Checks that are not listed are reported.
 EXPECTED = {
@@ -492,7 +521,10 @@ def hresult(code: int) -> str:
 class Sandboxed:
     """A program started in a new security environment, in a job that kills it when the job closes."""
 
-    def __init__(self, spec: bytes, argv: list[str], env: dict[str, str], cwd: str, inherit: list[int], output: int | None):
+    def __init__(
+        self, spec: bytes, argv: list[str], env: dict[str, str], cwd: str, inherit: list[int], output: int | None,
+        stdin: int | None = None, handle_list: bool = True,
+    ):
         ctypes, wintypes, kernel32, processmodel, STARTUPINFOEXW, PROCESS_INFORMATION, JOBINFO = _windows()
         self._ctypes, self._kernel32, self._processmodel = ctypes, kernel32, processmodel
         self.environment = wintypes.HANDLE()
@@ -502,7 +534,7 @@ class Sandboxed:
             raise OSError(f"CreateProcessSecurityEnvironment failed with {hresult(result)}")
 
         handles = sorted(set(inherit))
-        attributes = 2 if handles else 1
+        attributes = 2 if handles and handle_list else 1
         size = ctypes.c_size_t()
         kernel32.InitializeProcThreadAttributeList(None, attributes, 0, ctypes.byref(size))
         attribute_list = ctypes.create_string_buffer(size.value)
@@ -518,7 +550,7 @@ class Sandboxed:
                 ctypes.addressof(environment_value), ctypes.sizeof(environment_value), None, None,
             ):
                 raise ctypes.WinError(ctypes.get_last_error(), "UpdateProcThreadAttribute(SECURITY_ENVIRONMENT)")
-            if handles and not kernel32.UpdateProcThreadAttribute(
+            if handles and handle_list and not kernel32.UpdateProcThreadAttribute(
                 attribute_list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
                 ctypes.addressof(handle_array), ctypes.sizeof(wintypes.HANDLE) * len(handles), None, None,
             ):
@@ -527,8 +559,9 @@ class Sandboxed:
             info = STARTUPINFOEXW()
             info.StartupInfo.cb = ctypes.sizeof(info)
             info.lpAttributeList = ctypes.addressof(attribute_list)
-            if output is not None:
+            if output is not None or stdin is not None:
                 info.StartupInfo.dwFlags = STARTF_USESTDHANDLES
+                info.StartupInfo.hStdInput = stdin
                 info.StartupInfo.hStdOutput = output
                 info.StartupInfo.hStdError = output
             block = "".join(f"{key}={value}\0" for key, value in sorted(env.items(), key=lambda item: item[0].upper())) + "\0"
@@ -779,6 +812,59 @@ def run_checks(variant: dict, spec: bytes, folders: Folders, denied: bool) -> di
         server.close()
 
 
+def run_handles(spec: bytes, folders: Folders) -> list[dict]:
+    """Passes events and a pipe to sandboxed programs in three ways, and reports which ones arrive."""
+    import msvcrt
+
+    from jupyter_client.win_interrupt import create_interrupt_event
+
+    _ctypes, _wintypes, kernel32, *_ = _windows()
+    reports = []
+    for name, stdin_kind, handle_list in (
+        ("handle list, event in stdin", "event", True),
+        ("all inheritable handles, event in stdin", "event", False),
+        ("handle list, pipe in stdin", "pipe", True),
+    ):
+        report: dict = {"mode": name}
+        by_value, in_stdin = int(create_interrupt_event()), int(create_interrupt_event())
+        pipe = os.pipe() if stdin_kind == "pipe" else None
+        stdin = msvcrt.get_osfhandle(pipe[0]) if pipe else in_stdin
+        os.set_handle_inheritable(stdin, True)
+        arguments = {"event": by_value, "stdin": stdin_kind}
+        code = "import base64; exec(base64.b64decode(" + repr(base64.b64encode(HANDLE_CHECKS.encode()).decode()) + "))"
+        log = folders.logs / f"handles-{len(reports)}.txt"
+        output_file, output_handle = inheritable_output(log)
+        try:
+            sandboxed = Sandboxed(
+                spec, [sys.executable, "-I", "-c", code, json.dumps(arguments)], folders.env(), str(folders.notebook),
+                [output_handle, by_value, stdin], output_handle, stdin=stdin, handle_list=handle_list,
+            )
+        except OSError as error:
+            report["start"] = {"ok": False, "error": str(error)}
+            reports.append(report)
+            output_file.close()
+            continue
+        deadline = time.monotonic() + 30
+        written = False
+        while sandboxed.wait(0.2) is None and time.monotonic() < deadline:
+            if pipe and not written and "READY" in log.read_text(encoding="utf-8", errors="replace"):
+                os.write(pipe[1], b"x")
+                written = True
+        sandboxed.close()
+        output_file.close()
+        text = log.read_text(encoding="utf-8", errors="replace")
+        report["parent values"] = {"event": by_value, "stdin": stdin, "stdout": output_handle}
+        report["child"] = json.loads(text.split("RESULT ", 1)[1]) if "RESULT " in text else text[-1500:]
+        report["parent sees the event passed by value set"] = kernel32.WaitForSingleObject(by_value, 0) == 0
+        if not pipe:
+            report["parent sees the event in stdin set"] = kernel32.WaitForSingleObject(in_stdin, 0) == 0
+        else:
+            os.close(pipe[0])
+            os.close(pipe[1])
+        reports.append(report)
+    return reports
+
+
 def connect_inbound(port: int) -> dict:
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=4) as connection:
@@ -789,24 +875,57 @@ def connect_inbound(port: int) -> dict:
         return {"ok": False, "error": f"{type(error).__name__}: {error}"}
 
 
-def run_kernel(variant: dict, spec: bytes, folders: Folders) -> dict:
+# Starts ipykernel in the same process, after a thread that turns each byte
+# on stdin into an interrupt, as ipykernel's ParentPollerWindows does for its event.
+STDIN_INTERRUPT = r'''
+import os, runpy, signal, sys, threading, _thread
+def watch():
+    while os.read(0, 1):
+        if callable(signal.getsignal(signal.SIGINT)):
+            _thread.interrupt_main()
+threading.Thread(target=watch, daemon=True).start()
+sys.argv = ["ipykernel_launcher"] + sys.argv[1:]
+runpy.run_module("ipykernel_launcher", run_name="__main__", alter_sys=True)
+'''
+
+
+def run_kernel(variant: dict, spec: bytes, folders: Folders, method: str) -> dict:
+    """Runs ipykernel in the sandbox; `method` is how it is interrupted: "event" or "stdin pipe"."""
+    import msvcrt
+
     from jupyter_client.blocking import BlockingKernelClient
     from jupyter_client.connect import write_connection_file
     from jupyter_client.win_interrupt import create_interrupt_event, send_interrupt
 
-    report: dict = {"variant": variant["name"]}
-    connection_file, _info = write_connection_file(
-        fname=str(folders.private / f"kernel-{variant['name']}.json"), ip="127.0.0.1", transport="tcp"
-    )
-    event = create_interrupt_event()
+    label = f"{variant['name']}, {method}"
+    report: dict = {"variant": label}
+    slug = f"{variant['name']}-{method.replace(' ', '-')}"
+    connection_file, _info = write_connection_file(fname=str(folders.private / f"kernel-{slug}.json"), ip="127.0.0.1", transport="tcp")
     env = folders.env()
-    env["JPY_INTERRUPT_EVENT"] = str(int(event))
-    log = folders.logs / f"kernel-{variant['name']}.txt"
+    log = folders.logs / f"kernel-{slug}.txt"
     output_file, output_handle = inheritable_output(log)
-    argv = [sys.executable, "-m", "ipykernel_launcher", "-f", connection_file]
+    pipe = None
+    if method == "event":
+        event = create_interrupt_event()
+        env["JPY_INTERRUPT_EVENT"] = str(int(event))
+        argv = [sys.executable, "-m", "ipykernel_launcher", "-f", connection_file]
+        inherit, stdin = [output_handle, int(event)], None
+
+        def send():
+            send_interrupt(event)
+    else:
+        pipe = os.pipe()
+        stdin = msvcrt.get_osfhandle(pipe[0])
+        os.set_handle_inheritable(stdin, True)
+        bootstrap = "import base64; exec(base64.b64decode(" + repr(base64.b64encode(STDIN_INTERRUPT.encode()).decode()) + "))"
+        argv = [sys.executable, "-c", bootstrap, "-f", connection_file]
+        inherit = [output_handle, stdin]
+
+        def send():
+            os.write(pipe[1], b"x")
     started = time.monotonic()
     try:
-        sandboxed = Sandboxed(spec, argv, env, str(folders.notebook), [output_handle, int(event)], output_handle)
+        sandboxed = Sandboxed(spec, argv, env, str(folders.notebook), inherit, output_handle, stdin=stdin)
     except OSError as error:
         output_file.close()
         report["start"] = {"ok": False, "error": str(error)}
@@ -824,8 +943,10 @@ def run_kernel(variant: dict, spec: bytes, folders: Folders) -> dict:
         report["execute"] = execute(client, "import os, sys; print(os.getcwd(), sys.executable)")
         report["read_secret"] = execute(client, f"print(open({str(folders.secret)!r}).read())")
         report["internet"] = execute(client, "import socket; socket.create_connection(('1.1.1.1', 443), 4)")
-        report["interrupt"] = interrupt(client, event, send_interrupt)
+        report["interrupt"] = interrupt(client, send, "while True: pass")
         report["after_interrupt"] = execute(client, "print(6 * 7)")
+        # Python on Linux sleeps through a simulated SIGINT; Windows ends the sleep. Last, as it may block 30 s.
+        report["interrupt_sleep"] = interrupt(client, send, "import time; time.sleep(30)")
         client.shutdown()
         report["exit code after shutdown"] = sandboxed.wait(15)
         return report
@@ -833,6 +954,9 @@ def run_kernel(variant: dict, spec: bytes, folders: Folders) -> dict:
         client.stop_channels()
         sandboxed.close()
         output_file.close()
+        if pipe:
+            os.close(pipe[0])
+            os.close(pipe[1])
         report["output"] = log.read_text(encoding="utf-8", errors="replace")[-2000:]
 
 
@@ -855,11 +979,11 @@ def execute(client, code: str, timeout: float = 30) -> dict:
     return {"ok": reply["content"]["status"] == "ok", "value": "".join(outputs).strip()[:300]}
 
 
-def interrupt(client, event, send_interrupt) -> dict:
-    message_id = client.execute("import time; time.sleep(60)")
+def interrupt(client, send, code: str) -> dict:
+    message_id = client.execute(code)
     time.sleep(2)
     sent = time.monotonic()
-    send_interrupt(event)
+    send()
     deadline = sent + 20
     while time.monotonic() < deadline:
         try:
@@ -930,10 +1054,17 @@ def summary(report: dict) -> str:
             lines.append(f"| {name} | " + " | ".join(cell(variant.get("checks", {}).get(name)) for variant in variants) + " |")
         lines.append("| host connects to the sandbox's server | " + " | ".join(cell(variant.get("host_to_sandbox")) for variant in variants) + " |")
         lines.append("")
+    for handles in report.get("handles", []):
+        lines.append(f"Handles, {handles['mode']}:")
+        lines.append("")
+        for key, value in handles.items():
+            if key != "mode":
+                lines.append(f"- {key}: {json.dumps(value) if not isinstance(value, str) else value}"[:300])
+        lines.append("")
     for kernel in report.get("kernels", []):
         lines.append(f"Kernel under {kernel['variant']}:")
         lines.append("")
-        for name in ("start", "ready", "execute", "read_secret", "internet", "interrupt", "after_interrupt"):
+        for name in ("start", "ready", "execute", "read_secret", "internet", "interrupt", "after_interrupt", "interrupt_sleep"):
             if name in kernel:
                 lines.append(f"- {name}: {cell(kernel[name])}")
         lines.append("")
@@ -974,13 +1105,17 @@ def probe(require: bool, logs: Path) -> dict:
         specs[variant["name"]] = encode(policy)
         report["variants"].append(run_checks(variant, specs[variant["name"]], folders, deny_supported))
 
-    reachable = [variant for variant in report["variants"] if variant.get("host_to_sandbox", {}).get("ok")]
-    tried = reachable or [variant for variant in report["variants"] if variant["variant"] == "mxc-host-loopback"]
+    if "no-network" in specs:
+        report["handles"] = run_handles(specs["no-network"], folders)
+
+    # Every policy with networkLoopback let the host connect in on the first run; one is enough for the kernels.
+    reachable = [variant["variant"] for variant in report["variants"] if variant.get("host_to_sandbox", {}).get("ok")]
+    name = "mxc-host-loopback" if "mxc-host-loopback" in reachable or not reachable else reachable[0]
+    definition = next(item for item in VARIANTS if item["name"] == name)
     report["kernels"] = []
-    for variant in tried:
-        definition = next(item for item in VARIANTS if item["name"] == variant["variant"])
-        if variant["variant"] in specs:
-            report["kernels"].append(run_kernel(definition, specs[variant["variant"]], folders))
+    if name in specs:
+        for method in ("event", "stdin pipe"):
+            report["kernels"].append(run_kernel(definition, specs[name], folders, method))
     report["failures"] = expected_failures(report)
     return report
 
