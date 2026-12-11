@@ -895,7 +895,7 @@ runpy.run_module("ipykernel_launcher", run_name="__main__", alter_sys=True)
 
 
 def run_kernel(variant: dict, spec: bytes, folders: Folders, method: str) -> dict:
-    """Runs ipykernel in the sandbox; `method` is how it is interrupted: "event" or "stdin pipe"."""
+    """Runs ipykernel in the sandbox; `method` is how it is interrupted: "stdin pipe" or "event in stdin"."""
     import msvcrt
 
     from jupyter_client.blocking import BlockingKernelClient
@@ -910,11 +910,12 @@ def run_kernel(variant: dict, spec: bytes, folders: Folders, method: str) -> dic
     log = folders.logs / f"kernel-{slug}.txt"
     output_file, output_handle = inheritable_output(log)
     pipe = None
-    if method == "event":
+    if method == "event in stdin":
+        # Only the standard handles reach the sandbox, duplicated: the second run found stdin at 4 in every program.
         event = create_interrupt_event()
-        env["JPY_INTERRUPT_EVENT"] = str(int(event))
+        env["JPY_INTERRUPT_EVENT"] = "4"
         argv = [sys.executable, "-m", "ipykernel_launcher", "-f", connection_file]
-        inherit, stdin = [output_handle, int(event)], None
+        inherit, stdin = [output_handle, int(event)], int(event)
 
         def send():
             send_interrupt(event)
@@ -937,20 +938,20 @@ def run_kernel(variant: dict, spec: bytes, folders: Folders, method: str) -> dic
         return report
     client = BlockingKernelClient()
     client.load_connection_file(connection_file)
-    client.start_channels()
+    # The heartbeat calls a kernel dead after 1 s without a beat, and one started in 3.1 s; the process tells instead.
+    client.start_channels(hb=False)
     try:
-        try:
-            client.wait_for_ready(timeout=60)
-            report["ready"] = {"ok": True, "value": f"{time.monotonic() - started:.1f} s"}
-        except RuntimeError as error:
-            report["ready"] = {"ok": False, "error": str(error), "exit code": sandboxed.wait(0)}
+        problem = wait_ready(client, sandboxed, 60)
+        if problem:
+            report["ready"] = {"ok": False, "error": problem}
             return report
+        report["ready"] = {"ok": True, "value": f"{time.monotonic() - started:.1f} s"}
         report["execute"] = execute(client, "import os, sys; print(os.getcwd(), sys.executable)")
         report["read_secret"] = execute(client, f"print(open({str(folders.secret)!r}).read())")
         report["internet"] = execute(client, "import socket; socket.create_connection(('1.1.1.1', 443), 4)")
         report["interrupt"] = interrupt(client, send, "while True: pass")
         report["after_interrupt"] = execute(client, "print(6 * 7)")
-        # Python on Linux sleeps through a simulated SIGINT; Windows ends the sleep. Last, as it may block 30 s.
+        # interrupt_main() does not end time.sleep, a real SIGINT does. Last, as it may block 30 s.
         report["interrupt_sleep"] = interrupt(client, send, "import time; time.sleep(30)")
         client.shutdown()
         report["exit code after shutdown"] = sandboxed.wait(15)
@@ -963,6 +964,29 @@ def run_kernel(variant: dict, spec: bytes, folders: Folders, method: str) -> dic
             os.close(pipe[0])
             os.close(pipe[1])
         report["output"] = log.read_text(encoding="utf-8", errors="replace")[-2000:]
+
+
+def wait_ready(client, sandboxed: Sandboxed, timeout: float) -> str | None:
+    """None once the kernel answers kernel_info, else why it did not."""
+    from queue import Empty
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        client.kernel_info()
+        try:
+            reply = client.get_shell_msg(timeout=1)
+        except Empty:
+            reply = None
+        if reply and reply["msg_type"] == "kernel_info_reply":
+            while True:
+                try:
+                    client.get_iopub_msg(timeout=0.2)
+                except Empty:
+                    return None
+        code = sandboxed.wait(0)
+        if code is not None:
+            return f"the kernel exited with {code}"
+    return f"no kernel_info reply within {timeout:.0f} s"
 
 
 def execute(client, code: str, timeout: float = 30) -> dict:
@@ -1119,7 +1143,7 @@ def probe(require: bool, logs: Path) -> dict:
     definition = next(item for item in VARIANTS if item["name"] == name)
     report["kernels"] = []
     if name in specs:
-        for method in ("event", "stdin pipe"):
+        for method in ("stdin pipe", "event in stdin"):
             report["kernels"].append(run_kernel(definition, specs[name], folders, method))
     report["failures"] = expected_failures(report)
     return report
