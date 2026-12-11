@@ -380,7 +380,11 @@ kernel32.GetStdHandle.restype = ctypes.c_void_p
 kernel32.SetEvent.argtypes = [ctypes.c_void_p]
 
 def set_event(handle):
-    return "set" if kernel32.SetEvent(handle) else f"error {ctypes.get_last_error()}"
+    # The sandbox checks handles strictly: an invalid one raises 0xC0000008 instead of returning an error.
+    try:
+        return "set" if kernel32.SetEvent(handle) else f"error {ctypes.get_last_error()}"
+    except OSError as error:
+        return f"{type(error).__name__}: {error}"
 
 results = {"stdin handle": kernel32.GetStdHandle(-10), "stdout handle": kernel32.GetStdHandle(-11)}
 results["SetEvent on the value passed"] = set_event(args["event"])
@@ -876,13 +880,14 @@ def connect_inbound(port: int) -> dict:
 
 
 # Starts ipykernel in the same process, after a thread that turns each byte
-# on stdin into an interrupt, as ipykernel's ParentPollerWindows does for its event.
+# on stdin into a SIGINT. ipykernel's ParentPollerWindows calls interrupt_main(),
+# which does not set the event that ends time.sleep on Windows; raise_signal() does.
 STDIN_INTERRUPT = r'''
-import os, runpy, signal, sys, threading, _thread
+import os, runpy, signal, sys, threading
 def watch():
     while os.read(0, 1):
         if callable(signal.getsignal(signal.SIGINT)):
-            _thread.interrupt_main()
+            signal.raise_signal(signal.SIGINT)
 threading.Thread(target=watch, daemon=True).start()
 sys.argv = ["ipykernel_launcher"] + sys.argv[1:]
 runpy.run_module("ipykernel_launcher", run_name="__main__", alter_sys=True)
