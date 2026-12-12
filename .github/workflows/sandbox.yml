@@ -16,8 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Linux runs the kernel under bubblewrap and under Landlock, macOS under Seatbelt.
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-11-arm]
 
     steps:
     - name: Checkout

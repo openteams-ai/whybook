@@ -1,0 +1,156 @@
+"""What only the Windows sandbox has: the policy that psec_exec.py encodes, its rules, the command of a Python kernel, and how the kernel ends.
+
+The tests of a running kernel on Windows are the shared ones of
+test_sandbox.py; the one here skips where Windows has no process security
+environment that serves a kernel. The others run on any system.
+"""
+
+from __future__ import annotations
+
+import json
+import struct
+import subprocess
+import sys
+
+import pytest
+from jupyter_client import KernelManager
+from jupyter_client.kernelspec import KernelSpecManager
+from traitlets.config import Config
+
+from kernel_sandbox import psec, psec_exec
+from kernel_sandbox.policy import Policy, resolved
+
+from .test_sandbox import CANNOT, KERNELS, NAME, folders, provisioner
+
+# A Windows whose process security environment serves a kernel.
+SERVES = sys.platform == "win32" and CANNOT is None
+windows = pytest.mark.skipif(
+    not SERVES, reason=f"No process security environment: {CANNOT}" if sys.platform == "win32" else "the process security environment is part of Windows 11"
+)
+
+# The slots of ProcessSecurityEnvironment.fbs, written out again from the schema, so that a wrong slot in psec_exec.py shows.
+ROOT = {"version": 0, "capabilities": 1, "disallow_win32k_system_calls": 2, "ui_restrictions": 3, "fs_read_write": 4, "fs_read_only": 5, "fs_deny": 6, "network_policy": 7}
+NETWORK = {"proxy": 0, "egress": 1, "allowed_appcontainer_peer": 2, "ingress": 3}
+EGRESS = {"default_action": 0, "allow": 1, "deny": 2}
+
+
+def field(data: bytes, table: int, slot: int) -> int | None:
+    """Where the field in `slot` of the table at `table` lies, or None when the buffer leaves it out."""
+    vtable = table - struct.unpack_from("<i", data, table)[0]
+    size = struct.unpack_from("<H", data, vtable)[0]
+    if 4 + 2 * slot >= size:
+        return None
+    offset = struct.unpack_from("<H", data, vtable + 4 + 2 * slot)[0]
+    return table + offset if offset else None
+
+
+def follow(data: bytes, at: int) -> int:
+    return at + struct.unpack_from("<I", data, at)[0]
+
+
+def string(data: bytes, at: int) -> str:
+    start = follow(data, at)
+    length = struct.unpack_from("<I", data, start)[0]
+    assert data[start + 4 + length] == 0, "a string ends with a zero byte"
+    return data[start + 4 : start + 4 + length].decode()
+
+
+def strings(data: bytes, at: int) -> list[str]:
+    start = follow(data, at)
+    count = struct.unpack_from("<I", data, start)[0]
+    return [string(data, start + 4 + 4 * index) for index in range(count)]
+
+
+def test_the_policy_is_a_flatbuffer_of_the_schema():
+    rules = {"read_write": [r"C:\Users\me\work\analysis", r"C:\Users\me\AppData\Local\kernel-sandbox"], "read_only": [r"C:\Python312"]}
+    data = psec_exec.encode(psec_exec.policy(rules))
+    assert data[4:8] == b"PSEC"
+    root = struct.unpack_from("<I", data, 0)[0]
+    assert root % 8 == 0, "the table that holds a 64-bit field is aligned for it"
+    assert struct.unpack_from("<HH", data, field(data, root, ROOT["version"])) == (1, 0)
+    assert string(data, field(data, root, ROOT["capabilities"])) == "networkLoopback"
+    ui = field(data, root, ROOT["ui_restrictions"])
+    assert ui % 8 == 0
+    assert struct.unpack_from("<Q", data, ui)[0] == 0x3FF
+    # Absent fields take the schema's defaults: win32k allowed, nothing denied.
+    assert field(data, root, ROOT["disallow_win32k_system_calls"]) is None
+    assert field(data, root, ROOT["fs_deny"]) is None
+    assert strings(data, field(data, root, ROOT["fs_read_write"])) == rules["read_write"]
+    assert strings(data, field(data, root, ROOT["fs_read_only"])) == rules["read_only"]
+    network = follow(data, field(data, root, ROOT["network_policy"]))
+    assert string(data, field(data, network, NETWORK["allowed_appcontainer_peer"])) == "MXC-Loopback"
+    assert field(data, network, NETWORK["proxy"]) is None
+    assert field(data, network, NETWORK["ingress"]) is None
+    egress = follow(data, field(data, network, NETWORK["egress"]))
+    action = field(data, egress, EGRESS["default_action"])
+    assert action is None or data[action] == 0, "egress is denied by default"
+    assert field(data, egress, EGRESS["allow"]) is None
+
+
+def test_the_rules_keep_a_git_read_only_inside_the_notebooks_folder(tmp_path):
+    notebook = tmp_path / "work" / "analysis"
+    (notebook / ".git").mkdir(parents=True)
+    environment = tmp_path / "python"
+    environment.mkdir()
+    cache = tmp_path / "cache"
+    private = tmp_path / "runtime" / "k1"
+    for folder in (cache, private):
+        folder.mkdir(parents=True)
+    policy = Policy(
+        workdir=notebook,
+        read_write=[notebook, cache, private],
+        read_only=[environment, notebook / ".git"],
+        private=private,
+        home=tmp_path,
+        env={},
+        executable=str(environment / "python.exe"),
+    )
+    rules = psec.rules(policy)
+    assert set(rules["read_write"]) == {str(resolved(path)) for path in (notebook, cache, private)}
+    assert set(rules["read_only"]) == {str(resolved(path)) for path in (environment, notebook / ".git")}
+    launcher = psec.command(sys.executable, policy)
+    assert launcher[1:4] == ["-I", "-S", str(psec.LAUNCHER)]
+    assert json.loads(launcher[4]) == rules
+    assert launcher[-1] == "--"
+
+
+def test_a_python_kernel_runs_its_module_through_the_startup_script():
+    command = [r"C:\Python312\python.exe", "-Xfrozen_modules=off", "-m", "ipykernel_launcher", "-f", r"C:\rt\k1\kernel.json"]
+    assert psec.python_command(command) == [
+        r"C:\Python312\python.exe", "-Xfrozen_modules=off", "-c", psec.STARTUP, "ipykernel_launcher", "-f", r"C:\rt\k1\kernel.json"
+    ]
+    assert psec.python_command([r"C:\Python312\python.exe", "kernel.py", "-f", "k.json"]) is None
+    compile(psec.STARTUP, "STARTUP", "exec")
+
+
+@pytest.mark.skipif(SERVES, reason="this Windows has a process security environment")
+def test_the_launcher_says_when_windows_has_no_process_security_environment():
+    run = subprocess.run(
+        [sys.executable, "-I", "-S", str(psec.LAUNCHER), "{}", "--", sys.executable, "-c", ""], capture_output=True, text=True
+    )
+    assert run.returncode == 1
+    message = psec.diagnose(run.stderr, sys.executable)
+    assert "build 26100.9550 or 26200.9550" in message
+    assert "run JupyterLab inside WSL2" in message
+    assert "\n" not in message
+
+
+@windows
+def test_a_kernel_that_shuts_down_exits_with_zero(folders):
+    manager = KernelManager(
+        kernel_name=NAME,
+        kernel_spec_manager=KernelSpecManager(kernel_dirs=[str(KERNELS)]),
+        config=Config({"SandboxProvisioner": {"cache_dir": str(folders.cache)}}),
+    )
+    manager.start_kernel(cwd=str(folders.notebook))
+    client = manager.client()
+    client.start_channels()
+    try:
+        client.wait_for_ready(timeout=60)
+        client.execute_interactive("x = 1", timeout=30)
+        process = manager.provisioner.process
+    finally:
+        client.stop_channels()
+    manager.shutdown_kernel(now=False)
+    # The launcher exits with the kernel's code; Python's own shutdown would give 0xC0000008 in the sandbox.
+    assert process.returncode == 0

@@ -2,9 +2,10 @@
 
 The kernels come from the kernelspec tests/kernels/python3-sandboxed, which
 names the provisioner as a sandboxed copy does. The tests of a running kernel
-run under bubblewrap and under Landlock on Linux, and under Seatbelt on macOS,
-and each skips when its sandbox cannot run on this machine; the others check
-the arguments, the profile and the messages on any system.
+run under bubblewrap and under Landlock on Linux, under Seatbelt on macOS, and
+in a process security environment on Windows 11, and each skips when its
+sandbox cannot run on this machine; the others check the arguments, the
+profile and the messages on any system that their sandbox's paths fit.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from jupyter_client.kernelspec import KernelSpecManager
 from jupyter_client.provisioning.factory import KernelProvisionerFactory
 from traitlets.config import Config
 
-from kernel_sandbox import SandboxUnavailable, bwrap, kernelspec, landlock_exec, seatbelt
+from kernel_sandbox import SandboxUnavailable, bwrap, kernelspec, landlock_exec, psec_exec, seatbelt
 from kernel_sandbox.policy import Policy, symlink_chain
 from kernel_sandbox.provisioner import CHECK_EXECUTABLE, INSIDE_CONNECTION_FILE
 
@@ -65,7 +66,14 @@ def cannot_sandbox(sandbox: str | None = None) -> str | None:
             [seatbelt.SANDBOX_EXEC, "-p", "(version 1)(allow default)", "/usr/bin/true"], capture_output=True, text=True
         )
         return f"sandbox-exec cannot run here: {run.stderr.strip()}" if run.returncode else None
-    return "the sandbox runs on Linux and macOS"
+    if sys.platform == "win32":
+        flags = psec_exec.support()
+        if flags is None:
+            return "this Windows has no process security environment"
+        if not flags & psec_exec.SUPPORT_NETWORK_INGRESS:
+            return "this Windows cannot let a program in a process security environment serve on loopback"
+        return None
+    return "the sandbox runs on Linux, macOS and Windows 11"
 
 
 def r_kernelspec() -> tuple[str, Path] | None:
@@ -92,8 +100,12 @@ needs_r = pytest.mark.skipif(
 )
 macos = pytest.mark.skipif(sys.platform != "darwin" or CANNOT is not None, reason="Seatbelt runs on macOS")
 linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="bubblewrap runs on Linux")
+posix = pytest.mark.skipif(sys.platform == "win32", reason="bubblewrap, Landlock and Seatbelt take POSIX paths and programs")
 # The sandboxes that the tests of a running kernel start it in.
-SANDBOXES = ["bubblewrap", "landlock"] if sys.platform.startswith("linux") else ["Seatbelt"]
+if sys.platform.startswith("linux"):
+    SANDBOXES = ["bubblewrap", "landlock"]
+else:
+    SANDBOXES = ["Windows"] if sys.platform == "win32" else ["Seatbelt"]
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -144,7 +156,7 @@ class Sandboxed:
     """
 
     def __init__(self, folders, kernels: Path = KERNELS, name: str = NAME, sandbox: str = "bubblewrap", **config):
-        self.sandbox = sandbox if sys.platform.startswith("linux") else "Seatbelt"
+        self.sandbox = sandbox if sys.platform.startswith("linux") else SANDBOXES[0]
         if sys.platform.startswith("linux"):
             config["linux_sandbox"] = sandbox
         spec = KernelSpecManager(kernel_dirs=[str(kernels)])
@@ -294,6 +306,8 @@ def test_the_python_environment_is_read_only(kernel):
 
 
 def test_has_no_network(kernel):
+    code = "import socket\n" + attempt("socket.create_connection(('1.1.1.1', 443), timeout=5)")
+    assert kernel.run(code)["stdout"].strip() != "ok"
     # A port on the host's loopback, where a Jupyter server or a model server may listen.
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
@@ -301,7 +315,12 @@ def test_has_no_network(kernel):
     port = listener.getsockname()[1]
     try:
         code = "import socket\n" + attempt(f"socket.create_connection(('127.0.0.1', {port}), timeout=3)")
-        assert kernel.run(code)["stdout"].strip() in ("ConnectionRefusedError", "PermissionError")
+        reached = kernel.run(code)["stdout"].strip()
+        if kernel.sandbox == "Windows":
+            # Windows opens loopback both ways, so that the Jupyter server reaches the kernel's ports (README, "Windows").
+            assert reached == "ok"
+        else:
+            assert reached in ("ConnectionRefusedError", "PermissionError")
     finally:
         listener.close()
     # Only bubblewrap gives the kernel a network of its own.
@@ -311,6 +330,16 @@ def test_has_no_network(kernel):
 
 
 def test_cannot_read_the_servers_environment(kernel):
+    if kernel.sandbox == "Windows":
+        # PROCESS_QUERY_LIMITED_INFORMATION and PROCESS_VM_READ, enough to read the server's environment.
+        code = (
+            "import ctypes\n"
+            "kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)\n"
+            "kernel32.OpenProcess.restype = ctypes.c_void_p\n"
+            f"print('opened' if kernel32.OpenProcess(0x1000 | 0x0010, False, {os.getpid()}) else ctypes.get_last_error())"
+        )
+        assert kernel.run(code)["stdout"].strip() == "5"  # ERROR_ACCESS_DENIED
+        return
     # Under bubblewrap the server's process is outside the kernel's PID namespace;
     # under Landlock it is in sight, and Landlock refuses the read.
     code = attempt(f"open('/proc/{os.getpid()}/environ', 'rb').read()")
@@ -319,6 +348,10 @@ def test_cannot_read_the_servers_environment(kernel):
 
 def test_temporary_files_do_not_reach_the_shared_tmp(kernel):
     name = kernel.run("import tempfile\nprint(tempfile.mkstemp()[1])")["stdout"].strip()
+    if kernel.sandbox == "Windows":
+        # Windows gives the sandbox a temporary folder of its own, outside the user's.
+        assert Path(tempfile.gettempdir()) not in Path(name).parents
+        return
     # bubblewrap writes them into the sandbox's own /tmp, in memory; Landlock and Seatbelt into the private folder.
     private = Path(kernel.km.connection_file).parent
     assert not Path(name).exists() or Path(name).parent == private / "tmp"
@@ -332,6 +365,10 @@ def test_has_none_of_the_servers_variables(kernel, folders):
     if kernel.sandbox == "bubblewrap":
         assert "JPY_PARENT_PID" not in env
     assert env["JPY_SESSION_NAME"] == str(folders.notebook / "a.ipynb")
+    if kernel.sandbox == "Windows":
+        # Handles of the launcher's process name nothing in the kernel's; the last variable is for the startup script alone.
+        assert not {"JPY_INTERRUPT_EVENT", "IPY_INTERRUPT_EVENT", "JPY_PARENT_PID", "KERNEL_SANDBOX_INTERRUPT"} & set(env)
+        return
     kept = {"HOME", "PATH", "LANG", "USER", "LOGNAME", "TZ", "JPY_SESSION_NAME", "JPY_PARENT_PID", "IPYTHONDIR"}
     kept |= {"MPLCONFIGDIR", "XDG_CACHE_HOME", "TMPDIR", "PWD"}  # PWD from bubblewrap
     # What ipykernel sets itself.
@@ -366,8 +403,9 @@ def test_two_subshells_run_at_once(kernel):
     assert took < 1.8, f"two sleeps of 1 s took {took:.2f} s"
 
 
-def test_an_interrupt_stops_a_running_cell(kernel):
-    msg_id = kernel.send("import time\ntime.sleep(30)")
+@pytest.mark.parametrize("code", ["import time\ntime.sleep(30)", "while True: pass"], ids=["sleep", "busy loop"])
+def test_an_interrupt_stops_a_running_cell(kernel, code):
+    msg_id = kernel.send(code)
     time.sleep(1)
     start = time.perf_counter()
     kernel.km.interrupt_kernel()
@@ -455,6 +493,7 @@ def test_ubuntus_restriction_says_what_to_set(folders, tmp_path, monkeypatch):
     assert private_folders(folders) == before
 
 
+@posix
 def test_ubuntus_profile_points_at_the_systems_bubblewrap(monkeypatch):
     monkeypatch.setattr(bwrap, "_sysctl", lambda name: {"kernel.apparmor_restrict_unprivileged_userns": "1"}.get(name))
     message = bwrap.diagnose("bwrap: setting up uid map: Permission denied", "/opt/conda/bin/bwrap")
@@ -512,6 +551,7 @@ def policy(tmp_path: Path) -> Policy:
     )
 
 
+@posix
 def test_bubblewrap_arguments(tmp_path):
     rules = policy(tmp_path)
     argv = bwrap.command("/usr/bin/bwrap", rules)
@@ -559,6 +599,7 @@ def top_level_forms(text: str) -> list[str]:
     return heads
 
 
+@posix
 def test_seatbelt_profile(tmp_path):
     rules = policy(tmp_path)
     text, params = seatbelt.profile(rules)
@@ -601,6 +642,7 @@ def test_seatbelt_profile(tmp_path):
     assert f"-DPRIVATE_0={rules.private}" in argv
 
 
+@posix
 def test_symlink_chain_names_each_link_at_its_real_place(tmp_path):
     real = tmp_path / "versions" / "3.12" / "envs" / "env"
     (real / "bin").mkdir(parents=True)

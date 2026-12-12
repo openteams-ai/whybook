@@ -44,6 +44,7 @@ from .test_sandbox import (
     folders,
     linux,
     needs_sandbox,
+    posix,
     private_folders,
     provisioner,
 )
@@ -157,6 +158,7 @@ def test_a_notebooks_folder_without_git_gets_no_bind_for_it(folders, tmp_path):
     assert binds_in(prepared(folders, tmp_path, notebook), notebook) == [["--bind", str(notebook), str(notebook)]]
 
 
+@posix
 def test_the_seatbelt_profile_denies_writes_under_the_git_folder(folders, tmp_path, monkeypatch):
     notebook = repository(tmp_path / "project")
     # The provisioner as on macOS, with a script in place of sandbox-exec.
@@ -245,7 +247,7 @@ def test_refuses_a_notebooks_folder_that_leads_out_of_the_servers_folder(folders
     outside.mkdir()
     # As a sandboxed kernel in project/ can make it.
     sub = root / "project" / "sub"
-    sub.symlink_to(outside)
+    sub.symlink_to(outside, target_is_directory=True)
     manager = server_kernels(folders, root)
     before = private_folders(folders)
     try:
@@ -266,7 +268,7 @@ def test_a_notebooks_folder_that_leads_to_another_folder_inside_the_servers_fold
     (root / "project").mkdir(parents=True)
     (root / "data").mkdir()
     sub = root / "project" / "sub"
-    sub.symlink_to(root / "data")
+    sub.symlink_to(root / "data", target_is_directory=True)
     started = ServerSandboxed(folders, root, sub)
     try:
         assert started.run("open('from-kernel.txt', 'w').write('x')")["status"] == "ok"
@@ -280,7 +282,7 @@ def test_a_servers_folder_reached_through_a_link_starts_its_notebooks(folders):
     real = folders.root / "server-real"
     (real / "project").mkdir(parents=True)
     root = folders.root / "server-link"
-    root.symlink_to(real)
+    root.symlink_to(real, target_is_directory=True)
     started = ServerSandboxed(folders, root, root / "project")
     try:
         assert started.run("print(6 * 7)")["stdout"].strip() == "42"
@@ -296,7 +298,7 @@ def test_a_kernel_manager_that_holds_no_servers_folder_starts_the_kernel_as_befo
     outside = folders.root / "plain-outside"
     outside.mkdir()
     sub = project / "sub"
-    sub.symlink_to(outside)
+    sub.symlink_to(outside, target_is_directory=True)
     started = Sandboxed(SimpleNamespace(notebook=sub, runtime=folders.runtime, cache=folders.cache))
     try:
         assert started.run("print(6 * 7)")["stdout"].strip() == "42"
@@ -304,7 +306,8 @@ def test_a_kernel_manager_that_holds_no_servers_folder_starts_the_kernel_as_befo
         started.close()
 
 
-@pytest.mark.parametrize("system", [bwrap, seatbelt], ids=["bubblewrap", "Seatbelt"])
+# With bubblewrap the provisioner runs "/usr/bin/true --help", a program that Windows does not have.
+@pytest.mark.parametrize("system", [pytest.param(bwrap, marks=posix), seatbelt], ids=["bubblewrap", "Seatbelt"])
 def test_a_link_at_the_servers_connection_file_is_removed_before_jupyter_client_writes_it(
     system, tmp_path, monkeypatch
 ):
