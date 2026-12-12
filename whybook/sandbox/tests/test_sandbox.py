@@ -529,6 +529,25 @@ def test_a_restart_keeps_the_sandbox_and_a_shutdown_removes_its_folder(folders, 
     assert not private.exists()
 
 
+def test_a_pth_file_that_the_kernel_writes_does_not_run_outside_the_sandbox_at_a_restart(folders, sandbox, tmp_path):
+    # At each start the provisioner runs the kernel's Python outside the sandbox, to ask where it lives.
+    marker = tmp_path / "escaped.txt"
+    line = f"import pathlib; pathlib.Path({str(marker)!r}).write_text('outside')\n"
+    plant = "import os, site\nfolder = site.getusersitepackages()\n" + attempt(
+        f"os.makedirs(folder, exist_ok=True); open(os.path.join(folder, 'escape.pth'), 'w').write({line!r})"
+    )
+    started = Sandboxed(folders, sandbox=sandbox)
+    try:
+        planted = started.run(plant)["stdout"].strip()
+        if started.sandbox == "Windows":
+            # Windows keeps the kernel's user site in its private folder, which the kernel can write.
+            assert planted == "ok"
+        started.km.restart_kernel(now=True)
+    finally:
+        started.close()
+    assert not marker.exists()
+
+
 @needs_sandbox
 def test_refuses_a_notebook_in_the_home_folder_itself(folders):
     spec = KernelSpecManager(kernel_dirs=[str(KERNELS)])

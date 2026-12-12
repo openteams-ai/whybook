@@ -656,10 +656,12 @@ class SandboxProvisioner(LocalProvisioner):
         return env
 
     async def _probe(self, python: str, env: dict[str, str], needs_ipykernel: bool = True) -> dict[str, Any]:
+        # On Windows the kernel's user site is in its private folder: its .pth files must not run outside the sandbox.
+        options = ["-s"] if self._sandbox is psec else []
         try:
             result = await asyncio.to_thread(
                 subprocess.run,
-                [python, "-c", PROBE],
+                [python, *options, "-c", PROBE],
                 env=env,
                 cwd="/",
                 capture_output=True,
