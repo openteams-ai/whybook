@@ -182,7 +182,7 @@ def test_a_kernel_that_shuts_down_exits_with_zero(folders):
         process = manager.provisioner.process
     finally:
         client.stop_channels()
-    manager.shutdown_kernel(now=False)
+        manager.shutdown_kernel(now=False)
     # The launcher exits with the kernel's code; Python's own shutdown would give 0xC0000008 in the sandbox.
     assert process.returncode == 0
 
