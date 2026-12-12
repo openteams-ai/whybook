@@ -328,7 +328,8 @@ class SandboxProvisioner(LocalProvisioner):
         self._close_descriptors()
         real = await self._open_folder(backend, tool, workdir)
         try:
-            if real in shared_folders(home):
+            # A folder that is its own parent is the root of a drive or a network share, such as D:\ on Windows.
+            if real in shared_folders(home) or real.parent == real:
                 raise SandboxUnavailable(
                     f"The sandboxed kernel mounts the notebook's folder, and this notebook is directly in {workdir}, "
                     "which holds the home folder or files of other programs. Move the notebook into a folder of its own."

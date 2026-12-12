@@ -1,7 +1,7 @@
-"""What only the Windows sandbox has: the policy that psec_exec.py encodes, its rules, the command of a Python kernel, and how the kernel ends.
+"""What only the Windows sandbox has: the policy that psec_exec.py encodes, its rules, the command of a Python kernel, how the kernel ends, and the roots of drives that it refuses.
 
 The tests of a running kernel on Windows are the shared ones of
-test_sandbox.py; the one here skips where Windows has no process security
+test_sandbox.py; the two here skip where Windows has no process security
 environment that serves a kernel. The others run on any system.
 """
 
@@ -12,13 +12,14 @@ import os
 import struct
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
-from jupyter_client import KernelManager
+from jupyter_client import KernelManager, MultiKernelManager
 from jupyter_client.kernelspec import KernelSpecManager
 from traitlets.config import Config
 
-from kernel_sandbox import psec, psec_exec
+from kernel_sandbox import SandboxUnavailable, psec, psec_exec
 from kernel_sandbox.policy import Policy, resolved
 
 from .test_sandbox import CANNOT, KERNELS, NAME, folders, provisioner
@@ -184,3 +185,16 @@ def test_a_kernel_that_shuts_down_exits_with_zero(folders):
     manager.shutdown_kernel(now=False)
     # The launcher exits with the kernel's code; Python's own shutdown would give 0xC0000008 in the sandbox.
     assert process.returncode == 0
+
+
+@windows
+def test_refuses_a_notebook_at_the_root_of_a_drive_without_the_home_folder(folders):
+    root = Path(Path(__file__).anchor)
+    if root == Path(Path.home().anchor):
+        pytest.skip("needs the tests on a drive without the home folder")
+    manager = MultiKernelManager(kernel_spec_manager=KernelSpecManager(kernel_dirs=[str(KERNELS)]))
+    try:
+        with pytest.raises(SandboxUnavailable, match="Move the notebook into a folder of its own"):
+            manager.start_kernel(kernel_name=NAME, cwd=str(root))
+    finally:
+        manager.shutdown_all(now=True)
