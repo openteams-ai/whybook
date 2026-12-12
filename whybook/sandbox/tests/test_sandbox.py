@@ -147,6 +147,24 @@ def folders():
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def sockets_on(ports: set[int]) -> str:
+    """The TCP sockets on `ports`, one a line, with the process that holds each and its parent."""
+    import psutil
+
+    lines = []
+    try:
+        for connection in psutil.net_connections("tcp"):
+            if connection.laddr and connection.laddr.port in ports:
+                try:
+                    parent = psutil.Process(connection.pid).ppid() if connection.pid else None
+                except psutil.Error:
+                    parent = "ended"
+                lines.append(f"{connection.laddr.port} {connection.status} pid {connection.pid} parent {parent}")
+    except psutil.Error as error:
+        return f"psutil cannot list them: {error}"
+    return "\n".join(lines) or "none"
+
+
 class Sandboxed:
     """A kernel of a sandboxed kernelspec, started as the Jupyter server starts one, and a blocking client.
 
@@ -171,7 +189,21 @@ class Sandboxed:
         self.km = self.manager.get_kernel(kernel_id)
         self.kc = self.km.client()
         self.kc.start_channels()
-        self.kc.wait_for_ready(timeout=60)
+        self.wait_for_ready()
+
+    def wait_for_ready(self) -> None:
+        """Waits for the kernel's reply; without one, the error gives what the kernels printed and what holds their ports."""
+        try:
+            self.kc.wait_for_ready(timeout=60)
+        except RuntimeError as error:
+            self.log.flush()
+            printed = Path(self.log.name).read_text(errors="replace")[-5000:]
+            ports = {value for key, value in self.km.get_connection_info().items() if key.endswith("_port")}
+            launcher = self.km.provisioner.process.pid if self.km.has_kernel else None
+            raise RuntimeError(
+                f"{error}\nThe launcher's pid: {launcher}\nThe sockets on the kernel's ports:\n{sockets_on(ports)}"
+                f"\nThe kernels printed:\n{printed}"
+            ) from error
 
     def control(self, msg_type: str, content: dict) -> dict:
         msg = self.kc.session.msg(msg_type, content)
@@ -425,7 +457,7 @@ def test_a_restart_keeps_the_sandbox_and_a_shutdown_removes_its_folder(folders, 
         assert private.parent.resolve() == (folders.runtime / "kernel-sandbox").resolve()
         assert started.run("x = 1")["status"] == "ok"
         started.km.restart_kernel(now=True)
-        started.kc.wait_for_ready(timeout=60)
+        started.wait_for_ready()
         # The same private folder and connection file; the variables are gone.
         assert started.km.connection_file == connection
         assert started.run(attempt("x"))["error"] == "NameError"
@@ -902,7 +934,7 @@ def test_an_r_kernel_restarts_in_its_sandbox(folders, r_kernels):
         connection = started.km.connection_file
         r_text(started, "x <- 1")
         started.km.restart_kernel(now=True)
-        started.kc.wait_for_ready(timeout=60)
+        started.wait_for_ready()
         assert started.km.connection_file == connection
         assert r_text(started, "cat(exists('x'), getwd(), '\\n')").split() == ["FALSE", str(folders.notebook)]
     finally:
