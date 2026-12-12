@@ -401,7 +401,8 @@ def run(spec: bytes, command: list[str]) -> int:
             flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED | CREATE_NO_WINDOW
             if not kernel32.CreateProcessW(
                 None, ctypes.create_unicode_buffer(subprocess.list2cmdline(command)), None, None, bool(handles), flags,
-                (ctypes.c_wchar * len(block))(*block), os.getcwd(), ctypes.byref(info), ctypes.byref(started),
+                # A character beyond U+FFFF, such as an emoji in a notebook's name, takes two UTF-16 units.
+                ctypes.create_unicode_buffer(block), os.getcwd(), ctypes.byref(info), ctypes.byref(started),
             ):
                 raise ctypes.WinError(ctypes.get_last_error(), f"{command[0]} cannot run")
         finally:

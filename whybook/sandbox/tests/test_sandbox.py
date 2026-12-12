@@ -170,10 +170,19 @@ class Sandboxed:
 
     By default the kernelspec is "Python 3 (sandboxed)"; `kernels` and `name`
     give another one, such as the sandboxed copy of an R kernelspec. `sandbox`
-    picks the sandbox on Linux, "bubblewrap" or "landlock".
+    picks the sandbox on Linux, "bubblewrap" or "landlock". `notebook` is the
+    name of the notebook that the server gives in JPY_SESSION_NAME.
     """
 
-    def __init__(self, folders, kernels: Path = KERNELS, name: str = NAME, sandbox: str = "bubblewrap", **config):
+    def __init__(
+        self,
+        folders,
+        kernels: Path = KERNELS,
+        name: str = NAME,
+        sandbox: str = "bubblewrap",
+        notebook: str = "a.ipynb",
+        **config,
+    ):
         self.sandbox = sandbox if sys.platform.startswith("linux") else SANDBOXES[0]
         if sys.platform.startswith("linux"):
             config["linux_sandbox"] = sandbox
@@ -182,7 +191,7 @@ class Sandboxed:
         self.manager = MultiKernelManager(kernel_spec_manager=spec, config=settings)
         self.log = (folders.runtime / "kernel.log").open("ab")
         # What a Jupyter server passes: its own environment and the notebook's path.
-        env = {**os.environ, "OPENAI_API_KEY": "sk-not-a-real-key", "JPY_SESSION_NAME": str(folders.notebook / "a.ipynb")}
+        env = {**os.environ, "OPENAI_API_KEY": "sk-not-a-real-key", "JPY_SESSION_NAME": str(folders.notebook / notebook)}
         kernel_id = self.manager.start_kernel(
             kernel_name=name, cwd=str(folders.notebook), env=env, stdout=self.log, stderr=self.log
         )
@@ -408,6 +417,17 @@ def test_has_none_of_the_servers_variables(kernel, folders):
     # What macOS's CoreFoundation sets in its processes: the user's id and text encoding.
     kept |= {"__CF_USER_TEXT_ENCODING"}
     assert set(env) - kept - {key for key in env if key.startswith("LC_")} == set()
+
+
+def test_a_notebook_name_with_an_emoji_reaches_the_kernel(folders, sandbox):
+    # The code point of an emoji is above U+FFFF, so Windows stores it as two UTF-16 units.
+    notebook = f"{chr(0x1F4C8)} sales.ipynb"
+    started = Sandboxed(folders, sandbox=sandbox, notebook=notebook)
+    try:
+        name = started.json("import json, os\nprint(json.dumps(os.environ['JPY_SESSION_NAME']))")
+        assert name == str(folders.notebook / notebook)
+    finally:
+        started.close()
 
 
 def test_reads_a_folder_that_a_kernelspec_variable_in_lower_case_names(folders, sandbox, tmp_path):
