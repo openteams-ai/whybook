@@ -198,3 +198,22 @@ def test_refuses_a_notebook_at_the_root_of_a_drive_without_the_home_folder(folde
             manager.start_kernel(kernel_name=NAME, cwd=str(root))
     finally:
         manager.shutdown_all(now=True)
+
+
+@windows
+def test_refuses_the_home_folder_written_as_an_extended_path(folders):
+    manager = MultiKernelManager(kernel_spec_manager=KernelSpecManager(kernel_dirs=[str(KERNELS)]))
+    try:
+        with pytest.raises(SandboxUnavailable, match="Move the notebook into a folder of its own"):
+            manager.start_kernel(kernel_name=NAME, cwd="\\\\?\\" + str(Path.home()))
+    finally:
+        manager.shutdown_all(now=True)
+
+
+@windows
+def test_a_folder_that_only_an_extended_path_can_name_keeps_its_prefix(tmp_path):
+    # Without the prefix, Windows drops the trailing dot and names the folder "data".
+    (tmp_path / "data").mkdir()
+    extended = "\\\\?\\" + str(tmp_path / "data.")
+    os.mkdir(extended)
+    assert os.path.samefile(resolved(extended), extended)

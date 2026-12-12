@@ -102,8 +102,32 @@ def symlink_chain(path: str | os.PathLike[str]) -> tuple[list[tuple[str, Path]],
 def resolved(path: str | os.PathLike[str]) -> Path:
     if os.name == "nt":
         # symlink_chain walks POSIX paths; Windows resolves links and junctions itself.
-        return Path(os.path.realpath(path))
+        return Path(without_extended_prefix(os.path.realpath(path)))
     return symlink_chain(path)[1]
+
+
+# The prefix of an extended path on Windows, and its form for a network share.
+EXTENDED = "\\\\?\\"
+EXTENDED_UNC = "\\\\?\\UNC\\"
+
+
+def without_extended_prefix(path: str) -> str:
+    r"""`path` without \\?\ or \\?\UNC\, when the path without it names the same folder or file.
+
+    realpath keeps the prefix that the caller wrote, and pathlib reads \\?\C:
+    as another drive than C:, so the checks would not see the home folder in
+    \\?\C:\Users\me. Without the prefix, Windows drops a trailing dot or
+    space, so \\?\C:\data. keeps its prefix: C:\data. names C:\data.
+    """
+    if path.startswith(EXTENDED_UNC):
+        plain = "\\\\" + path[len(EXTENDED_UNC) :]
+    elif path.startswith(EXTENDED):
+        plain = path[len(EXTENDED) :]
+    else:
+        return path
+    if os.path.exists(plain) and os.path.samefile(plain, path):
+        return plain
+    return path
 
 
 def plan_binds(
