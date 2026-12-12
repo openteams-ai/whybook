@@ -640,6 +640,8 @@ class SandboxProvisioner(LocalProvisioner):
         # A conda environment keeps its DLLs in Library\bin, which its activation puts on the PATH.
         path = [folder, folder / "Scripts", folder / "Library" / "bin", Path(system) / "System32", Path(system)]
         env.setdefault("LOCALAPPDATA", str(home / "AppData" / "Local"))
+        # Python finds the packages of pip install --user through APPDATA, and the kernel's APPDATA is in its private folder.
+        env.setdefault("PYTHONUSERBASE", str(Path(server_env.get("APPDATA") or home) / "Python"))
         env.update(
             {
                 "USERPROFILE": str(home),
@@ -656,12 +658,10 @@ class SandboxProvisioner(LocalProvisioner):
         return env
 
     async def _probe(self, python: str, env: dict[str, str], needs_ipykernel: bool = True) -> dict[str, Any]:
-        # On Windows the kernel's user site is in its private folder: its .pth files must not run outside the sandbox.
-        options = ["-s"] if self._sandbox is psec else []
         try:
             result = await asyncio.to_thread(
                 subprocess.run,
-                [python, *options, "-c", PROBE],
+                [python, "-c", PROBE],
                 env=env,
                 cwd="/",
                 capture_output=True,

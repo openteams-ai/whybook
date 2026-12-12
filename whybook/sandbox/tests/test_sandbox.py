@@ -538,10 +538,7 @@ def test_a_pth_file_that_the_kernel_writes_does_not_run_outside_the_sandbox_at_a
     )
     started = Sandboxed(folders, sandbox=sandbox)
     try:
-        planted = started.run(plant)["stdout"].strip()
-        if started.sandbox == "Windows":
-            # Windows keeps the kernel's user site in its private folder, which the kernel can write.
-            assert planted == "ok"
+        started.run(plant)
         started.km.restart_kernel(now=True)
     finally:
         started.close()

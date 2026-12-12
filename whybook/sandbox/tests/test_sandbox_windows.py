@@ -1,14 +1,15 @@
-"""What only the Windows sandbox has: the policy that psec_exec.py encodes, its rules, the command of a Python kernel, how the kernel ends, and the roots of drives that it refuses.
+"""What only the Windows sandbox has: the policy that psec_exec.py encodes, its rules, the command of a Python kernel, how the kernel ends, the user's own packages, and the folders that it refuses.
 
-The tests of a running kernel on Windows are the shared ones of
-test_sandbox.py; the two here skip where Windows has no process security
-environment that serves a kernel. The others run on any system.
+The other tests of a running kernel on Windows are the shared ones of
+test_sandbox.py. The tests here marked `windows` skip where Windows has no
+process security environment that serves a kernel. The others run on any system.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import site
 import struct
 import subprocess
 import sys
@@ -22,7 +23,7 @@ from traitlets.config import Config
 from kernel_sandbox import SandboxUnavailable, psec, psec_exec
 from kernel_sandbox.policy import Policy, resolved
 
-from .test_sandbox import CANNOT, KERNELS, NAME, folders, provisioner
+from .test_sandbox import CANNOT, KERNELS, NAME, Sandboxed, folders, provisioner
 from .test_sandbox_layouts import checked_policy
 
 # A Windows whose process security environment serves a kernel.
@@ -185,6 +186,24 @@ def test_a_kernel_that_shuts_down_exits_with_zero(folders):
         manager.shutdown_kernel(now=False)
     # The launcher exits with the kernel's code; Python's own shutdown would give 0xC0000008 in the sandbox.
     assert process.returncode == 0
+
+
+@windows
+@pytest.mark.skipif(not site.ENABLE_USER_SITE, reason="this Python reads no user site, as in a virtual environment")
+def test_imports_a_package_that_pip_installed_for_the_user(folders, tmp_path, monkeypatch):
+    # pip installs for the user when it cannot write to the environment, as with a Python installed for all users.
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    found = subprocess.run(
+        [sys.executable, "-c", "import site; print(site.getusersitepackages())"], capture_output=True, text=True, check=True
+    )
+    user_site = Path(found.stdout.strip())
+    user_site.mkdir(parents=True)
+    (user_site / "installed_for_the_user.py").write_text("print('imported')\n")
+    started = Sandboxed(folders)
+    try:
+        assert started.run("import installed_for_the_user")["stdout"].strip() == "imported"
+    finally:
+        started.close()
 
 
 @windows
