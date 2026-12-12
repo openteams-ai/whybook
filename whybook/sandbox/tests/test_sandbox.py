@@ -147,22 +147,29 @@ def folders():
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def sockets_on(ports: set[int]) -> str:
-    """The TCP sockets on `ports`, one a line, with the process that holds each and its parent."""
+def sockets_on(channels: dict[int, str]) -> str:
+    """The TCP sockets at either end of the kernel's ports.
+
+    One a line: the channel, the local and the remote port, the state, the process and its parent.
+    """
     import psutil
 
     lines = []
     try:
         for connection in psutil.net_connections("tcp"):
-            if connection.laddr and connection.laddr.port in ports:
-                try:
-                    parent = psutil.Process(connection.pid).ppid() if connection.pid else None
-                except psutil.Error:
-                    parent = "ended"
-                lines.append(f"{connection.laddr.port} {connection.status} pid {connection.pid} parent {parent}")
+            local = connection.laddr.port if connection.laddr else None
+            remote = connection.raddr.port if connection.raddr else None
+            channel = channels.get(local) or channels.get(remote)
+            if channel is None:
+                continue
+            try:
+                parent = psutil.Process(connection.pid).ppid() if connection.pid else None
+            except psutil.Error:
+                parent = "ended"
+            lines.append(f"{channel} {local} to {remote} {connection.status} pid {connection.pid} parent {parent}")
     except psutil.Error as error:
         return f"psutil cannot list them: {error}"
-    return "\n".join(lines) or "none"
+    return "\n".join(sorted(lines)) or "none"
 
 
 class Sandboxed:
@@ -201,16 +208,32 @@ class Sandboxed:
         self.wait_for_ready()
 
     def wait_for_ready(self) -> None:
-        """Waits for the kernel's reply; without one, the error gives what the kernels printed and what holds their ports."""
+        """Waits for the kernel's reply.
+
+        Without one, the error lists the sockets of each channel, whether a new client gets a reply and what the kernels printed.
+        """
         try:
             self.kc.wait_for_ready(timeout=60)
         except RuntimeError as error:
+            info = self.km.get_connection_info()
+            channels = {info[f"{name}_port"]: name for name in ("shell", "iopub", "stdin", "control", "hb")}
+            # Before the new client adds sockets of its own.
+            sockets = sockets_on(channels)
+            launcher = self.km.provisioner.process.pid if self.km.has_kernel else None
+            fresh = self.km.client()
+            fresh.start_channels()
+            try:
+                fresh.wait_for_ready(timeout=20)
+                answer = "yes"
+            except RuntimeError as again:
+                answer = f"no, {again}"
+            finally:
+                fresh.stop_channels()
             self.log.flush()
             printed = Path(self.log.name).read_text(errors="replace")[-5000:]
-            ports = {value for key, value in self.km.get_connection_info().items() if key.endswith("_port")}
-            launcher = self.km.provisioner.process.pid if self.km.has_kernel else None
             raise RuntimeError(
-                f"{error}\nThe launcher's pid: {launcher}\nThe sockets on the kernel's ports:\n{sockets_on(ports)}"
+                f"{error}\nThe tests' pid: {os.getpid()}\nThe launcher's pid: {launcher}"
+                f"\nThe sockets of the kernel's channels:\n{sockets}\nA new client gets a reply: {answer}"
                 f"\nThe kernels printed:\n{printed}"
             ) from error
 
