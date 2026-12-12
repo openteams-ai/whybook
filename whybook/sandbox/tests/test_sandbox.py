@@ -410,6 +410,24 @@ def test_has_none_of_the_servers_variables(kernel, folders):
     assert set(env) - kept - {key for key in env if key.startswith("LC_")} == set()
 
 
+def test_reads_a_folder_that_a_kernelspec_variable_in_lower_case_names(folders, sandbox, tmp_path):
+    # Windows gives the kernel every variable in capitals.
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "table.csv").write_text("a,b\n1,2\n")
+    kernels = tmp_path / "kernels"
+    shutil.copytree(KERNELS / NAME, kernels / "python3-data")
+    spec_file = kernels / "python3-data" / "kernel.json"
+    spec = json.loads(spec_file.read_text())
+    spec_file.write_text(json.dumps({**spec, "env": {**spec.get("env", {}), "data_dir": str(data)}}))
+    started = Sandboxed(folders, kernels=kernels, name="python3-data", sandbox=sandbox)
+    try:
+        result = started.run("import os\n" + attempt("open(os.path.join(os.environ['data_dir'], 'table.csv')).read()"))
+        assert result["stdout"].strip() == "ok"
+    finally:
+        started.close()
+
+
 def test_matplotlib_keeps_its_cache_in_the_cache_folder(kernel, folders):
     code = "import os\nd = os.environ['MPLCONFIGDIR']\nprint(d)\nopen(os.path.join(d, 'check'), 'w').write('x')"
     result = kernel.run(code)

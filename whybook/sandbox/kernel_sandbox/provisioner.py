@@ -566,7 +566,9 @@ class SandboxProvisioner(LocalProvisioner):
         """
         paths = [arg for arg in argv if os.path.isabs(arg)]
         for key in self.kernel_spec.env:
-            paths += [part for part in env.get(key, "").split(os.pathsep) if os.path.isabs(part)]
+            # _windows_env gives every key in capitals.
+            value = env.get(key.upper() if self._sandbox is psec else key, "")
+            paths += [part for part in value.split(os.pathsep) if os.path.isabs(part)]
         return [path for path in paths if not is_within(resolved(path), resolved(private))]
 
     def _readable(self, found: list[str], home: Path) -> list[Path]:
