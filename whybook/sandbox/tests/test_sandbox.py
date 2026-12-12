@@ -2,9 +2,10 @@
 
 The kernels come from the kernelspec tests/kernels/python3-sandboxed, which
 names the provisioner as a sandboxed copy does. The tests of a running kernel
-run under bubblewrap and under Landlock on Linux, and under Seatbelt on macOS,
-and each skips when its sandbox cannot run on this machine; the others check
-the arguments, the profile and the messages on any system.
+run under bubblewrap and under Landlock on Linux, under Seatbelt on macOS, and
+in a process security environment on Windows 11, and each skips when its
+sandbox cannot run on this machine; the others check the arguments, the
+profile and the messages on any system that their sandbox's paths fit.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from jupyter_client.kernelspec import KernelSpecManager
 from jupyter_client.provisioning.factory import KernelProvisionerFactory
 from traitlets.config import Config
 
-from kernel_sandbox import SandboxUnavailable, bwrap, kernelspec, landlock_exec, seatbelt
+from kernel_sandbox import SandboxUnavailable, bwrap, kernelspec, landlock_exec, psec_exec, seatbelt
 from kernel_sandbox.policy import Policy, symlink_chain
 from kernel_sandbox.provisioner import CHECK_EXECUTABLE, INSIDE_CONNECTION_FILE
 
@@ -65,7 +66,14 @@ def cannot_sandbox(sandbox: str | None = None) -> str | None:
             [seatbelt.SANDBOX_EXEC, "-p", "(version 1)(allow default)", "/usr/bin/true"], capture_output=True, text=True
         )
         return f"sandbox-exec cannot run here: {run.stderr.strip()}" if run.returncode else None
-    return "the sandbox runs on Linux and macOS"
+    if sys.platform == "win32":
+        flags = psec_exec.support()
+        if flags is None:
+            return "this Windows has no process security environment"
+        if not flags & psec_exec.SUPPORT_NETWORK_INGRESS:
+            return "this Windows cannot let a program in a process security environment serve on loopback"
+        return None
+    return "the sandbox runs on Linux, macOS and Windows 11"
 
 
 def r_kernelspec() -> tuple[str, Path] | None:
@@ -92,8 +100,12 @@ needs_r = pytest.mark.skipif(
 )
 macos = pytest.mark.skipif(sys.platform != "darwin" or CANNOT is not None, reason="Seatbelt runs on macOS")
 linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="bubblewrap runs on Linux")
+posix = pytest.mark.skipif(sys.platform == "win32", reason="bubblewrap, Landlock and Seatbelt take POSIX paths and programs")
 # The sandboxes that the tests of a running kernel start it in.
-SANDBOXES = ["bubblewrap", "landlock"] if sys.platform.startswith("linux") else ["Seatbelt"]
+if sys.platform.startswith("linux"):
+    SANDBOXES = ["bubblewrap", "landlock"]
+else:
+    SANDBOXES = ["Windows"] if sys.platform == "win32" else ["Seatbelt"]
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -135,16 +147,50 @@ def folders():
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def sockets_on(channels: dict[int, str]) -> str:
+    """The TCP sockets at either end of the kernel's ports.
+
+    One a line: the channel, the local and the remote port, the state, the process and its parent.
+    """
+    import psutil
+
+    lines = []
+    try:
+        for connection in psutil.net_connections("tcp"):
+            local = connection.laddr.port if connection.laddr else None
+            remote = connection.raddr.port if connection.raddr else None
+            channel = channels.get(local) or channels.get(remote)
+            if channel is None:
+                continue
+            try:
+                parent = psutil.Process(connection.pid).ppid() if connection.pid else None
+            except psutil.Error:
+                parent = "ended"
+            lines.append(f"{channel} {local} to {remote} {connection.status} pid {connection.pid} parent {parent}")
+    except psutil.Error as error:
+        return f"psutil cannot list them: {error}"
+    return "\n".join(sorted(lines)) or "none"
+
+
 class Sandboxed:
     """A kernel of a sandboxed kernelspec, started as the Jupyter server starts one, and a blocking client.
 
     By default the kernelspec is "Python 3 (sandboxed)"; `kernels` and `name`
     give another one, such as the sandboxed copy of an R kernelspec. `sandbox`
-    picks the sandbox on Linux, "bubblewrap" or "landlock".
+    picks the sandbox on Linux, "bubblewrap" or "landlock". `notebook` is the
+    name of the notebook that the server gives in JPY_SESSION_NAME.
     """
 
-    def __init__(self, folders, kernels: Path = KERNELS, name: str = NAME, sandbox: str = "bubblewrap", **config):
-        self.sandbox = sandbox if sys.platform.startswith("linux") else "Seatbelt"
+    def __init__(
+        self,
+        folders,
+        kernels: Path = KERNELS,
+        name: str = NAME,
+        sandbox: str = "bubblewrap",
+        notebook: str = "a.ipynb",
+        **config,
+    ):
+        self.sandbox = sandbox if sys.platform.startswith("linux") else SANDBOXES[0]
         if sys.platform.startswith("linux"):
             config["linux_sandbox"] = sandbox
         spec = KernelSpecManager(kernel_dirs=[str(kernels)])
@@ -152,14 +198,44 @@ class Sandboxed:
         self.manager = MultiKernelManager(kernel_spec_manager=spec, config=settings)
         self.log = (folders.runtime / "kernel.log").open("ab")
         # What a Jupyter server passes: its own environment and the notebook's path.
-        env = {**os.environ, "OPENAI_API_KEY": "sk-not-a-real-key", "JPY_SESSION_NAME": str(folders.notebook / "a.ipynb")}
+        env = {**os.environ, "OPENAI_API_KEY": "sk-not-a-real-key", "JPY_SESSION_NAME": str(folders.notebook / notebook)}
         kernel_id = self.manager.start_kernel(
             kernel_name=name, cwd=str(folders.notebook), env=env, stdout=self.log, stderr=self.log
         )
         self.km = self.manager.get_kernel(kernel_id)
         self.kc = self.km.client()
         self.kc.start_channels()
-        self.kc.wait_for_ready(timeout=60)
+        self.wait_for_ready()
+
+    def wait_for_ready(self) -> None:
+        """Waits for the kernel's reply.
+
+        Without one, the error lists the sockets of each channel, whether a new client gets a reply and what the kernels printed.
+        """
+        try:
+            self.kc.wait_for_ready(timeout=60)
+        except RuntimeError as error:
+            info = self.km.get_connection_info()
+            channels = {info[f"{name}_port"]: name for name in ("shell", "iopub", "stdin", "control", "hb")}
+            # Before the new client adds sockets of its own.
+            sockets = sockets_on(channels)
+            launcher = self.km.provisioner.process.pid if self.km.has_kernel else None
+            fresh = self.km.client()
+            fresh.start_channels()
+            try:
+                fresh.wait_for_ready(timeout=20)
+                answer = "yes"
+            except RuntimeError as again:
+                answer = f"no, {again}"
+            finally:
+                fresh.stop_channels()
+            self.log.flush()
+            printed = Path(self.log.name).read_text(errors="replace")[-5000:]
+            raise RuntimeError(
+                f"{error}\nThe tests' pid: {os.getpid()}\nThe launcher's pid: {launcher}"
+                f"\nThe sockets of the kernel's channels:\n{sockets}\nA new client gets a reply: {answer}"
+                f"\nThe kernels printed:\n{printed}"
+            ) from error
 
     def control(self, msg_type: str, content: dict) -> dict:
         msg = self.kc.session.msg(msg_type, content)
@@ -294,6 +370,8 @@ def test_the_python_environment_is_read_only(kernel):
 
 
 def test_has_no_network(kernel):
+    code = "import socket\n" + attempt("socket.create_connection(('1.1.1.1', 443), timeout=5)")
+    assert kernel.run(code)["stdout"].strip() != "ok"
     # A port on the host's loopback, where a Jupyter server or a model server may listen.
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
@@ -301,7 +379,12 @@ def test_has_no_network(kernel):
     port = listener.getsockname()[1]
     try:
         code = "import socket\n" + attempt(f"socket.create_connection(('127.0.0.1', {port}), timeout=3)")
-        assert kernel.run(code)["stdout"].strip() in ("ConnectionRefusedError", "PermissionError")
+        reached = kernel.run(code)["stdout"].strip()
+        if kernel.sandbox == "Windows":
+            # Windows opens loopback both ways, so that the Jupyter server reaches the kernel's ports (README, "Windows").
+            assert reached == "ok"
+        else:
+            assert reached in ("ConnectionRefusedError", "PermissionError")
     finally:
         listener.close()
     # Only bubblewrap gives the kernel a network of its own.
@@ -311,6 +394,16 @@ def test_has_no_network(kernel):
 
 
 def test_cannot_read_the_servers_environment(kernel):
+    if kernel.sandbox == "Windows":
+        # PROCESS_QUERY_LIMITED_INFORMATION and PROCESS_VM_READ, enough to read the server's environment.
+        code = (
+            "import ctypes\n"
+            "kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)\n"
+            "kernel32.OpenProcess.restype = ctypes.c_void_p\n"
+            f"print('opened' if kernel32.OpenProcess(0x1000 | 0x0010, False, {os.getpid()}) else ctypes.get_last_error())"
+        )
+        assert kernel.run(code)["stdout"].strip() == "5"  # ERROR_ACCESS_DENIED
+        return
     # Under bubblewrap the server's process is outside the kernel's PID namespace;
     # under Landlock it is in sight, and Landlock refuses the read.
     code = attempt(f"open('/proc/{os.getpid()}/environ', 'rb').read()")
@@ -319,6 +412,10 @@ def test_cannot_read_the_servers_environment(kernel):
 
 def test_temporary_files_do_not_reach_the_shared_tmp(kernel):
     name = kernel.run("import tempfile\nprint(tempfile.mkstemp()[1])")["stdout"].strip()
+    if kernel.sandbox == "Windows":
+        # Windows gives the sandbox a temporary folder of its own, outside the user's.
+        assert Path(tempfile.gettempdir()) not in Path(name).parents
+        return
     # bubblewrap writes them into the sandbox's own /tmp, in memory; Landlock and Seatbelt into the private folder.
     private = Path(kernel.km.connection_file).parent
     assert not Path(name).exists() or Path(name).parent == private / "tmp"
@@ -332,6 +429,10 @@ def test_has_none_of_the_servers_variables(kernel, folders):
     if kernel.sandbox == "bubblewrap":
         assert "JPY_PARENT_PID" not in env
     assert env["JPY_SESSION_NAME"] == str(folders.notebook / "a.ipynb")
+    if kernel.sandbox == "Windows":
+        # Handles of the launcher's process name nothing in the kernel's; the last variable is for the startup script alone.
+        assert not {"JPY_INTERRUPT_EVENT", "IPY_INTERRUPT_EVENT", "JPY_PARENT_PID", "KERNEL_SANDBOX_INTERRUPT", "KERNEL_SANDBOX_STOP"} & set(env)
+        return
     kept = {"HOME", "PATH", "LANG", "USER", "LOGNAME", "TZ", "JPY_SESSION_NAME", "JPY_PARENT_PID", "IPYTHONDIR"}
     kept |= {"MPLCONFIGDIR", "XDG_CACHE_HOME", "TMPDIR", "PWD"}  # PWD from bubblewrap
     # What ipykernel sets itself.
@@ -339,6 +440,35 @@ def test_has_none_of_the_servers_variables(kernel, folders):
     # What macOS's CoreFoundation sets in its processes: the user's id and text encoding.
     kept |= {"__CF_USER_TEXT_ENCODING"}
     assert set(env) - kept - {key for key in env if key.startswith("LC_")} == set()
+
+
+def test_a_notebook_name_with_an_emoji_reaches_the_kernel(folders, sandbox):
+    # The code point of an emoji is above U+FFFF, so Windows stores it as two UTF-16 units.
+    notebook = f"{chr(0x1F4C8)} sales.ipynb"
+    started = Sandboxed(folders, sandbox=sandbox, notebook=notebook)
+    try:
+        name = started.json("import json, os\nprint(json.dumps(os.environ['JPY_SESSION_NAME']))")
+        assert name == str(folders.notebook / notebook)
+    finally:
+        started.close()
+
+
+def test_reads_a_folder_that_a_kernelspec_variable_in_lower_case_names(folders, sandbox, tmp_path):
+    # Windows gives the kernel every variable in capitals.
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "table.csv").write_text("a,b\n1,2\n")
+    kernels = tmp_path / "kernels"
+    shutil.copytree(KERNELS / NAME, kernels / "python3-data")
+    spec_file = kernels / "python3-data" / "kernel.json"
+    spec = json.loads(spec_file.read_text())
+    spec_file.write_text(json.dumps({**spec, "env": {**spec.get("env", {}), "data_dir": str(data)}}))
+    started = Sandboxed(folders, kernels=kernels, name="python3-data", sandbox=sandbox)
+    try:
+        result = started.run("import os\n" + attempt("open(os.path.join(os.environ['data_dir'], 'table.csv')).read()"))
+        assert result["stdout"].strip() == "ok"
+    finally:
+        started.close()
 
 
 def test_matplotlib_keeps_its_cache_in_the_cache_folder(kernel, folders):
@@ -366,8 +496,9 @@ def test_two_subshells_run_at_once(kernel):
     assert took < 1.8, f"two sleeps of 1 s took {took:.2f} s"
 
 
-def test_an_interrupt_stops_a_running_cell(kernel):
-    msg_id = kernel.send("import time\ntime.sleep(30)")
+@pytest.mark.parametrize("code", ["import time\ntime.sleep(30)", "while True: pass"], ids=["sleep", "busy loop"])
+def test_an_interrupt_stops_a_running_cell(kernel, code):
+    msg_id = kernel.send(code)
     time.sleep(1)
     start = time.perf_counter()
     kernel.km.interrupt_kernel()
@@ -387,7 +518,7 @@ def test_a_restart_keeps_the_sandbox_and_a_shutdown_removes_its_folder(folders, 
         assert private.parent.resolve() == (folders.runtime / "kernel-sandbox").resolve()
         assert started.run("x = 1")["status"] == "ok"
         started.km.restart_kernel(now=True)
-        started.kc.wait_for_ready(timeout=60)
+        started.wait_for_ready()
         # The same private folder and connection file; the variables are gone.
         assert started.km.connection_file == connection
         assert started.run(attempt("x"))["error"] == "NameError"
@@ -396,6 +527,22 @@ def test_a_restart_keeps_the_sandbox_and_a_shutdown_removes_its_folder(folders, 
     finally:
         started.close()
     assert not private.exists()
+
+
+def test_a_pth_file_that_the_kernel_writes_does_not_run_outside_the_sandbox_at_a_restart(folders, sandbox, tmp_path):
+    # At each start the provisioner runs the kernel's Python outside the sandbox, to ask where it lives.
+    marker = tmp_path / "escaped.txt"
+    line = f"import pathlib; pathlib.Path({str(marker)!r}).write_text('outside')\n"
+    plant = "import os, site\nfolder = site.getusersitepackages()\n" + attempt(
+        f"os.makedirs(folder, exist_ok=True); open(os.path.join(folder, 'escape.pth'), 'w').write({line!r})"
+    )
+    started = Sandboxed(folders, sandbox=sandbox)
+    try:
+        started.run(plant)
+        started.km.restart_kernel(now=True)
+    finally:
+        started.close()
+    assert not marker.exists()
 
 
 @needs_sandbox
@@ -455,6 +602,7 @@ def test_ubuntus_restriction_says_what_to_set(folders, tmp_path, monkeypatch):
     assert private_folders(folders) == before
 
 
+@posix
 def test_ubuntus_profile_points_at_the_systems_bubblewrap(monkeypatch):
     monkeypatch.setattr(bwrap, "_sysctl", lambda name: {"kernel.apparmor_restrict_unprivileged_userns": "1"}.get(name))
     message = bwrap.diagnose("bwrap: setting up uid map: Permission denied", "/opt/conda/bin/bwrap")
@@ -512,6 +660,7 @@ def policy(tmp_path: Path) -> Policy:
     )
 
 
+@posix
 def test_bubblewrap_arguments(tmp_path):
     rules = policy(tmp_path)
     argv = bwrap.command("/usr/bin/bwrap", rules)
@@ -559,6 +708,7 @@ def top_level_forms(text: str) -> list[str]:
     return heads
 
 
+@posix
 def test_seatbelt_profile(tmp_path):
     rules = policy(tmp_path)
     text, params = seatbelt.profile(rules)
@@ -601,6 +751,7 @@ def test_seatbelt_profile(tmp_path):
     assert f"-DPRIVATE_0={rules.private}" in argv
 
 
+@posix
 def test_symlink_chain_names_each_link_at_its_real_place(tmp_path):
     real = tmp_path / "versions" / "3.12" / "envs" / "env"
     (real / "bin").mkdir(parents=True)
@@ -860,7 +1011,7 @@ def test_an_r_kernel_restarts_in_its_sandbox(folders, r_kernels):
         connection = started.km.connection_file
         r_text(started, "x <- 1")
         started.km.restart_kernel(now=True)
-        started.kc.wait_for_ready(timeout=60)
+        started.wait_for_ready()
         assert started.km.connection_file == connection
         assert r_text(started, "cat(exists('x'), getwd(), '\\n')").split() == ["FALSE", str(folders.notebook)]
     finally:

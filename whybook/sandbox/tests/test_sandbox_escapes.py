@@ -26,7 +26,7 @@ from kernel_sandbox import bwrap
 from kernel_sandbox.policy import Policy, is_within
 from kernel_sandbox.provisioner import INSIDE_CONNECTION_FILE
 
-from .test_sandbox import Sandboxed, attempt, folders, linux, needs_sandbox, provisioner
+from .test_sandbox import Sandboxed, attempt, folders, linux, needs_sandbox, posix, provisioner
 
 
 def release(fifo: Path) -> None:
@@ -182,6 +182,7 @@ def pixi_policy(tmp_path: Path) -> Policy:
     )
 
 
+@posix
 def test_the_folders_above_an_environment_in_the_notebooks_folder_are_bound_onto_themselves(tmp_path):
     rules = pixi_policy(tmp_path)
     argv = bwrap.command("/usr/bin/bwrap", rules)

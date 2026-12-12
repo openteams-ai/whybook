@@ -160,8 +160,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m kernel_sandbox",
         description=(
-            "Write a sandboxed copy of an installed kernelspec: the same kernel, run under bubblewrap on Linux "
-            "or Seatbelt on macOS, with the notebook's folder writable and no network."
+            "Write a sandboxed copy of an installed kernelspec: the same kernel, run under bubblewrap on Linux, "
+            "Seatbelt on macOS or a process security environment on Windows 11, with the notebook's folder "
+            "writable and no internet."
         ),
     )
     parser.add_argument("kernel", help="the name of an installed kernelspec, as `jupyter kernelspec list` gives it")

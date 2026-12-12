@@ -4,7 +4,8 @@
 The copies of kernelspecs that `python -m kernel_sandbox <kernel name>`
 writes (`kernelspec.py`) name it, such as "R 4.4.3 (xr, sandboxed)". It runs
 the kernel under bubblewrap on Linux (`bwrap.py`), or under Landlock when it is
-set to (`landlock.py`), and under Seatbelt on macOS (`seatbelt.py`).
+set to (`landlock.py`), under Seatbelt on macOS (`seatbelt.py`), and in a
+process security environment on Windows 11 (`psec.py`).
 `policy.py` holds what they enforce.
 """
 

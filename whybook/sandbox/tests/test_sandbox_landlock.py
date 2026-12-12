@@ -21,7 +21,7 @@ from kernel_sandbox import SandboxUnavailable, landlock, landlock_exec
 from kernel_sandbox import provisioner as provisioner_module
 from kernel_sandbox.policy import Policy
 
-from .test_sandbox import KERNELS, NAME, cannot_sandbox, folders, policy, private_folders, provisioner
+from .test_sandbox import KERNELS, NAME, cannot_sandbox, folders, policy, posix, private_folders, provisioner
 from .test_sandbox_folder import ServerKernels
 
 CANNOT_LANDLOCK = cannot_sandbox("landlock") if sys.platform.startswith("linux") else "Landlock runs on Linux"
@@ -35,6 +35,7 @@ def outside_policy(tmp_path: Path) -> Policy:
     return rules
 
 
+@posix
 def test_landlock_rules(tmp_path):
     rules = outside_policy(tmp_path)
     found = landlock.rules(rules)
@@ -53,6 +54,7 @@ def test_landlock_rules(tmp_path):
     assert argv[:4] == ["/usr/bin/python3", "-I", "-S", str(landlock.LAUNCHER)] and argv[-1] == "--"
 
 
+@posix
 def test_landlock_refuses_an_environment_inside_the_notebooks_folder(tmp_path):
     # A rule only adds rights: the .venv inside the writable folder would be writable.
     with pytest.raises(SandboxUnavailable, match=r"cannot keep .*\.venv read-only under Landlock"):

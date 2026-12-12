@@ -36,7 +36,7 @@ from kernel_sandbox import SandboxUnavailable, bwrap
 from kernel_sandbox import provisioner as provisioner_module
 from kernel_sandbox.policy import is_within
 
-from .test_sandbox import CANNOT, KERNELS, NAME, Sandboxed, executable, folders, linux, provisioner
+from .test_sandbox import CANNOT, KERNELS, NAME, Sandboxed, executable, folders, linux, posix, provisioner
 from .test_sandbox_folder import ServerKernels, repository
 
 # The lines of bubblewrap 0.11.1's help that bind; 0.9.0, as Ubuntu 24.04 ships it, has the first four alone.
@@ -69,6 +69,9 @@ def cannot_bind_by_descriptor() -> str | None:
         return f"No sandbox: {CANNOT}"
     return None if bwrap.has_bind_fd(shutil.which("bwrap")) else "this bubblewrap has no --bind-fd, which came with 0.10.0"
 
+
+# Every test here is about bubblewrap, and the others run a shell script in its place.
+pytestmark = posix
 
 BY_DESCRIPTOR = cannot_bind_by_descriptor()
 needs_bind_fd = pytest.mark.skipif(BY_DESCRIPTOR is not None, reason=str(BY_DESCRIPTOR))
