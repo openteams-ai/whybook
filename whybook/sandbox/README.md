@@ -7,19 +7,19 @@ Run any Jupyter kernel inside the operating system's own sandbox. Code in a note
 
 ![A plain kernel and a sandboxed kernel run the same four cells side by side in JupyterLab. Both list the notebook's folder. Only the plain kernel lists the folders next to it, prints the SSH key from the home folder, and reaches example.com.](https://raw.githubusercontent.com/openteams-ai/whybook/main/screenshots/sandbox-kernels.gif)
 
-A kernel provisioner starts the kernel's own command under bubblewrap on Linux or Seatbelt (through `sandbox-exec`) on macOS, so there is no container, virtual machine or image to set up. The kernel sees:
+A kernel provisioner starts the kernel's own command under bubblewrap on Linux, Seatbelt (through `sandbox-exec`) on macOS, or a process security environment on Windows 11, so there is no container, virtual machine or image to set up. The kernel sees:
 
 - the notebook's folder and a cache folder, read-write;
 - its environment and the system, read-only;
 - an empty home folder and an empty `/tmp`.
 
-The kernel has no network access, so it listens on Unix sockets in a private folder, and the Jupyter server connects to it there.
+On Linux and macOS the kernel has no network access, so it listens on Unix sockets in a private folder, and the Jupyter server connects to it there. On Windows the kernel cannot reach other computers either, but it can reach servers on your own computer: it listens on ports of 127.0.0.1, and Windows opens that loopback address in both directions. See [Windows](#windows).
 
 ## Requirements
 
 - Linux with bubblewrap, or macOS. In a container where bubblewrap cannot run, Linux 6.7 or later: see [Containers where bubblewrap cannot run](#containers-where-bubblewrap-cannot-run).
+- Windows 11 24H2 or 25H2, with the update of September 2026 or a later one (build 26100.9550 or 26200.9550). On Windows 10, or without that update, run JupyterLab in WSL2.
 - Jupyter Server 2.13 or later.
-- On Windows, run JupyterLab in WSL2.
 
 Older Ubuntu versions (24.04) require an administrator to enable Ubuntu's AppArmor profile for bubblewrap, once. Ubuntu 25.04 and later enable it by default.
 
@@ -98,6 +98,26 @@ Landlock confines the kernel less than bubblewrap:
 
 A Landlock rule can only add rights, so a `.git` or a Python environment inside the notebook's folder cannot stay read-only there. The kernel does not start in such a folder under Landlock, and the error says why.
 
+## Windows
+
+On Windows 11 the kernel runs in a process security environment, the sandbox of Windows that Microsoft's [MXC](https://github.com/microsoft/mxc) uses, and that OpenAI's Codex and Anthropic's sandbox-runtime can use. Windows has it from its updates of August 2026, so it is much younger than bubblewrap and Seatbelt.
+
+It confines the kernel as bubblewrap does, except for the network and the temporary folder:
+
+| What the kernel can reach | Under bubblewrap | On Windows |
+|--|--|--|
+| The user's files outside the notebook's folder | none | none |
+| Other processes | none | none |
+| The internet | none | none |
+| Servers on the host's loopback (127.0.0.1), such as a local model server | none | all of them |
+| A temporary folder | its own, empty | its own, which Windows deletes when the kernel stops |
+
+The kernel listens on ports of 127.0.0.1 because the Windows wheels of pyzmq lack ZeroMQ's IPC transport, the Unix sockets that the kernel uses on Linux and macOS. The wheels have left it out since pyzmq 26.2, after crashes of libzmq 4.3.5 on Windows ([zeromq/libzmq#4730](https://github.com/zeromq/libzmq/issues/4730)), and pyzmq waits for a libzmq release that fixes them before it turns it back on ([zeromq/pyzmq#2026](https://github.com/zeromq/pyzmq/issues/2026)). Windows lets the Jupyter server connect to the kernel's ports only when it opens loopback in both directions. Whether a Unix socket in the private folder works across the Windows sandbox is not tested.
+
+Interrupts reach Python kernels that run a module, as ipykernel does. Another kernel stops at an interrupt only if it handles interrupt messages.
+
+When a sandboxed kernel starts another program, such as with `!pip` or `subprocess`, Windows keeps part of that kernel's sandbox in memory after the kernel stops, until Windows restarts ([microsoft/mxc#1840](https://github.com/microsoft/mxc/issues/1840)). These leftovers accumulate: in that issue, Windows refused new sandboxes once about 3,300 were kept, and from then on no sandboxed kernel starts until Windows restarts.
+
 ## Limitations
 
 The sandboxed kernel cannot yet:
@@ -146,7 +166,7 @@ Files that the sandboxed kernel writes in the notebook's folder are untrusted ou
 - An option to allow package installs, from a package index only.
 - An option to allow network access, to all hosts or to a list of hosts.
 - GPU access.
-- Native Windows support.
+- Interrupts on Windows for kernels that are not Python.
 - An indicator in JupyterLab that shows whether a kernel runs in a sandbox.
 - A move to a separate repository: [jupyter-ai-contrib/team-compass#4](https://github.com/jupyter-ai-contrib/team-compass/issues/4).
 
@@ -156,7 +176,7 @@ Other tools that confine a local kernel:
 
 | Project | Sandbox | Kernels | Files the kernel can reach | Network access |
 |--|--|--|--|--|
-| This one | bubblewrap or Landlock on Linux, Seatbelt on macOS | any kernelspec | the notebook's folder; its environment and the folders you list, read-only | none |
+| This one | bubblewrap or Landlock on Linux, Seatbelt on macOS, a process security environment on Windows 11 | any kernelspec | the notebook's folder; its environment and the folders you list, read-only | none; on Windows, the host's loopback |
 | [ipybox](https://github.com/gradion-ai/ipybox) | sandbox-runtime: bubblewrap on Linux, Seatbelt on macOS | IPython | reads all files but `.env`; writes the working folder | domains on an allowlist |
 | [agora-workbench](https://github.com/microsoft/agora-workbench), isolated mode | a Linux network namespace | Workbench's own | all of the user's files | none |
 | [Gateway Provisioners](https://github.com/jupyter-server/gateway_provisioners) | a Docker container | any kernel in an image | the container's files | the container's network |
@@ -194,4 +214,5 @@ This sandbox does not use their code.
 - OpenAI wrote the [Seatbelt profiles of Codex](https://github.com/openai/codex/tree/67a709665ac7b50311b93e32612c9a8281684787/codex-rs/sandboxing/src) that the macOS profile starts from, and the two rules at its end. The profiles are in `kernel_sandbox/codex/` unchanged, with their Apache-2.0 licence and notice.
 - The developers of [bubblewrap](https://github.com/containers/bubblewrap), the sandbox of Flatpak, wrote the tool that confines the kernel on Linux.
 - Mickaël Salaün and the developers of [Landlock](https://landlock.io/) wrote the module of the Linux kernel that confines the kernel where bubblewrap cannot run.
+- Microsoft's [MXC](https://github.com/microsoft/mxc) holds the schema of the policy of a process security environment, `ProcessSecurityEnvironment.fbs`. `psec_exec.py` writes the fields of that schema in its order, and `kernel_sandbox/mxc/LICENSE` carries MXC's MIT licence.
 - Kevin Bates designed the [kernel provisioners](https://jupyter-client.readthedocs.io/en/latest/provisioning.html) of `jupyter-client`, through which the sandbox starts any kernel.

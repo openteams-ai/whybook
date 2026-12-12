@@ -2,7 +2,8 @@
 
 The provisioner fills a `Policy`; `bwrap.py` turns it into bubblewrap's
 arguments on Linux, `landlock.py` into Landlock's rules when the provisioner is
-set to use Landlock there, and `seatbelt.py` into a Seatbelt profile on macOS.
+set to use Landlock there, `seatbelt.py` into a Seatbelt profile on macOS, and
+`psec.py` into the rules of a process security environment on Windows.
 """
 
 from __future__ import annotations
@@ -52,9 +53,9 @@ class Policy:
     # descriptor, and its command adds the descriptors of the paths inside.
     descriptors: dict[Path, int] = field(default_factory=dict)
     # The real paths that the provisioner checked, where no descriptor keeps
-    # them: the notebook's folder and its .git, under Seatbelt. The profile
-    # names them as they are: resolved again, a path would follow a link that
-    # a kernel put there since.
+    # them: the notebook's folder and its .git, under Seatbelt and on Windows.
+    # The profile and the rules name them as they are: resolved again, a path
+    # would follow a link that a kernel put there since.
     checked: tuple[Path, ...] = ()
 
 
@@ -99,6 +100,9 @@ def symlink_chain(path: str | os.PathLike[str]) -> tuple[list[tuple[str, Path]],
 
 
 def resolved(path: str | os.PathLike[str]) -> Path:
+    if os.name == "nt":
+        # symlink_chain walks POSIX paths; Windows resolves links and junctions itself.
+        return Path(os.path.realpath(path))
     return symlink_chain(path)[1]
 
 
@@ -147,7 +151,8 @@ def shared_folders(home: Path) -> list[Path]:
     """
     folders = [Path("/"), Path("/tmp"), Path("/var/tmp"), Path(tempfile.gettempdir())]
     folders += [home, *home.parents]
-    runtime = os.environ.get("XDG_RUNTIME_DIR")
-    if runtime:
-        folders.append(Path(runtime))
+    # The user's runtime folder, and on Windows the folders of programs' data.
+    for name in ("XDG_RUNTIME_DIR", "APPDATA", "LOCALAPPDATA"):
+        if os.environ.get(name):
+            folders.append(Path(os.environ[name]))
     return sorted({resolved(folder) for folder in folders})

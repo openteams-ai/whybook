@@ -9,14 +9,17 @@ the copies of kernelspecs that `python -m kernel_sandbox` writes do
 Before each start, and each restart, it:
 
 1. finds the system's sandbox: bubblewrap on Linux, or Landlock when the
-   setting `linux_sandbox` asks for it, and sandbox-exec on macOS. With a
+   setting `linux_sandbox` asks for it, sandbox-exec on macOS, and a process
+   security environment on Windows 11 (psec.py). With a
    bubblewrap that has --bind-fd, and with Landlock, it opens the notebook's
    folder once, checks the real path of that descriptor, and the sandbox
    mounts the folder by it, or gives the kernel its rights by it, so that a
    link put in the folder's place after the check is not followed;
 2. moves the connection file and the kernel's sockets into a private folder of
    its own, with the IPC transport, so that the kernel needs no network and
-   cannot read other kernels' connection files or the server's token;
+   cannot read other kernels' connection files or the server's token. On
+   Windows the kernel listens on TCP ports of 127.0.0.1, and only the
+   connection file goes there;
 3. finds where the kernel lives, which becomes the read-only part of the
    sandbox. A kernel that runs Python gives its prefixes and its import path,
    editable installs included. Any other kernel gives the environment around
@@ -45,7 +48,9 @@ of the Jupyter server.
 
 An interrupt by signal reaches the kernel inside the sandbox: under bubblewrap
 the provisioner sends it to the sandbox's own process group, since a SIGINT to
-bubblewrap would end bubblewrap and the kernel with it.
+bubblewrap would end bubblewrap and the kernel with it. On Windows a Python
+kernel is interrupted by jupyter_client's event, which psec_exec.py hands on,
+since ipykernel there answers an interrupt message without interrupting.
 """
 
 from __future__ import annotations
@@ -66,7 +71,7 @@ from typing import Any
 from jupyter_client.provisioning import LocalProvisioner
 from traitlets import Enum, List, Unicode, default
 
-from . import bwrap, landlock, seatbelt
+from . import bwrap, landlock, psec, seatbelt
 from .policy import OTHER_KERNEL, Policy, SandboxUnavailable, is_within, resolved, shared_folders
 
 # The environment the kernel keeps from the server's, besides what the
@@ -87,8 +92,19 @@ PROBE = (
 )
 
 OTHER_SYSTEMS = (
-    "The sandboxed kernel runs on Linux, with bubblewrap, and on macOS, with sandbox-exec. On Windows, run "
-    f"JupyterLab inside WSL2, where the Linux sandbox applies. {OTHER_KERNEL}"
+    "The sandboxed kernel runs on Linux, with bubblewrap, on macOS, with sandbox-exec, and on Windows 11, in a "
+    f"process security environment. {OTHER_KERNEL}"
+)
+
+# What a kernel on Windows keeps from the server's environment: the user's
+# name, what describes the machine, and where Windows and programs live.
+PASSED_WINDOWS = (
+    "USERNAME", "USERDOMAIN", "COMPUTERNAME", "OS", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
+    "PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL", "PROCESSOR_REVISION", "SYSTEMDRIVE", "SYSTEMROOT", "WINDIR",
+    "COMSPEC", "PATHEXT", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432",
+    "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432",
+    # A process security environment needs it, and gives the kernel a folder of its own there.
+    "LOCALAPPDATA",
 )
 
 # A kernel whose command starts with one of these runs Python, and the probe
@@ -113,8 +129,11 @@ _warned_without_bind_fd = False
 
 
 def runs_python(executable: str) -> bool:
-    """Whether the kernel's command starts with a Python interpreter."""
-    return PYTHON_NAME.fullmatch(os.path.basename(executable)) is not None
+    """Whether the kernel's command starts with a Python interpreter: python.exe on Windows."""
+    name = os.path.basename(executable)
+    if sys.platform == "win32":
+        name = name.lower().removesuffix(".exe")
+    return PYTHON_NAME.fullmatch(name) is not None
 
 
 def environment_of(executable: str) -> list[str]:
@@ -169,6 +188,8 @@ def open_repository(folder: int, real: Path) -> dict[Path, int]:
 def _default_cache_dir() -> Path:
     if sys.platform == "darwin":
         base = Path.home() / "Library" / "Caches"
+    elif sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
     else:
         base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     return base / "kernel-sandbox"
@@ -178,14 +199,24 @@ def _private_roots() -> list[Path]:
     """Where the private folders go: Jupyter's runtime folder, else a folder of this user's in the temporary folder."""
     from jupyter_core.paths import jupyter_runtime_dir
 
+    # On Windows the temporary folder is in the user's profile, and no one else can open it.
+    user = "" if sys.platform == "win32" else f"-{os.getuid()}"
     return [
         Path(jupyter_runtime_dir()) / "kernel-sandbox",
-        Path(tempfile.gettempdir()) / f"kernel-sandbox-{os.getuid()}",
+        Path(tempfile.gettempdir()) / f"kernel-sandbox{user}",
     ]
 
 
 def make_private_folder() -> Path:
     """A new folder, readable by this user alone, for one kernel's connection file and sockets."""
+    if sys.platform == "win32":
+        # The profile's permissions keep it to the user, and the kernel has no Unix sockets.
+        root = _private_roots()[0]
+        root.mkdir(parents=True, exist_ok=True)
+        folder = resolved(tempfile.mkdtemp(prefix="k", dir=root))
+        for name in ("ipython", "tmp", "appdata"):
+            (folder / name).mkdir()
+        return folder
     for root in _private_roots():
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         info = root.stat()
@@ -223,14 +254,15 @@ def clear_connection_file(path: Path) -> None:
 
 
 class SandboxProvisioner(LocalProvisioner):
-    """Runs the kernelspec's command under bubblewrap or Landlock on Linux and under Seatbelt on macOS.
+    """Runs the kernelspec's command under bubblewrap or Landlock on Linux, under Seatbelt on macOS, and in a process security environment on Windows.
 
     The kernel reads and writes the notebook's folder at its own path, reads
     its own environment (Python's, or R's), and writes a cache folder of its
     own, where matplotlib keeps its font cache. It cannot read any other part
     of the home folder, has no network, and gets a short environment. The
     connection file and the kernel's Unix sockets live in a private folder,
-    kept across a restart and removed when the kernel stops.
+    kept across a restart and removed when the kernel stops. On Windows the
+    kernel can also reach the host's loopback (psec.py).
     """
 
     cache_dir = Unicode(
@@ -284,6 +316,8 @@ class SandboxProvisioner(LocalProvisioner):
             return bwrap, bwrap.find(self.bwrap_path)
         if sys.platform == "darwin":
             return seatbelt, seatbelt.find(self.sandbox_exec_path)
+        if sys.platform == "win32":
+            return psec, psec.find(sys.executable)
         raise SandboxUnavailable(OTHER_SYSTEMS)
 
     async def pre_launch(self, **kwargs: Any) -> dict[str, Any]:
@@ -342,7 +376,7 @@ class SandboxProvisioner(LocalProvisioner):
 
     async def _open_folder(self, backend, tool: str, workdir: Path) -> Path:
         """The real path of the notebook's folder: under a bubblewrap with --bind-fd and under Landlock, that of a descriptor that the sandbox uses."""
-        if backend is seatbelt:
+        if backend in (seatbelt, psec):
             return resolved(workdir)
         if backend is bwrap and not await asyncio.to_thread(bwrap.has_bind_fd, tool):
             self._warn_without_bind_fd(tool)
@@ -378,10 +412,11 @@ class SandboxProvisioner(LocalProvisioner):
         assert private is not None
         km = self.parent
         if km is not None:
-            km.transport = "ipc"
+            # pyzmq's Windows wheels have no IPC transport.
+            km.transport = "tcp" if backend is psec else "ipc"
             km.cache_ports = False
             km.connection_file = str(private / "kernel.json")
-            km.ip = str(private / "k")
+            km.ip = "127.0.0.1" if backend is psec else str(private / "k")
         # The kernel can replace kernel.json under either sandbox: jupyter_client then writes it again from what it holds.
         clear_connection_file(private / "kernel.json")
         kwargs = await super().pre_launch(**kwargs)
@@ -394,7 +429,10 @@ class SandboxProvisioner(LocalProvisioner):
 
         cache = Path(self.cache_dir).expanduser()
         (cache / "matplotlib").mkdir(mode=0o700, parents=True, exist_ok=True)
-        env = self._kernel_env(server_env, home, executable, inside, cache, own_tmp=backend is bwrap)
+        if backend is psec:
+            env = self._windows_env(server_env, home, executable, private, cache)
+        else:
+            env = self._kernel_env(server_env, home, executable, inside, cache, own_tmp=backend is bwrap)
 
         python = runs_python(executable)
         if python:
@@ -428,6 +466,14 @@ class SandboxProvisioner(LocalProvisioner):
 
         if inside != private:
             cmd = self._connect_inside(cmd, private, inside)
+        if backend is psec and python:
+            started = psec.python_command(cmd)
+            if started is not None:
+                cmd = started
+                # ipykernel on Windows answers an interrupt message without interrupting; STARTUP takes the event.
+                if self.kernel_spec.interrupt_mode != "signal":
+                    self.log.info("The sandboxed kernel on Windows is interrupted by jupyter_client's event")
+                    self.kernel_spec.interrupt_mode = "signal"
 
         policy = Policy(
             workdir=workdir,
@@ -449,6 +495,9 @@ class SandboxProvisioner(LocalProvisioner):
             passed = landlock.passed_descriptors(prefix, self._descriptors)
         if python:
             check = [executable, "-I", "-S", "-c", ""]
+        elif backend is psec:
+            # No shell to look for the executable in the sandbox: the check is that a program starts there.
+            check = [os.path.join(env["SYSTEMROOT"], "System32", "cmd.exe"), "/d", "/c", "exit 0"]
         else:
             check = ["/bin/sh", "-c", CHECK_EXECUTABLE, executable]
         await self._check(backend, tool, prefix, check, env, workdir, passed)
@@ -572,6 +621,37 @@ class SandboxProvisioner(LocalProvisioner):
             env.setdefault("LANG", "C.UTF-8")
         return env
 
+    def _windows_env(self, server_env: dict[str, str], home: Path, executable: str, private: Path, cache: Path) -> dict[str, str]:
+        """The kernel's environment on Windows: a short list, and no other variable of the server's.
+
+        Keys of a Windows environment ignore case, and Python gives them in capitals.
+        """
+        env = {
+            key.upper(): value
+            for key, value in server_env.items()
+            if key in PASSED or key.startswith(PASSED_PREFIXES) or key.upper() in PASSED_WINDOWS
+        }
+        env.update({key.upper(): server_env[key] for key in self.kernel_spec.env if key in server_env})
+        system = env.setdefault("SYSTEMROOT", os.environ.get("SystemRoot", r"C:\Windows"))
+        folder = Path(executable).parent
+        # A conda environment keeps its DLLs in Library\bin, which its activation puts on the PATH.
+        path = [folder, folder / "Scripts", folder / "Library" / "bin", Path(system) / "System32", Path(system)]
+        env.setdefault("LOCALAPPDATA", str(home / "AppData" / "Local"))
+        env.update(
+            {
+                "USERPROFILE": str(home),
+                "PATH": os.pathsep.join(str(part) for part in path if part.is_dir()),
+                "IPYTHONDIR": str(private / "ipython"),
+                "MPLCONFIGDIR": str(cache / "matplotlib"),
+                "XDG_CACHE_HOME": str(cache),
+                # For the probe outside the sandbox: inside it, Windows gives the kernel a temporary folder of its own.
+                "TEMP": str(private / "tmp"),
+                "TMP": str(private / "tmp"),
+                "APPDATA": str(private / "appdata"),
+            }
+        )
+        return env
+
     async def _probe(self, python: str, env: dict[str, str], needs_ipykernel: bool = True) -> dict[str, Any]:
         try:
             result = await asyncio.to_thread(
@@ -676,7 +756,8 @@ class SandboxProvisioner(LocalProvisioner):
         any kernel.
         """
         group = None
-        if signum not in (signal.SIGTERM, signal.SIGKILL) and self.pid and self._sandbox is bwrap:
+        # bubblewrap first: Windows has no signal.SIGKILL.
+        if self._sandbox is bwrap and self.pid and signum not in (signal.SIGTERM, signal.SIGKILL):
             group = bwrap.sandbox_group(self.pid)
         if group is None:
             await super().send_signal(signum)
@@ -693,8 +774,15 @@ class SandboxProvisioner(LocalProvisioner):
     async def cleanup(self, restart: bool = False) -> None:
         await super().cleanup(restart=restart)
         self._close_descriptors()
-        if not restart:
-            self._remove_private()
+        if restart:
+            return
+        # On Windows the kernel ends just after the launcher, and its files stay locked until it has.
+        for _ in range(20 if sys.platform == "win32" and self._private is not None else 0):
+            shutil.rmtree(self._private, ignore_errors=True)
+            if not self._private.exists():
+                break
+            await asyncio.sleep(0.1)
+        self._remove_private()
 
     def _remove_private(self) -> None:
         if self._private is not None:

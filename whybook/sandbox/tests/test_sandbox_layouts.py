@@ -22,7 +22,7 @@ from kernel_sandbox import SandboxUnavailable, seatbelt
 from kernel_sandbox.policy import Policy
 from kernel_sandbox.provisioner import repository_of
 
-from .test_sandbox import KERNELS, NAME, provisioner
+from .test_sandbox import KERNELS, NAME, posix, provisioner
 
 
 def manager(**settings):
@@ -71,6 +71,7 @@ def checked_policy(tmp_path: Path) -> tuple[Policy, Path, Path]:
     return policy, real, outside
 
 
+@posix
 def test_the_profile_names_the_notebooks_folder_that_was_checked_after_a_link_takes_its_place(tmp_path):
     policy, real, outside = checked_policy(tmp_path)
     os.rename(real, tmp_path / "moved")
@@ -80,6 +81,7 @@ def test_the_profile_names_the_notebooks_folder_that_was_checked_after_a_link_ta
     assert str(outside) not in parameters.values()
 
 
+@posix
 def test_the_profile_names_the_git_folder_that_was_checked_after_a_link_takes_its_place(tmp_path):
     policy, real, _ = checked_policy(tmp_path)
     os.rename(real / ".git", real / "git-moved")
