@@ -1,8 +1,8 @@
 """What only the Windows sandbox has: the policy that psec_exec.py encodes, its rules, the command of a Python kernel, how the kernel ends, and the roots of drives that it refuses.
 
 The tests of a running kernel on Windows are the shared ones of
-test_sandbox.py; the two here skip where Windows has no process security
-environment that serves a kernel. The others run on any system.
+test_sandbox.py; those here that start a process skip where Windows has no
+process security environment that serves a kernel. The others run on any system.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import psutil
 import pytest
 from jupyter_client import KernelManager, MultiKernelManager
 from jupyter_client.kernelspec import KernelSpecManager
@@ -185,6 +186,65 @@ def test_a_kernel_that_shuts_down_exits_with_zero(folders):
         manager.shutdown_kernel(now=False)
     # The launcher exits with the kernel's code; Python's own shutdown would give 0xC0000008 in the sandbox.
     assert process.returncode == 0
+
+
+# The launcher, killed as soon as it has created the command's process: argv holds the launcher's path, a file for
+# the command's pid, and the launcher's own arguments.
+KILLED_AFTER_START = """
+import importlib.util, os, sys
+
+spec = importlib.util.spec_from_file_location("psec_exec", sys.argv[1])
+launcher = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(launcher)
+api = launcher._api
+
+
+class Killed:
+    def __init__(self, kernel32):
+        self.kernel32 = kernel32
+
+    def __getattr__(self, name):
+        return getattr(self.kernel32, name)
+
+    def CreateProcessW(self, *args):
+        self.kernel32.CreateProcessW(*args)
+        with open(sys.argv[2], "w") as file:
+            file.write(str(args[9]._obj.dwProcessId))
+        os._exit(9)
+
+
+def killed_api():
+    parts = list(api())
+    parts[2] = Killed(parts[2])
+    return tuple(parts)
+
+
+launcher._api = killed_api
+sys.exit(launcher.main(sys.argv[2:]))
+"""
+
+
+@windows
+def test_the_command_ends_when_the_launcher_is_killed_right_after_starting_it(tmp_path):
+    # Jupyter kills the launcher at a restart or a shutdown, which can come while the kernel starts.
+    rules = {"read_write": [str(tmp_path)], "read_only": [sys.base_prefix, sys.prefix]}
+    pid_file = tmp_path / "pid"
+    command = [sys.executable, "-c", "import time; time.sleep(60)"]
+    run = subprocess.run(
+        [sys.executable, "-c", KILLED_AFTER_START, str(psec.LAUNCHER), str(pid_file), json.dumps(rules), "--", *command],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert run.returncode == 9, run.stderr
+    pid = int(pid_file.read_text())
+    try:
+        psutil.Process(pid).wait(timeout=10)
+    except psutil.NoSuchProcess:
+        pass
+    except psutil.TimeoutExpired:
+        psutil.Process(pid).kill()
+        pytest.fail(f"The command, pid {pid}, outlived its launcher by 10 s")
 
 
 @windows
