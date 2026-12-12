@@ -205,8 +205,8 @@ def policy(rules: dict) -> dict:
 # Windows.
 
 PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x20002
-PROC_THREAD_ATTRIBUTE_JOB_LIST = 0x2000D
 PROC_THREAD_ATTRIBUTE_SECURITY_ENVIRONMENT = 0x20023
+CREATE_SUSPENDED = 0x4
 CREATE_UNICODE_ENVIRONMENT = 0x400
 EXTENDED_STARTUPINFO_PRESENT = 0x80000
 CREATE_NO_WINDOW = 0x08000000
@@ -292,7 +292,10 @@ def _api():
         ),
         "CreateJobObjectW": ([ctypes.c_void_p, wintypes.LPCWSTR], HANDLE),
         "SetInformationJobObject": ([HANDLE, ctypes.c_int, ctypes.c_void_p, DWORD], BOOL),
+        "AssignProcessToJobObject": ([HANDLE, HANDLE], BOOL),
         "TerminateJobObject": ([HANDLE, wintypes.UINT], BOOL),
+        "TerminateProcess": ([HANDLE, wintypes.UINT], BOOL),
+        "ResumeThread": ([HANDLE], DWORD),
         "WaitForSingleObject": ([HANDLE, DWORD], DWORD),
         "WaitForMultipleObjects": ([DWORD, ctypes.POINTER(HANDLE), BOOL, DWORD], DWORD),
         "GetExitCodeProcess": ([HANDLE, ctypes.POINTER(DWORD)], BOOL),
@@ -361,15 +364,6 @@ def run(spec: bytes, command: list[str]) -> int:
         raise PsecError(f"CreateProcessSecurityEnvironment failed with {hresult(result)}")
     job = process = None
     try:
-        # The command is created inside this job, which kills it however this script exits.
-        job = kernel32.CreateJobObjectW(None, None)
-        limits = JOBINFO()
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        if not (
-            job
-            and kernel32.SetInformationJobObject(job, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(limits), ctypes.sizeof(limits))
-        ):
-            raise ctypes.WinError(ctypes.get_last_error(), "the job that kills the kernel when this script exits")
         event = _handle_from("JPY_INTERRUPT_EVENT")
         if event and not kernel32.SetHandleInformation(event, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT):
             event = None
@@ -380,7 +374,7 @@ def run(spec: bytes, command: list[str]) -> int:
         if event:
             env[INTERRUPT_VARIABLE] = "stdin"
 
-        count = 3 if handles else 2
+        count = 2 if handles else 1
         size = ctypes.c_size_t()
         kernel32.InitializeProcThreadAttributeList(None, count, 0, ctypes.byref(size))
         attributes = ctypes.create_string_buffer(size.value)
@@ -390,11 +384,6 @@ def run(spec: bytes, command: list[str]) -> int:
             value = wintypes.HANDLE(environment.value)
             if not kernel32.UpdateProcThreadAttribute(
                 attributes, 0, PROC_THREAD_ATTRIBUTE_SECURITY_ENVIRONMENT, ctypes.addressof(value), ctypes.sizeof(value), None, None
-            ):
-                raise ctypes.WinError(ctypes.get_last_error(), "UpdateProcThreadAttribute")
-            jobs = (wintypes.HANDLE * 1)(job)
-            if not kernel32.UpdateProcThreadAttribute(
-                attributes, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, ctypes.addressof(jobs), ctypes.sizeof(jobs), None, None
             ):
                 raise ctypes.WinError(ctypes.get_last_error(), "UpdateProcThreadAttribute")
             listed = (wintypes.HANDLE * max(1, len(handles)))(*handles)
@@ -409,7 +398,7 @@ def run(spec: bytes, command: list[str]) -> int:
             info.StartupInfo.hStdInput, info.StartupInfo.hStdOutput, info.StartupInfo.hStdError = stdin, stdout, stderr
             block = "".join(f"{key}={value}\0" for key, value in sorted(env.items(), key=lambda item: item[0].upper())) + "\0"
             started = PROCESS_INFORMATION()
-            flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW
+            flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED | CREATE_NO_WINDOW
             if not kernel32.CreateProcessW(
                 None, ctypes.create_unicode_buffer(subprocess.list2cmdline(command)), None, None, bool(handles), flags,
                 # A character beyond U+FFFF, such as an emoji in a notebook's name, takes two UTF-16 units.
@@ -419,6 +408,20 @@ def run(spec: bytes, command: list[str]) -> int:
         finally:
             kernel32.DeleteProcThreadAttributeList(attributes)
         process = started.hProcess
+
+        # The job ends the command when this script ends, however it ends: fail closed when it cannot.
+        job = kernel32.CreateJobObjectW(None, None)
+        limits = JOBINFO()
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not (
+            job
+            and kernel32.SetInformationJobObject(job, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(limits), ctypes.sizeof(limits))
+            and kernel32.AssignProcessToJobObject(job, process)
+        ):
+            error = ctypes.WinError(ctypes.get_last_error(), "the job that ends the kernel with this script")
+            kernel32.TerminateProcess(process, 1)
+            raise error
+        kernel32.ResumeThread(started.hThread)
         kernel32.CloseHandle(started.hThread)
 
         waited = [process] + ([parent] if parent else [])
