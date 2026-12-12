@@ -53,9 +53,9 @@ class Policy:
     # descriptor, and its command adds the descriptors of the paths inside.
     descriptors: dict[Path, int] = field(default_factory=dict)
     # The real paths that the provisioner checked, where no descriptor keeps
-    # them: the notebook's folder and its .git, under Seatbelt. The profile
-    # names them as they are: resolved again, a path would follow a link that
-    # a kernel put there since.
+    # them: the notebook's folder and its .git, under Seatbelt and on Windows.
+    # The profile and the rules name them as they are: resolved again, a path
+    # would follow a link that a kernel put there since.
     checked: tuple[Path, ...] = ()
 
 

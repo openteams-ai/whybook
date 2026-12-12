@@ -116,9 +116,10 @@ def rules(policy: Policy) -> dict[str, list[str]]:
     """The rules for psec_exec.py: the folders that the kernel writes and those it reads.
 
     Windows applies the most specific path, so a .git or an environment inside
-    the notebook's folder stays read-only there.
+    the notebook's folder stays read-only there. The notebook's folder and its
+    .git keep the paths that the provisioner checked.
     """
-    binds = plan_binds(policy.read_write, policy.read_only)
+    binds = plan_binds(policy.read_write, policy.read_only, opened=policy.checked)
     return {
         "read_write": [str(path) for path, mode in binds if mode == "rw"],
         "read_only": [str(path) for path, mode in binds if mode == "ro"],
@@ -130,18 +131,32 @@ def command(python: str, policy: Policy) -> list[str]:
     return [python, "-I", "-S", str(LAUNCHER), json.dumps(rules(policy)), "--"]
 
 
+# Options of python that may come before -m: those that take no value, and those whose value is the next argument.
+FLAGS = {f"-{letter}" for letter in "bBdEiIOPqsSuvx"}
+VALUE_NEXT = {"-W", "-X", "--check-hash-based-pycs"}
+
+
 def python_command(cmd: list[str]) -> list[str] | None:
     """The command of a Python kernel that runs a module, through STARTUP; None for another form of command.
 
     `python -Xfrozen_modules=off -m ipykernel_launcher -f k.json` gives
     `python -Xfrozen_modules=off -c STARTUP ipykernel_launcher -f k.json`.
+    A script, -c, or an option not listed here, such as -Im, gives None.
     """
-    if "-m" not in cmd[1:]:
-        return None
-    flag = cmd.index("-m", 1)
-    if flag + 1 >= len(cmd):
-        return None
-    return [*cmd[:flag], "-c", STARTUP, *cmd[flag + 1 :]]
+    index = 1
+    while index < len(cmd):
+        option = cmd[index]
+        if option == "-m":
+            if index + 1 == len(cmd):
+                return None
+            return [*cmd[:index], "-c", STARTUP, *cmd[index + 1 :]]
+        if option in VALUE_NEXT:
+            index += 2
+        elif option in FLAGS or option.startswith(("-W", "-X")):
+            index += 1
+        else:
+            return None
+    return None
 
 
 def diagnose(stderr: str, python: str) -> str:

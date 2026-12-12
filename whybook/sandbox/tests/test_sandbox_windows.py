@@ -8,6 +8,7 @@ environment that serves a kernel. The others run on any system.
 from __future__ import annotations
 
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -21,6 +22,7 @@ from kernel_sandbox import psec, psec_exec
 from kernel_sandbox.policy import Policy, resolved
 
 from .test_sandbox import CANNOT, KERNELS, NAME, folders, provisioner
+from .test_sandbox_layouts import checked_policy
 
 # A Windows whose process security environment serves a kernel.
 SERVES = sys.platform == "win32" and CANNOT is None
@@ -114,16 +116,44 @@ def test_the_rules_keep_a_git_read_only_inside_the_notebooks_folder(tmp_path):
     assert launcher[-1] == "--"
 
 
+def test_the_rules_name_the_notebooks_folder_that_was_checked_after_a_link_takes_its_place(tmp_path):
+    policy, real, outside = checked_policy(tmp_path)
+    os.rename(real, tmp_path / "moved")
+    real.symlink_to(outside, target_is_directory=True)
+    rules = psec.rules(policy)
+    assert str(real) in rules["read_write"]
+    assert str(resolved(outside)) not in rules["read_write"]
+
+
+def test_the_rules_name_the_git_folder_that_was_checked_after_a_link_takes_its_place(tmp_path):
+    policy, real, _ = checked_policy(tmp_path)
+    os.rename(real / ".git", real / "git-moved")
+    (real / ".git").symlink_to("..", target_is_directory=True)
+    # Resolved again, .git would make the folder above the notebook's folder readable.
+    assert psec.rules(policy)["read_only"] == [str(real / ".git")]
+
+
 def test_a_python_kernel_runs_its_module_through_the_startup_script():
     command = [r"C:\Python312\python.exe", "-Xfrozen_modules=off", "-m", "ipykernel_launcher", "-f", r"C:\rt\k1\kernel.json"]
     assert psec.python_command(command) == [
         r"C:\Python312\python.exe", "-Xfrozen_modules=off", "-c", psec.STARTUP, "ipykernel_launcher", "-f", r"C:\rt\k1\kernel.json"
     ]
-    assert psec.python_command([r"C:\Python312\python.exe", "kernel.py", "-f", "k.json"]) is None
+    assert psec.python_command([r"C:\Python312\python.exe", "-X", "frozen_modules=off", "-m", "ipykernel_launcher"]) == [
+        r"C:\Python312\python.exe", "-X", "frozen_modules=off", "-c", psec.STARTUP, "ipykernel_launcher"
+    ]
     compile(psec.STARTUP, "STARTUP", "exec")
 
 
-@pytest.mark.skipif(SERVES, reason="this Windows has a process security environment")
+@pytest.mark.parametrize(
+    "arguments",
+    [["kernel.py", "-m", "model"], ["-c", "import kernel", "-m", "model"], ["-Im", "ipykernel_launcher"]],
+    ids=["script", "-c", "options together"],
+)
+def test_a_command_without_a_module_after_known_options_is_left_as_it_is(arguments):
+    assert psec.python_command([r"C:\Python312\python.exe", *arguments]) is None
+
+
+@pytest.mark.skipif(psec_exec.support() is not None, reason="this Windows has a process security environment")
 def test_the_launcher_says_when_windows_has_no_process_security_environment():
     run = subprocess.run(
         [sys.executable, "-I", "-S", str(psec.LAUNCHER), "{}", "--", sys.executable, "-c", ""], capture_output=True, text=True
