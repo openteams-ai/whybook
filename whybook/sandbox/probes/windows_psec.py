@@ -971,7 +971,11 @@ runpy.run_module("ipykernel_launcher", run_name="__main__", alter_sys=True)
 EVENT_INTERRUPT = r'''
 import atexit, ctypes, os, runpy, signal, sys, threading, _thread
 call = os.environ.get("PSEC_PROBE_CALL", "raise_signal")
-atexit.register(lambda: print("PROBE: atexit handlers run", flush=True))
+def mark(text):
+    # A file, because ipykernel still holds sys.stdout and file descriptor 1 when it returns.
+    with open(os.environ["PSEC_PROBE_MARKERS"], "a", encoding="utf-8") as file:
+        file.write(text + "\n")
+atexit.register(lambda: mark("atexit handlers run"))
 kernel32 = ctypes.WinDLL("kernel32")
 kernel32.GetStdHandle.restype = ctypes.c_void_p
 kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
@@ -989,21 +993,26 @@ sys.argv = ["ipykernel_launcher"] + sys.argv[1:]
 try:
     runpy.run_module("ipykernel_launcher", run_name="__main__", alter_sys=True)
 finally:
-    print("PROBE: ipykernel returned", flush=True)
-    if os.environ.get("PSEC_PROBE_EXIT") == "at once":
+    mark("ipykernel returned")
+    ending = os.environ.get("PSEC_PROBE_EXIT")
+    if ending == "after atexit":
+        atexit._run_exitfuncs()
+    if ending in ("at once", "after atexit"):
+        mark("os._exit(0)")
         os._exit(0)
 '''
 
 
 def run_kernel(
     variant: dict, spec: bytes, folders: Folders, method: str, *, outside: bool = False, interrupts: bool = True, call: str = "raise_signal",
-    exit_at_once: bool = False,
+    ending: str | None = None,
 ) -> dict:
     """Runs ipykernel in the sandbox; `method` is how it is interrupted: "stdin pipe", "event in stdin" or "event in stdin, script".
 
     `outside` starts it the same way without the security environment, `interrupts` False skips the
     interrupts, `call` is what the script calls on an interrupt: "raise_signal" or "interrupt_main",
-    and `exit_at_once` makes the script end the process with os._exit(0) once ipykernel returns.
+    and `ending` is how the script ends the process once ipykernel returns: None lets Python shut down,
+    "at once" calls os._exit(0), and "after atexit" runs the atexit handlers first.
     """
     import msvcrt
 
@@ -1014,8 +1023,8 @@ def run_kernel(
     label = f"{variant['name']}, {method}"
     if method != "event in stdin":
         label += f" ({call})" if interrupts else " (no interrupt)"
-    if exit_at_once:
-        label += ", os._exit"
+    if ending:
+        label += f", os._exit {ending}"
     if outside:
         label += ", outside the sandbox"
     report: dict = {"variant": label}
@@ -1023,8 +1032,10 @@ def run_kernel(
     connection_file, _info = write_connection_file(fname=str(folders.private / f"kernel-{slug}.json"), ip="127.0.0.1", transport="tcp")
     env = folders.env()
     env["PSEC_PROBE_CALL"] = call
-    if exit_at_once:
-        env["PSEC_PROBE_EXIT"] = "at once"
+    markers = folders.private / f"markers-{slug}.txt"
+    env["PSEC_PROBE_MARKERS"] = str(markers)
+    if ending:
+        env["PSEC_PROBE_EXIT"] = ending
     log = folders.logs / f"kernel-{slug}.txt"
     output_file, output_handle = inheritable_output(log)
     pipe = None
@@ -1090,6 +1101,26 @@ def run_kernel(
             os.close(pipe[0])
             os.close(pipe[1])
         report["output"] = log.read_text(encoding="utf-8", errors="replace")[-2000:]
+        if markers.exists():
+            report["markers"] = markers.read_text(encoding="utf-8").splitlines()
+        report["history"] = last_history_session(folders)
+
+
+def last_history_session(folders: Folders) -> dict:
+    """The newest session in IPython's history: IPython's atexit handler writes its end time."""
+    import sqlite3
+
+    database = folders.private / "ipython" / "profile_default" / "history.sqlite"
+    if not database.exists():
+        return {"ok": False, "error": f"{database} does not exist"}
+    connection = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
+    try:
+        row = connection.execute("SELECT session, start, end, num_cmds FROM sessions ORDER BY session DESC LIMIT 1").fetchone()
+    finally:
+        connection.close()
+    if row is None:
+        return {"ok": False, "error": "no session"}
+    return {"ok": row[2] is not None, "value": f"session {row[0]}, started {row[1]}, ended {row[2]}, {row[3]} commands"}
 
 
 def wait_ready(client, sandboxed: Sandboxed, timeout: float) -> str | None:
@@ -1232,9 +1263,10 @@ def summary(report: dict) -> str:
         if "exit code after shutdown" in kernel:
             code = kernel["exit code after shutdown"]
             lines.append(f"- exit code after shutdown: {code if code is None else f'0x{code:08X}'}")
-        markers = [line for line in kernel.get("output", "").splitlines() if line.startswith("PROBE:")]
-        if markers:
-            lines.append(f"- last lines of the script: {'; '.join(markers)}")
+        if kernel.get("markers"):
+            lines.append(f"- the script reached: {'; '.join(kernel['markers'])}")
+        if "history" in kernel:
+            lines.append(f"- IPython history: {cell(kernel['history'])}")
         lines.append("")
     failures = report.get("failures", [])
     lines.append("Expected results that did not hold: " + ("; ".join(failures) if failures else "none") + ".")
@@ -1283,19 +1315,17 @@ def probe(require: bool, logs: Path) -> dict:
     definition = next(item for item in VARIANTS if item["name"] == name)
     report["kernels"] = []
     if name in specs:
-        # Which part of the script kernel ends it with 0xC0000008 at shutdown: the sandbox, the interrupts, or raise_signal.
-        # The seventh run: the script kernel ended with 0xC0000008 in the sandbox, never interrupted or with
-        # raise_signal, and with 0 outside it and once with interrupt_main. Each case runs twice, to see whether it varies.
+        # The eighth run: the script kernel ended with 0xC0000008 when Python shut down, and with 0 when it
+        # called os._exit(0) once ipykernel returned. Whether running the atexit handlers first keeps that,
+        # and lets IPython record the end of its history session.
         for method, options in (
             ("event in stdin", {}),
             ("event in stdin, script", {}),
-            ("event in stdin, script", {}),
-            ("event in stdin, script", {"interrupts": False}),
-            ("event in stdin, script", {"interrupts": False}),
-            ("event in stdin, script", {"call": "interrupt_main"}),
-            ("event in stdin, script", {"call": "interrupt_main"}),
-            ("event in stdin, script", {"exit_at_once": True}),
-            ("event in stdin, script", {"interrupts": False, "exit_at_once": True}),
+            ("event in stdin, script", {"ending": "at once"}),
+            ("event in stdin, script", {"ending": "after atexit"}),
+            ("event in stdin, script", {"ending": "after atexit"}),
+            ("event in stdin, script", {"interrupts": False, "ending": "after atexit"}),
+            ("event in stdin, script", {"interrupts": False, "ending": "after atexit"}),
         ):
             report["kernels"].append(run_kernel(definition, specs[name], folders, method, **options))
     report["failures"] = expected_failures(report)
