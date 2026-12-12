@@ -1,7 +1,6 @@
 # Whybook
 
 [![Github Actions Status](https://github.com/openteams-ai/whybook/actions/workflows/build.yml/badge.svg)](https://github.com/openteams-ai/whybook/actions/workflows/build.yml)
-[![Sandbox](https://github.com/openteams-ai/whybook/actions/workflows/sandbox.yml/badge.svg)](https://github.com/openteams-ai/whybook/actions/workflows/sandbox.yml)
 [![PyPI](https://img.shields.io/pypi/v/whybook)](https://pypi.org/project/whybook/)
 [![Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/openteams-ai/whybook/main?urlpath=lab/tree/examples/pain_diary/pain_diary_cohort.ipynb)
 
@@ -36,7 +35,7 @@ Three videos show Whybook at work:
 - **Branch in parallel.** Shift+drop turns a question into a branch, and Alt+drop starts several branches at once. Each branch runs in its own kernel subshell (JEP 91, ipykernel 7), on the same data, and the notebook stays one list of cells.
 - **Answers that need AI.** For a question that needs a new cell, an agent adds and runs the cells it needs, and ends with a short answer that links the cells that show it. An edit, a branch or a preview gets one cell. Every cell that a model wrote is marked, and one click removes the cells of a run.
 - **Python and R.** In an R kernel, Whybook lists the variables, shows the chips and offers the questions, and a model writes the code of each answer in R. The templates write Python only.
-- **A kernel in a sandbox.** "Python 3 (sandboxed)" sees the notebook's folder and no network, under bubblewrap on Linux and Seatbelt on macOS. `python -m kernel_sandbox <kernel name>` makes a sandboxed copy of any other kernel, such as R.
+- **A kernel in a sandbox.** "Python 3 (sandboxed)" sees the notebook's folder and no network, under bubblewrap on Linux, Seatbelt on macOS and a process security environment on Windows 11. `python -m kernel_sandbox <kernel name>`, from [kernel-sandbox](https://github.com/krassowski/kernel-sandbox), makes a sandboxed copy of any other kernel, such as R.
 
 ![A selection of weeks 14 to 24 on the plot of cell [4]. Whybook counts 2,050 rows and 262 patients behind it, reports that A minus B is +1.86 there and +1.33 elsewhere, and offers five questions, each with its place in the notebook.](https://raw.githubusercontent.com/openteams-ai/whybook/main/screenshots/plot-selection.png)
 
@@ -108,7 +107,7 @@ pip leaves Whybook's folder in Jupyter's data folder, with the keys and sign-ins
 - pip fails while it builds llama-cpp-python: install a C++ compiler, or leave `local` out of the list.
 - The Variables panel shows data frames without their columns: install `whybook[kernel]` in the kernel's environment.
 - Questions marked needs AI are greyed: connect a model in the AI models panel. The item of the status bar that starts with "AI:" opens it.
-- Python 3 (sandboxed) does not start: on Linux it needs bubblewrap, and on Ubuntu 24.04 also an AppArmor profile for bubblewrap. The "Error Starting Kernel" dialog gives the commands.
+- Python 3 (sandboxed) does not start: on Linux it needs bubblewrap, and on Ubuntu 24.04 also an AppArmor profile for bubblewrap. On Windows it needs Windows 11 with the update of September 2026 or a later one. The "Error Starting Kernel" dialog gives the commands.
 
 If you are seeing the frontend extension, but it is not working, check that the server extension is enabled:
 

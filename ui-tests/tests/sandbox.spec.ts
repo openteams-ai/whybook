@@ -4,7 +4,7 @@ import { execFileSync } from 'child_process';
 import { expect, parallelRuns, test } from './fixtures';
 
 /**
- * The view against the sandboxed kernels (whybook/sandbox): the kernelspec
+ * The view against the sandboxed kernels (kernel-sandbox): the kernelspec
  * "Python 3 (sandboxed)" runs ipykernel under bubblewrap, and the sandboxed
  * copy of an R kernelspec, which `python -m kernel_sandbox xr` writes, runs
  * xeus-r there. Each test needs bubblewrap, and a test server that lists its

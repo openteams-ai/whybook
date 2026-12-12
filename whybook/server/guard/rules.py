@@ -46,7 +46,7 @@ the files that other programs run when they start in the analysis folder,
 shell commands, installs, other programs, hidden code, text that addresses the
 reviewer, and memory.
 Each kind has a level outside the sandbox and one in it (``CODE_KINDS``): the
-sandbox (``whybook/sandbox``) stops the network, every file outside the
+sandbox (the package kernel-sandbox) stops the network, every file outside the
 analysis folder, the analyst's environment and other programs, so in it
 those are allowed, since code that tries them fails without harm. The files
 that programs run at their start in the folder are the other way round: the

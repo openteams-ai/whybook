@@ -33,8 +33,8 @@ dependencies = [
     "jupyter_server>=2.13.0,<3",
     # A tree file browser: files are dragged from it into the view.
     "jupyterlab-unfold>=0.3.4",
-    # The provisioner of the kernel "Python 3 (sandboxed)", from whybook/sandbox/ in this repository.
-    "kernel-sandbox>=0.1.0",
+    # The provisioner of the kernel "Python 3 (sandboxed)"; 0.2.0 runs it on Windows 11.
+    "kernel-sandbox>=0.2.0",
     # Summarises data frames in the kernel, for the columns in the Variables
     # panel. It has no dependencies of its own.
     "narwhals>=2",
@@ -165,8 +165,6 @@ exclude = [
     "binder",
     # The pictures of the README.
     "/screenshots",
-    # A standalone package, which Whybook depends on.
-    "/whybook/sandbox",
     # Local files that git does not track; hatch skips only what .gitignore lists.
     "/Untitled*.ipynb",
     "/*-Copy*.ipynb",
@@ -176,8 +174,6 @@ exclude = [
 [tool.hatch.build.targets.wheel]
 # whybook holds the notebook helpers and, in whybook.server, the server extension.
 packages = ["whybook"]
-# The standalone package kernel-sandbox, which Whybook depends on.
-exclude = ["/whybook/sandbox"]
 
 # The demo that `python -m whybook.demo` writes (whybook/demo/__init__.py). git
 # keeps one copy, in examples/pain_diary, and the sdist carries that folder. The

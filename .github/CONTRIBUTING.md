@@ -22,15 +22,17 @@ The extra `claude` serves the Claude Code login, for development only: the serve
 
 ## Set up a checkout
 
-Whybook is one Python package, `whybook`: the helpers that a notebook imports (`import whybook`), the server extension (`whybook.server`) and the frontend extension of the same name. The sandbox of the sandboxed kernel is a standalone package, kernel-sandbox, in `whybook/sandbox/`. The editable install builds the frontend extension, so it needs [Node.js](https://nodejs.org/en/download), in its latest LTS release. From a clone of this repository:
+Whybook is one Python package, `whybook`: the helpers that a notebook imports (`import whybook`), the server extension (`whybook.server`) and the frontend extension of the same name. The sandbox of the sandboxed kernel is a standalone package, [kernel-sandbox](https://github.com/krassowski/kernel-sandbox), which Whybook installs from PyPI. The editable install builds the frontend extension, so it needs [Node.js](https://nodejs.org/en/download), in its latest LTS release. From a clone of this repository:
 
 ```bash
-pip install --editable ./whybook/sandbox --editable ".[dev,test,claude,kernel,demo,models]"
+pip install --editable ".[dev,test,claude,kernel,demo,models]"
 jupyter-builder develop . --overwrite
 jupyter server extension enable whybook
 jlpm build
 pre-commit install
 ```
+
+To change kernel-sandbox too, clone it next to this repository and add `--editable ../kernel-sandbox` to the first command.
 
 Add `speech` where moonshine-voice has a wheel: macOS 15 on Apple silicon, Linux with glibc 2.34 or later, and Windows.
 
@@ -38,7 +40,7 @@ Add `speech` where moonshine-voice has a wheel: macOS 15 on Apple silicon, Linux
 
 ## Run the tests and the linters
 
-- `pytest` from the root runs the Python tests. Where no sandbox can start, the tests of the sandboxed kernel skip.
+- `pytest` from the root runs the Python tests. Where no sandbox can start, the tests of the sandboxed kernel skip. kernel-sandbox has its own tests, in its repository.
 - `jlpm test` runs the Jest tests.
 - The integration tests are in `ui-tests/`, whose README has their commands.
 - `jlpm lint:check` runs stylelint, prettier and ESLint on every file, as CI does. ESLint reads the types of the integration tests from `ui-tests/node_modules`, so run `jlpm install` in `ui-tests/` first.

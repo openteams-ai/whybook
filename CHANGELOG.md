@@ -4,12 +4,12 @@
 
 ### New
 
-- The sandboxed kernel can run under Landlock on Linux, in containers where bubblewrap cannot start, such as on mybinder.org. Administrators turn it on with `c.SandboxProvisioner.linux_sandbox = "landlock"`. Landlock confines the kernel less than bubblewrap: the README of kernel-sandbox lists what it lets through.
+- The sandboxed kernel can run under Landlock on Linux, in containers where bubblewrap cannot start, such as on mybinder.org. Administrators turn it on with `c.SandboxProvisioner.linux_sandbox = "landlock"`. Landlock confines the kernel less than bubblewrap: the [README of kernel-sandbox](https://github.com/krassowski/kernel-sandbox#containers-where-bubblewrap-cannot-run) lists what it lets through.
 - The sandboxed kernel runs on Windows 11, in a process security environment of Windows, without WSL2. It needs the Windows update of September 2026 or a later one. On Windows the kernel can reach servers on the computer's loopback (127.0.0.1), such as a local model server.
 
 ### Changed
 
-- The sandbox of the sandboxed kernels is now a standalone package, [kernel-sandbox](https://pypi.org/project/kernel-sandbox/), which Whybook installs. `python -m kernel_sandbox <kernel name>` makes a sandboxed copy of a kernel, in place of `python -m whybook.sandbox`. The copies that earlier versions made keep working.
+- The sandbox of the sandboxed kernels is now a standalone package, [kernel-sandbox](https://github.com/krassowski/kernel-sandbox), which Whybook installs. `python -m kernel_sandbox <kernel name>` makes a sandboxed copy of a kernel, in place of `python -m whybook.sandbox`. The copies that earlier versions made keep working.
 
 ## 0.9.0
 

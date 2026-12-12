@@ -1,7 +1,7 @@
 """The kernelspec "Python 3 (sandboxed)" that Whybook installs, and the earlier name of its provisioner.
 
-The sandbox itself is the package kernel-sandbox, in whybook/sandbox/ of this
-repository, with its own tests.
+The sandbox itself is the package kernel-sandbox, with its own repository and
+tests.
 """
 
 from __future__ import annotations

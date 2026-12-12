@@ -20,7 +20,7 @@ c.FileContentsManager.delete_to_trash = True
 c.LabApp.extension_manager = "readonly"
 
 # Only kernels that run no code outside a sandbox. In the sandboxed Python and
-# R kernels (whybook/sandbox), code runs with the notebook's folder mounted and
+# R kernels (kernel-sandbox), code runs with the notebook's folder mounted and
 # the rest of the file system read-only, without network. The plain Python
 # and R kernels are neither listed nor added back.
 c.KernelSpecManager.allowed_kernelspecs = {"python3-sandboxed", "r-sandboxed"}
