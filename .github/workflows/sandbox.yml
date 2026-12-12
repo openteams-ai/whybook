@@ -41,8 +41,9 @@ jobs:
 
     - name: Test the sandboxed kernel
       working-directory: whybook/sandbox
+      timeout-minutes: 15
       # --noconftest: the suite needs only kernel_sandbox, not Whybook's fixtures.
-      run: python -m pytest -v -r ap --noconftest tests
+      run: python -m pytest -v -r ap --noconftest -o faulthandler_timeout=120 tests
 
     - name: Show what Seatbelt denied
       if: failure() && runner.os == 'macOS'
