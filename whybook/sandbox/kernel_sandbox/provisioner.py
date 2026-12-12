@@ -756,7 +756,8 @@ class SandboxProvisioner(LocalProvisioner):
         any kernel.
         """
         group = None
-        if signum not in (signal.SIGTERM, signal.SIGKILL) and self.pid and self._sandbox is bwrap:
+        # bubblewrap first: Windows has no signal.SIGKILL.
+        if self._sandbox is bwrap and self.pid and signum not in (signal.SIGTERM, signal.SIGKILL):
             group = bwrap.sandbox_group(self.pid)
         if group is None:
             await super().send_signal(signum)
