@@ -35,6 +35,15 @@ jobs:
     - name: Probe the process security environment
       run: python whybook/sandbox/probes/windows_psec.py ${{ matrix.require }} --report psec-report.json --logs psec-logs
 
+    # The faulting module and offset of each crash, such as the kernels that end with 0xC0000008.
+    - name: Show application crashes
+      if: always() && matrix.os == 'windows-11-arm'
+      shell: pwsh
+      run: |
+        Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1001 } -MaxEvents 30 -ErrorAction SilentlyContinue |
+          Sort-Object TimeCreated |
+          Format-List TimeCreated, Id, ProviderName, Message
+
     - name: Upload the report and the output of sandboxed programs
       if: always()
       uses: actions/upload-artifact@v7

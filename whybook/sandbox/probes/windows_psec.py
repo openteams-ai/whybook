@@ -969,8 +969,9 @@ runpy.run_module("ipykernel_launcher", run_name="__main__", alter_sys=True)
 # The same, with the interrupt event in the stdin slot: the thread waits on
 # whatever handle the sandbox gave it there, and does not read from stdin.
 EVENT_INTERRUPT = r'''
-import ctypes, os, runpy, signal, sys, threading, _thread
+import atexit, ctypes, os, runpy, signal, sys, threading, _thread
 call = os.environ.get("PSEC_PROBE_CALL", "raise_signal")
+atexit.register(lambda: print("PROBE: atexit handlers run", flush=True))
 kernel32 = ctypes.WinDLL("kernel32")
 kernel32.GetStdHandle.restype = ctypes.c_void_p
 kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
@@ -985,17 +986,24 @@ def watch():
                 _thread.interrupt_main()
 threading.Thread(target=watch, daemon=True).start()
 sys.argv = ["ipykernel_launcher"] + sys.argv[1:]
-runpy.run_module("ipykernel_launcher", run_name="__main__", alter_sys=True)
+try:
+    runpy.run_module("ipykernel_launcher", run_name="__main__", alter_sys=True)
+finally:
+    print("PROBE: ipykernel returned", flush=True)
+    if os.environ.get("PSEC_PROBE_EXIT") == "at once":
+        os._exit(0)
 '''
 
 
 def run_kernel(
     variant: dict, spec: bytes, folders: Folders, method: str, *, outside: bool = False, interrupts: bool = True, call: str = "raise_signal",
+    exit_at_once: bool = False,
 ) -> dict:
     """Runs ipykernel in the sandbox; `method` is how it is interrupted: "stdin pipe", "event in stdin" or "event in stdin, script".
 
     `outside` starts it the same way without the security environment, `interrupts` False skips the
-    interrupts, and `call` is what the script calls on an interrupt: "raise_signal" or "interrupt_main".
+    interrupts, `call` is what the script calls on an interrupt: "raise_signal" or "interrupt_main",
+    and `exit_at_once` makes the script end the process with os._exit(0) once ipykernel returns.
     """
     import msvcrt
 
@@ -1006,13 +1014,17 @@ def run_kernel(
     label = f"{variant['name']}, {method}"
     if method != "event in stdin":
         label += f" ({call})" if interrupts else " (no interrupt)"
+    if exit_at_once:
+        label += ", os._exit"
     if outside:
         label += ", outside the sandbox"
     report: dict = {"variant": label}
-    slug = "".join(character if character.isalnum() else "-" for character in label)
+    slug = "".join(character if character.isalnum() else "-" for character in label) + f"-{time.monotonic_ns()}"
     connection_file, _info = write_connection_file(fname=str(folders.private / f"kernel-{slug}.json"), ip="127.0.0.1", transport="tcp")
     env = folders.env()
     env["PSEC_PROBE_CALL"] = call
+    if exit_at_once:
+        env["PSEC_PROBE_EXIT"] = "at once"
     log = folders.logs / f"kernel-{slug}.txt"
     output_file, output_handle = inheritable_output(log)
     pipe = None
@@ -1220,6 +1232,9 @@ def summary(report: dict) -> str:
         if "exit code after shutdown" in kernel:
             code = kernel["exit code after shutdown"]
             lines.append(f"- exit code after shutdown: {code if code is None else f'0x{code:08X}'}")
+        markers = [line for line in kernel.get("output", "").splitlines() if line.startswith("PROBE:")]
+        if markers:
+            lines.append(f"- last lines of the script: {'; '.join(markers)}")
         lines.append("")
     failures = report.get("failures", [])
     lines.append("Expected results that did not hold: " + ("; ".join(failures) if failures else "none") + ".")
@@ -1269,12 +1284,18 @@ def probe(require: bool, logs: Path) -> dict:
     report["kernels"] = []
     if name in specs:
         # Which part of the script kernel ends it with 0xC0000008 at shutdown: the sandbox, the interrupts, or raise_signal.
+        # The seventh run: the script kernel ended with 0xC0000008 in the sandbox, never interrupted or with
+        # raise_signal, and with 0 outside it and once with interrupt_main. Each case runs twice, to see whether it varies.
         for method, options in (
             ("event in stdin", {}),
             ("event in stdin, script", {}),
-            ("event in stdin, script", {"outside": True}),
+            ("event in stdin, script", {}),
+            ("event in stdin, script", {"interrupts": False}),
             ("event in stdin, script", {"interrupts": False}),
             ("event in stdin, script", {"call": "interrupt_main"}),
+            ("event in stdin, script", {"call": "interrupt_main"}),
+            ("event in stdin, script", {"exit_at_once": True}),
+            ("event in stdin, script", {"interrupts": False, "exit_at_once": True}),
         ):
             report["kernels"].append(run_kernel(definition, specs[name], folders, method, **options))
     report["failures"] = expected_failures(report)
