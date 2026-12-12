@@ -4,9 +4,11 @@ The Windows backend (psec.py) puts this script before the kernel's command,
 as it puts bubblewrap there on Linux. The script stays outside the sandbox.
 It asks Windows for a process security environment with the rules
 (CreateProcessSecurityEnvironment, in processmodel.dll), starts the command
-in it, and waits for the command. The command runs in a job that ends it when
-this script ends, as when jupyter_client kills the kernel, and the script ends
-the command when the Jupyter server's process ends.
+in it, and waits for the command. The command runs in a job that kills it
+when this script exits, as when jupyter_client kills the kernel, and the
+script kills the command when the Jupyter server's process exits. When the
+provisioner sets the event that KERNEL_SANDBOX_STOP names, the script kills
+the command and waits for it to exit before it closes the environment.
 
 Only the standard handles of the script reach the command: Windows gives the
 command copies of them, under other numbers, and no other handle. So the
@@ -39,8 +41,10 @@ import sys
 
 # The environment variable that tells the kernel's startup script that its stdin is the interrupt event.
 INTERRUPT_VARIABLE = "KERNEL_SANDBOX_INTERRUPT"
+# The environment variable that names the event on which the script kills the command, then closes its environment.
+STOP_VARIABLE = "KERNEL_SANDBOX_STOP"
 # Handles of the script's process, which name nothing in the command's.
-DROPPED = ("JPY_INTERRUPT_EVENT", "IPY_INTERRUPT_EVENT", "JPY_PARENT_PID")
+DROPPED = ("JPY_INTERRUPT_EVENT", "IPY_INTERRUPT_EVENT", "JPY_PARENT_PID", STOP_VARIABLE)
 
 # QueryProcessSecurityEnvironmentSupport's flag for the ingress policy. Windows
 # has it from the builds that let a program in the environment serve on
@@ -368,6 +372,7 @@ def run(spec: bytes, command: list[str]) -> int:
         if event and not kernel32.SetHandleInformation(event, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT):
             event = None
         parent = _handle_from("JPY_PARENT_PID")
+        stop = _handle_from(STOP_VARIABLE)
         stdin, stdout, stderr = event or 0, _standard(-11), _standard(-12)
         handles = sorted({handle for handle in (stdin, stdout, stderr) if handle})
         env = {key: value for key, value in os.environ.items() if key.upper() not in DROPPED}
@@ -424,10 +429,10 @@ def run(spec: bytes, command: list[str]) -> int:
         kernel32.ResumeThread(started.hThread)
         kernel32.CloseHandle(started.hThread)
 
-        waited = [process] + ([parent] if parent else [])
+        waited = [process] + [handle for handle in (parent, stop) if handle]
         array = (wintypes.HANDLE * len(waited))(*waited)
         if kernel32.WaitForMultipleObjects(len(waited), array, False, INFINITE) != WAIT_OBJECT_0:
-            # The Jupyter server ended, or the wait failed: the kernel ends too.
+            # The Jupyter server exited, the provisioner asked, or the wait failed: kill the kernel, then close the environment.
             kernel32.TerminateJobObject(job, 1)
             kernel32.WaitForSingleObject(process, 5000)
         code = wintypes.DWORD()

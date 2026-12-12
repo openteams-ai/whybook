@@ -431,7 +431,7 @@ def test_has_none_of_the_servers_variables(kernel, folders):
     assert env["JPY_SESSION_NAME"] == str(folders.notebook / "a.ipynb")
     if kernel.sandbox == "Windows":
         # Handles of the launcher's process name nothing in the kernel's; the last variable is for the startup script alone.
-        assert not {"JPY_INTERRUPT_EVENT", "IPY_INTERRUPT_EVENT", "JPY_PARENT_PID", "KERNEL_SANDBOX_INTERRUPT"} & set(env)
+        assert not {"JPY_INTERRUPT_EVENT", "IPY_INTERRUPT_EVENT", "JPY_PARENT_PID", "KERNEL_SANDBOX_INTERRUPT", "KERNEL_SANDBOX_STOP"} & set(env)
         return
     kept = {"HOME", "PATH", "LANG", "USER", "LOGNAME", "TZ", "JPY_SESSION_NAME", "JPY_PARENT_PID", "IPYTHONDIR"}
     kept |= {"MPLCONFIGDIR", "XDG_CACHE_HOME", "TMPDIR", "PWD"}  # PWD from bubblewrap

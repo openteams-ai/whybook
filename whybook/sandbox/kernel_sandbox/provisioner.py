@@ -69,10 +69,12 @@ from pathlib import Path
 from typing import Any
 
 from jupyter_client.provisioning import LocalProvisioner
+from jupyter_client.win_interrupt import create_interrupt_event, send_interrupt
 from traitlets import Enum, List, Unicode, default
 
 from . import bwrap, landlock, psec, seatbelt
 from .policy import OTHER_KERNEL, Policy, SandboxUnavailable, is_within, resolved, shared_folders
+from .psec_exec import STOP_VARIABLE
 
 # The environment the kernel keeps from the server's, besides what the
 # kernelspec's own "env" sets: the language, the time zone, the user's name,
@@ -296,6 +298,8 @@ class SandboxProvisioner(LocalProvisioner):
     _private: Path | None = None
     # The module of the sandbox that the last start used.
     _sandbox: Any = None
+    # On Windows, the event on which psec_exec.py kills the kernel, then closes its sandbox.
+    _stop: int | None = None
     # The descriptors that bubblewrap mounts, or that Landlock's rules name, by path, until it runs.
     _descriptors: dict[Path, int]
 
@@ -508,6 +512,11 @@ class SandboxProvisioner(LocalProvisioner):
             workdir,
         )
         kwargs["cmd"] = prefix + cmd
+        if backend is psec:
+            # After the check: the variable names a handle that only the kernel's launcher inherits.
+            self._close_stop()
+            self._stop = create_interrupt_event()
+            env[STOP_VARIABLE] = str(self._stop)
         kwargs["env"] = env
         if passed:
             kwargs["pass_fds"] = (*kwargs.get("pass_fds", ()), *passed)
@@ -776,9 +785,41 @@ class SandboxProvisioner(LocalProvisioner):
             # bubblewrap has its own copies of the descriptors once it runs.
             self._close_descriptors()
 
+    async def kill(self, restart: bool = False) -> None:
+        if not await self._kill_kernel_first():
+            await super().kill(restart=restart)
+
+    async def terminate(self, restart: bool = False) -> None:
+        if not await self._kill_kernel_first():
+            await super().terminate(restart=restart)
+
+    async def _kill_kernel_first(self) -> bool:
+        """Whether psec_exec.py killed the kernel and then closed its sandbox, when the provisioner asked it to.
+
+        When jupyter_client kills psec_exec.py instead, a client often keeps
+        its iopub, stdin and control connections to the old kernel with no
+        other end, and ZeroMQ does not reconnect them to the new kernel.
+        """
+        if self._stop is None or self.process is None or self.process.poll() is not None:
+            return False
+        send_interrupt(self._stop)
+        try:
+            await asyncio.to_thread(self.process.wait, 10)
+        except subprocess.TimeoutExpired:
+            return False
+        return True
+
+    def _close_stop(self) -> None:
+        if self._stop is not None:
+            import ctypes
+
+            ctypes.windll.kernel32.CloseHandle(self._stop)
+            self._stop = None
+
     async def cleanup(self, restart: bool = False) -> None:
         await super().cleanup(restart=restart)
         self._close_descriptors()
+        self._close_stop()
         if restart:
             return
         # On Windows the kernel ends just after the launcher, and its files stay locked until it has.
