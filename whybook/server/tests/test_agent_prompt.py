@@ -71,6 +71,19 @@ RULES |= {
         " the last value that a sweep tried. It is no setting of the analysis, and no data to analyse."
     )
 }
+# The real answers of GPT-6 Luna: six reported a difference of an effect between groups, or a
+# curve, that the code of the data does not make. Two rested on one test with p of 0.021 and
+# 0.048, two on a model without a random slope per unit, one on rows of days fitted as if
+# independent, and one on an interaction that the same model also finds in data without it
+# (research/model_access/real-answers.md).
+RULES |= {
+    "differences between groups": (
+        "A difference of an effect between groups, such as arm B's effect by site, and a curve in a relation are tested in the"
+        " model that the notebook fits, with its random effects. When the slope can differ between units, give it a random"
+        " slope per unit; with rows that repeat within a unit and no mixed model, cluster the errors by unit. Report a single"
+        " such test with p between 0.01 and 0.05 as weak evidence, not as a difference."
+    )
+}
 
 
 def words(text):
@@ -100,9 +113,10 @@ def test_the_rules_keep_the_prompt_short():
     # (design iteration 1.108), 6,810 with the rule for a second notebook (1.113),
     # 6,920 with how to write a small p-value, and 6,953 with the number of cells
     # that most answers take, in place of the limit of 8 cells (1.127), 6,992 with
-    # the "url_variable" of a table of a database on a server (1.161), and 7,207
-    # with what a loop left (1.168).
-    assert len(request().system_prompt()) < 7250
+    # the "url_variable" of a table of a database on a server (1.161), 7,207 with
+    # what a loop left (1.168), and 7,642 with how to test a difference of an
+    # effect between groups (1.169).
+    assert len(request().system_prompt()) < 7650
 
 
 async def test_the_rules_reach_the_model_through_the_claude_agent_sdk(monkeypatch):

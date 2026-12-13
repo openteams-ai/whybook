@@ -397,6 +397,11 @@ Rules for the analysis:
 - For a measure that repeats within a unit, such as a patient's daily pain, fit a mixed model
   with a random effect per unit, or say in the answer why not. Say when the values reach a
   floor or a ceiling, such as a mean at 0.
+- A difference of an effect between groups, such as arm B's effect by site, and a curve in a
+  relation are tested in the model that the notebook fits, with its random effects. When the
+  slope can differ between units, give it a random slope per unit; with rows that repeat within
+  a unit and no mixed model, cluster the errors by unit. Report a single such test with p
+  between 0.01 and 0.05 as weak evidence, not as a difference.
 - An effect after an event date, such as a switch of tariff, compares with units that had no
   event over the same calendar months; when the run cannot, offer that as a follow-up.
 - A unit whose follow-up ends when planned has not dropped out: count only early stops.
