@@ -23,6 +23,7 @@ _HELPERS = {
     "scatter": "plots",
     "progress": "_progress",
     "by_group": "explore",
+    "code_in_ids": "design",
     "compare_frames": "explore",
     "compare_levels": "explore",
     "confounded": "design",

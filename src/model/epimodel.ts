@@ -224,6 +224,7 @@ import { TableNotes } from './tablenotes';
 import { codeModel, writtenBy } from './writtenby';
 import { countAsked } from './asked';
 import { columnStats } from './columnstats';
+import { idCodes } from './idcodes';
 import { personOf } from './person';
 import {
   attributed,
@@ -2866,6 +2867,8 @@ export class EpiModel implements IDisposable {
       used.add(frame);
       columns.forEach(column => used.add(column));
     }
+    // The dates inside sample IDs, which the rule of a date code reads (./idcodes.ts).
+    const ids = idCodes(this.variables());
     return {
       outcome: inferred.outcome,
       unit: inferred.unit,
@@ -2884,7 +2887,8 @@ export class EpiModel implements IDisposable {
       cells: this.codeCells().map(cell => `${cell.label} ${cell.title}`),
       // The templates' code is Python: in another language the server sends
       // their questions without code, and a model writes the cells.
-      language: (this.languageName() ?? 'python').toLowerCase()
+      language: (this.languageName() ?? 'python').toLowerCase(),
+      ...(ids ? { ids } : {})
     };
   }
 

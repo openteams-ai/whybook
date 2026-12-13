@@ -227,6 +227,67 @@ class ColumnStats:
         )
 
 
+def _count(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+@dataclass(frozen=True)
+class IdCode:
+    """A date inside IDs, as the kernel's listing gives it: its format, how many codes and IDs hold it, and never an ID or a code (design iteration 1.170).
+
+    A sequence of IDs that the listing finds to be one of the groups of the
+    analysis, lists of IDs of one form that share no ID, also names the
+    groups and counts their codes and IDs together.
+    """
+
+    format: str
+    digits: int
+    codes: int
+    ids: int
+    groups: tuple[str, ...] = ()
+    group_codes: int | None = None
+    group_ids: int | None = None
+
+    @classmethod
+    def from_json(cls, data: Any) -> IdCode | None:
+        if not isinstance(data, dict) or data.get("format") not in ("YYMMDD", "YYYYMMDD"):
+            return None
+        digits, codes, ids = _count(data.get("digits")), _count(data.get("codes")), _count(data.get("ids"))
+        if digits is None or codes is None or ids is None:
+            return None
+        groups = data.get("groups") if isinstance(data.get("groups"), list) else []
+        return cls(
+            format=data["format"],
+            digits=digits,
+            codes=codes,
+            ids=ids,
+            groups=tuple(str(name) for name in groups if isinstance(name, str)),
+            group_codes=_count(data.get("group_codes")),
+            group_ids=_count(data.get("group_ids")),
+        )
+
+
+@dataclass(frozen=True)
+class IdCodes:
+    """The dates inside the IDs of one variable: a frame's index and its columns, or the items of a list, a tuple, a set or an array."""
+
+    index: IdCode | None = None
+    columns: dict[str, IdCode] = field(default_factory=dict)
+    items: IdCode | None = None
+
+    @classmethod
+    def from_json(cls, data: Any) -> IdCodes:
+        if not isinstance(data, dict):
+            return cls()
+        columns = data.get("columns") if isinstance(data.get("columns"), dict) else {}
+        found = {str(label): IdCode.from_json(entry) for label, entry in columns.items()}
+        return cls(
+            index=IdCode.from_json(data.get("index")),
+            columns={label: code for label, code in found.items() if code is not None},
+            items=IdCode.from_json(data.get("items")),
+        )
+
+
 def _strings(data: dict[str, Any], key: str) -> list[str]:
     values = data.get(key) or []
     if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
@@ -269,6 +330,8 @@ class Context:
     # for the frames that the view sends them for: those of 400 columns or
     # fewer. The rules read them; no prompt to a model holds them.
     stats: dict[str, dict[str, ColumnStats]] = field(default_factory=dict)
+    # The dates inside IDs, by variable: a frame's index and its columns, or the items of a sequence.
+    ids: dict[str, IdCodes] = field(default_factory=dict)
 
     def levels(self, frame: str, column: str) -> int | None:
         """How many values a column of ``frame`` holds, as the listing counts them; None where the view sent no count."""
@@ -364,6 +427,9 @@ class Context:
             raise InvalidRequest(f"unknown question type {last_type!r}")
         outcome, unit = data.get("outcome"), data.get("unit")
         outcomes, units = _strings(data, "outcomes"), _strings(data, "units")
+        listed = data.get("ids") if isinstance(data.get("ids"), dict) else {}
+        # The code of a question writes each variable by its name.
+        ids = {str(name): IdCodes.from_json(entry) for name, entry in listed.items() if codegen.is_name(name)}
         return cls(
             asked=tuple(AskedQuestion.from_json(item) for item in asked),
             used=frozenset(_strings(data, "used")),
@@ -378,6 +444,7 @@ class Context:
             units=tuple(column_of(text) for text in dict.fromkeys(units)),
             language=language,
             stats=stats,
+            ids=ids,
         )
 
 

@@ -1,0 +1,246 @@
+[
+ {
+  "case": "six digits of a date fused with a serial, as in PanSeer",
+  "ids": [
+   "TSH-PL180513004",
+   "TSH-PL180513005",
+   "TSH-PL180513006",
+   "TSH-PL180513011",
+   "TSH-PL180513012",
+   "TSH-PL180513013",
+   "TSH-PL181205004",
+   "TSH-PL181205005",
+   "TSH-PL181205006",
+   "TSH-PL181205011",
+   "TSH-PL181205012",
+   "TSH-PL181205013"
+  ],
+  "found": {
+   "format": "YYMMDD",
+   "digits": 6,
+   "run": 0,
+   "codes": 2,
+   "ids": 12
+  }
+ },
+ {
+  "case": "eight digits of a date before a serial of any width",
+  "ids": [
+   "20180513_S1",
+   "20180513_S2",
+   "20180513_S9",
+   "20180513_S10",
+   "20180611_S1",
+   "20180611_S2",
+   "20180611_S9",
+   "20180611_S10",
+   "20190102_S1",
+   "20190102_S2",
+   "20190102_S9",
+   "20190102_S10"
+  ],
+  "found": {
+   "format": "YYYYMMDD",
+   "digits": 8,
+   "run": 0,
+   "codes": 3,
+   "ids": 12
+  }
+ },
+ {
+  "case": "a date after the number of a patient",
+  "ids": [
+   "P01_180513",
+   "P01_180514",
+   "P02_180513",
+   "P02_180514",
+   "P03_180513",
+   "P03_180514",
+   "P04_180513",
+   "P04_180514",
+   "P05_180513",
+   "P05_180514",
+   "P06_180513",
+   "P06_180514"
+  ],
+  "found": {
+   "format": "YYMMDD",
+   "digits": 6,
+   "run": 1,
+   "codes": 2,
+   "ids": 12
+  }
+ },
+ {
+  "case": "a date in most IDs, beside tissue samples of another form",
+  "ids": [
+   "TSH-PL180513001",
+   "TSH-PL180513002",
+   "TSH-PL180513003",
+   "TSH-PL180513004",
+   "TSH-PL181205001",
+   "TSH-PL181205002",
+   "TSH-PL181205003",
+   "TSH-PL181205004",
+   "BC_Lung_ND1",
+   "BC_Lung_ND2",
+   "BC_Lung_ND3",
+   "BC_Lung_ND4"
+  ],
+  "found": {
+   "format": "YYMMDD",
+   "digits": 6,
+   "run": 0,
+   "codes": 2,
+   "ids": 8
+  }
+ },
+ {
+  "case": "letters that spell the group, and no date",
+  "ids": [
+   "CTRL01",
+   "CTRL02",
+   "CTRL03",
+   "CTRL04",
+   "CTRL05",
+   "CTRL06",
+   "CASE01",
+   "CASE02",
+   "CASE03",
+   "CASE04",
+   "CASE05",
+   "CASE06"
+  ],
+  "found": null
+ },
+ {
+  "case": "letters that spell the group before a date, which are of one form",
+  "ids": [
+   "CTRL_180513_01",
+   "CTRL_180513_02",
+   "CTRL_180513_03",
+   "CTRL_180513_04",
+   "CTRL_180513_05",
+   "CTRL_180513_06",
+   "CASE_180601_01",
+   "CASE_180601_02",
+   "CASE_180601_03",
+   "CASE_180601_04",
+   "CASE_180601_05",
+   "CASE_180601_06"
+  ],
+  "found": {
+   "format": "YYMMDD",
+   "digits": 6,
+   "run": 0,
+   "codes": 2,
+   "ids": 12
+  }
+ },
+ {
+  "case": "a serial of six digits, whose month would be 00",
+  "ids": [
+   "S000001",
+   "S000002",
+   "S000003",
+   "S000004",
+   "S000005",
+   "S000006",
+   "S000007",
+   "S000008",
+   "S000009",
+   "S000010",
+   "S000011",
+   "S000012"
+  ],
+  "found": null
+ },
+ {
+  "case": "dates written as the whole value, which are no IDs",
+  "ids": [
+   "20180510",
+   "20180511",
+   "20180512",
+   "20180513",
+   "20180514",
+   "20180515",
+   "20180610",
+   "20180611",
+   "20180612",
+   "20180613",
+   "20180614",
+   "20180615"
+  ],
+  "found": null
+ },
+ {
+  "case": "genomic regions",
+  "ids": [
+   "chr10:102899506:102899874",
+   "chr10:102900503:102900871",
+   "chr10:102901500:102901868",
+   "chr10:102902497:102902865",
+   "chr10:102903494:102903862",
+   "chr10:102904491:102904859",
+   "chr10:102905488:102905856",
+   "chr10:102906485:102906853",
+   "chr10:102907482:102907850",
+   "chr10:102908479:102908847",
+   "chr10:102909476:102909844",
+   "chr10:102910473:102910841"
+  ],
+  "found": null
+ },
+ {
+  "case": "a month 13 in some IDs",
+  "ids": [
+   "S181305001",
+   "S181305002",
+   "S181305003",
+   "S181305004",
+   "S181305005",
+   "S181305006",
+   "S181205001",
+   "S181205002",
+   "S181205003",
+   "S181205004",
+   "S181205005",
+   "S181205006"
+  ],
+  "found": null
+ },
+ {
+  "case": "GEO accessions",
+  "ids": [
+   "GSM2181205",
+   "GSM2181206",
+   "GSM2181207",
+   "GSM2181208",
+   "GSM2181209",
+   "GSM2181210",
+   "GSM2181211",
+   "GSM2181212",
+   "GSM2181213",
+   "GSM2181214",
+   "GSM2181215",
+   "GSM2181216"
+  ],
+  "found": null
+ },
+ {
+  "case": "tissue samples in most IDs, and a date in fewer than half",
+  "ids": [
+   "TSH-PL180513001",
+   "TSH-PL181205001",
+   "BC_Lung_ND1",
+   "BC_Lung_ND2",
+   "BC_Lung_ND3",
+   "BC_Lung_ND4",
+   "BC_Lung_ND5",
+   "BC_Lung_ND6",
+   "BC_Lung_ND7",
+   "BC_Lung_ND8"
+  ],
+  "found": null
+ }
+]

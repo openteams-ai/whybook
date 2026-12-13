@@ -1,17 +1,23 @@
-"""Checks of how a study's samples were made: a batch that holds one group only, and a main variation that follows the order of the samples.
+"""Checks of how a study's samples were made: a batch that holds one group only, a main variation that follows the order of the samples, and a date inside the sample IDs.
 
-Two rules of "Worth asking next" answer with these helpers, with no model
-(design iterations 1.163 and 1.164). A column named as a batch, such as the
-lane of a sequencer, beside a column that the analysis compares asks whether
-the batch is confounded with it. A table of samples with many measures asks
-whether its main variation follows the order of the samples. Each helper
-prints its result in a few short lines and returns a pandas DataFrame, as the
-helpers of explore.py do.
+Rules of "Worth asking next" answer with these helpers, with no model
+(design iterations 1.163, 1.164 and 1.170). A column named as a batch, such
+as the lane of a sequencer, beside a column that the analysis compares asks
+whether the batch is confounded with it. A table of samples with many
+measures asks whether its main variation follows the order of the samples.
+A date inside the sample IDs, such as 180513 of TSH-PL180513004, asks
+whether it is confounded with the groups. Each helper prints its result in a
+few short lines and returns a pandas DataFrame, as the helpers of explore.py
+do.
 """
 
 from __future__ import annotations
 
+import datetime
 import math
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -272,4 +278,221 @@ def sample_order(data: Any, samples: str = "columns", *, label: str | None = Non
         },
         index=pd.Index(runs, name="run"),
     )
+    return table
+
+
+# A date inside sample IDs (design iteration 1.170), found by the rule of the
+# kernel's listing (id_date in server/kernel_code/inspect_variables.py):
+# tests/data/id_codes.json holds the cases that both pass.
+_DIGITS = re.compile(r"\d+")
+_LETTERS = re.compile(r"[A-Za-z]+")
+_SIX_DIGITS = re.compile(r"\d{6}")
+_DATES = (("YYYYMMDD", 8), ("YYMMDD", 6))
+# Of up to this many groups, a line for each two says which codes they share.
+PAIRED_GROUPS = 4
+_ORDINALS = ("first", "second", "third", "fourth", "fifth")
+
+
+def _is_date(text: str, digits: int) -> bool:
+    try:
+        if digits == 8:
+            year = int(text[:4])
+            if not 1900 <= year <= 2099:
+                return False
+            datetime.date(year, int(text[4:6]), int(text[6:8]))
+        else:
+            datetime.date(2000 + int(text[:2]), int(text[2:4]), int(text[4:6]))
+    except ValueError:
+        return False
+    return True
+
+
+def _as_date(code: str, digits: int) -> str:
+    """A code as an ISO date: 180513 as 2018-05-13, 991231 as 1999-12-31."""
+    if digits == 8:
+        return f"{code[:4]}-{code[4:6]}-{code[6:8]}"
+    year = int(code[:2])
+    return f"{1900 + year if year >= 69 else 2000 + year}-{code[2:4]}-{code[4:6]}"
+
+
+def _form(text: str) -> str:
+    """The form of an ID: its punctuation as it is, each run of letters as A and each run of digits as #."""
+    return _LETTERS.sub("A", _DIGITS.sub("#", text))
+
+
+@dataclass(frozen=True)
+class IdDate:
+    """Where a date sits in IDs of one form: the form, the run of digits that starts with the date, and its format."""
+
+    form: str
+    run: int
+    digits: int
+    format: str
+    # The lengths of that run of digits in the IDs: (6, 6) for the whole run, (9, 9) for TSH-PL180513004.
+    lengths: tuple[int, int]
+    # The text before the run of digits, where every ID has the same: TSH-PL.
+    before: str | None = None
+
+    def code(self, text: Any) -> str | None:
+        """The date of an ID of this form, None for any other ID."""
+        if not isinstance(text, str) or _form(text) != self.form:
+            return None
+        return _DIGITS.findall(text)[self.run][: self.digits]
+
+    def where(self) -> str:
+        """Where the date sits, in words: "the first 6 of the 9 digits after TSH-PL"."""
+        shortest, longest = self.lengths
+        if shortest == longest == self.digits:
+            digits = f"the {self.digits} digits"
+        elif shortest == longest:
+            digits = f"the first {self.digits} of the {longest} digits"
+        else:
+            digits = f"the first {self.digits} digits"
+        if self.before:
+            return f"{digits} after {self.before}"
+        if self.run == 0 and self.form.startswith("#"):
+            return f"{digits} at the start of each ID"
+        place = _ORDINALS[self.run] if self.run < len(_ORDINALS) else f"number {self.run + 1}"
+        return f"{digits} of the {place} number in each ID"
+
+
+def id_date(texts: list[str], fewest: int = 5) -> IdDate | None:
+    """Where a date sits in most of the IDs, None without one.
+
+    The IDs of one form, with punctuation as it is, any run of letters and
+    any run of digits, hold at least half of the texts: CTRL_180513_01 and
+    CASE_180601_02 are of one form, and BC_Lung_ND1 is of another. In one
+    run of digits of that form, the first 8 digits of every ID read as
+    YYYYMMDD, or the first 6 as YYMMDD, and the date is only a part of the
+    ID: 180513 of TSH-PL180513004, but not a column of dates written as
+    20180513.
+    """
+    texts = [text for text in texts if isinstance(text, str)]
+    if len(texts) < fewest or not any(_SIX_DIGITS.search(text) for text in texts[:200]):
+        return None
+    forms = [_form(text) for text in texts]
+    counted: dict[str, int] = {}
+    for form in forms:
+        counted[form] = counted.get(form, 0) + 1
+    form = max(counted, key=counted.__getitem__)
+    if counted[form] < fewest or counted[form] * 2 < len(texts):
+        return None
+    held = [text for text, of in zip(texts, forms) if of == form]
+    runs = [_DIGITS.findall(text) for text in held]
+    for run in range(form.count("#")):
+        parts = [found[run] for found in runs]
+        lengths = (min(len(part) for part in parts), max(len(part) for part in parts))
+        for name, digits in _DATES:
+            if lengths[0] < digits or (form == "#" and lengths[1] == digits):
+                continue
+            if all(_is_date(code, digits) for code in {part[:digits] for part in parts}):
+                # The text before the first run of digits, where every ID has the same: TSH-PL.
+                before = {_DIGITS.split(text, maxsplit=1)[0] for text in held} if run == 0 else set()
+                return IdDate(form, run, digits, name, lengths, before.pop() or None if len(before) == 1 else None)
+    return None
+
+
+def _group_labels(data: Any, groups: str | None, ids: str | None) -> tuple[pd.Series, pd.Series, str, list[str] | None]:
+    """The IDs, the group of each, the name of the groups, and their order: the keys of a mapping of lists in their order, or a column of a frame."""
+    if isinstance(data, Mapping):
+        if groups is not None or ids is not None:
+            raise ValueError("a mapping of lists of IDs names its groups by its keys: give no groups and no ids")
+        pairs = [(item, str(label)) for label, items in data.items() for item in items]
+        values = pd.Series([item for item, _ in pairs], dtype=object)
+        return values, pd.Series([label for _, label in pairs], dtype=object), "group", [str(label) for label in data]
+    if groups is None:
+        raise ValueError("give the column of the groups, or a mapping of lists of IDs")
+    frame = _pandas(data)
+    values = frame[ids] if ids is not None else frame.index.to_series()
+    return pd.Series(values.to_numpy(), dtype=object), frame[groups].reset_index(drop=True), groups, None
+
+
+def _shared(counts: pd.DataFrame, a: str, b: str) -> str:
+    """Which codes two groups share, as a line: "10 post samples share code 181205 with 142 healthy samples"."""
+    both = counts.index[(counts[a] > 0) & (counts[b] > 0)]
+    if not len(both):
+        return f"No {b} sample shares a code with any {a} sample."
+    named = [str(code) for code in both]
+    codes = f"code {named[0]}" if len(named) == 1 else f"codes {_listed(named)}" if len(named) <= 3 else f"{len(named)} codes"
+    n_a, n_b = int(counts.loc[both, a].sum()), int(counts.loc[both, b].sum())
+    verb = "shares" if n_b == 1 else "share"
+    return f"{_plural(n_b, f'{b} sample')} {verb} {codes} with {_plural(n_a, f'{a} sample')}."
+
+
+def code_in_ids(data: Any, groups: str | None = None, *, ids: str | None = None):
+    """Whether a date inside the sample IDs, such as 180513 of TSH-PL180513004, splits the groups that an analysis compares.
+
+    ``data`` is a mapping of lists of IDs, one list per group, as
+    ``{"healthy": healthy_samples, "pre_diagnosis": pre_diagnosis_samples}``,
+    or a frame with the groups in the column ``groups`` and the IDs in its
+    index, or in the column ``ids``.
+
+    The date is the first 8 digits, as YYYYMMDD, or the first 6, as YYMMDD,
+    of one run of digits in IDs of one form, which hold at least half of the
+    IDs: a lab often names its samples by the day a batch was handled. The
+    table has a row per code with its count of each group, where a sample
+    on many rows, as in a long table, counts once. The lines say which codes
+    hold one group only, and, for up to four groups, which codes each two
+    groups share: where two groups share no code, no comparison of them is
+    free of the batch that the code may mark. When each group has one code
+    of its own, the code is the group's label, and the lines say so.
+    """
+    values, labels, noun, order = _group_labels(data, groups, ids)
+    kept = values.notna() & labels.notna()
+    values, labels = values[kept], labels[kept]
+    once = ~pd.DataFrame({"id": values.to_numpy(), "group": labels.to_numpy()}).duplicated().to_numpy()
+    values, labels = values[once], labels[once]
+    found = id_date(list(values))
+    if found is None:
+        print(f"No date sits in one place in the {_plural(len(values), 'ID')}: the IDs hold no date code.")
+        return WholeTextFrame({"samples": []})
+    codes = values.map(found.code)
+    held = codes.notna()
+    counts = pd.crosstab(codes[held], _observed(labels[held]))
+    if order is not None:
+        counts = counts[[label for label in order if label in counts.columns]]
+    names = [_level_text(column) for column in counts.columns]
+    counts.columns = names
+    first, last = _as_date(counts.index[0], found.digits), _as_date(counts.index[-1], found.digits)
+    print(f"In {'the ' if held.all() else ''}{_plural(int(held.sum()), 'ID')}, {found.where()} read as a date, {found.format}: {_plural(len(counts), 'code')} from {first} to {last}.")
+    if not held.all():
+        print(f"The other {_plural(int((~held).sum()), 'ID')} have another form, and the table leaves them out.")
+    table = WholeTextFrame(counts.to_numpy(), index=pd.Index(counts.index, name="code"), columns=names)
+    table["samples"] = counts.sum(axis=1).to_numpy()
+    if len(names) < 2:
+        print(f"Every ID is in one {noun}, {names[0]}: there are no groups to compare.")
+        return table
+    if len(counts) < 2:
+        print(f"Every ID holds the code {counts.index[0]}: the code cannot stand in for the groups.")
+        return table
+    held_by = (counts.to_numpy() > 0).sum(axis=1)
+    single = [code for code, count in zip(counts.index, held_by) if count == 1]
+    if len(single) == len(counts) and len(counts) == len(names):
+        print("Each group has a code of its own, and each code one group: the code is the group's label, so the IDs cannot tell a batch from the groups.")
+        return table
+    if len(single) == len(counts):
+        print(f"Each of the {len(counts)} codes holds one group only.")
+    elif single:
+        verb = "holds" if len(single) == 1 else "hold"
+        line = f"{len(single)} of {len(counts)} codes {verb} one group only"
+        if len(single) <= 2:
+            named = [f"{code} holds {names[int(np.argmax(counts.loc[code].to_numpy() > 0))]} only" for code in single]
+            line += ": " + "; ".join(named)
+        print(line + ".")
+    if (held_by == len(names)).all():
+        even = "about the same" if _cramers_v(counts) <= EVEN else "different"
+        each = f"both {names[0]} and {names[1]}" if len(names) == 2 else "every group"
+        print(f"Every code holds {each}, in {even} shares.")
+        return table
+    if len(names) <= PAIRED_GROUPS:
+        for index, a in enumerate(names):
+            for b in names[index + 1 :]:
+                print(_shared(counts, a, b))
+        return table
+    every = [str(code) for code, count in zip(counts.index, held_by) if count == len(names)]
+    if every:
+        more = f" and {len(every) - 3} more" if len(every) > 3 else ""
+        print(f"{_plural(len(every), 'code')} hold every group: compare the groups inside them, {', '.join(every[:3])}{more}.")
+    else:
+        print("No code holds every group: no comparison of the groups is free of the code.")
     return table

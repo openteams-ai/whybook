@@ -47,6 +47,28 @@ export interface IColumn {
    * `name` and the questions' code name the column by it (`df[0]`).
    */
   key?: ColumnKey;
+  /** A date inside the IDs that the column holds (./model/idcodes.ts). */
+  id_code?: IIdCode;
+}
+
+/**
+ * A date inside IDs, as the kernel lists it (design iteration 1.170): where
+ * it sits, its format, and how many codes and IDs hold it, never an ID or a
+ * code. `run` counts the runs of digits of an ID from 0. A list that the
+ * listing finds to be one of the groups of the analysis, lists of IDs of one
+ * form that share no ID, also names the groups, with their codes and IDs
+ * counted together.
+ */
+export interface IIdCode {
+  format: 'YYMMDD' | 'YYYYMMDD';
+  digits: number;
+  run: number;
+  codes: number;
+  ids: number;
+  of: number;
+  groups?: string[];
+  group_codes?: number;
+  group_ids?: number;
 }
 
 /** A column's key that is not a string: a number, a flag, or the parts of a tuple. */
@@ -96,6 +118,8 @@ export interface IVariable {
   unique?: number;
   fingerprint?: string;
   unchanged?: boolean;
+  /** A date inside the IDs of a frame's index, or of a sequence's items. */
+  id_code?: IIdCode;
   error?: string;
   /** From the last run, as the notebook kept it: not in the kernel now. */
   stale?: boolean;

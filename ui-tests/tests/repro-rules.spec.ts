@@ -1,7 +1,7 @@
 /**
- * The batch rule, the order rule and the order of the chips (design
- * iterations 1.163 to 1.165), from three published analyses that the owner
- * opened in Whybook with no model.
+ * The batch rule, the order rule, the order of the chips and the rule of a
+ * date code inside sample IDs (design iterations 1.163 to 1.165 and 1.170),
+ * from published analyses that the owner opened in Whybook with no model.
  *
  * - A column named as a batch, such as the lane of a sequencer, beside the
  *   species that a cell compares asks "Is lane confounded with species?",
@@ -12,6 +12,9 @@
  *   the profile shifts most. An ID that numbers mice, such as MouseID, asks
  *   that question in place of how MouseID relates to the outcome.
  * - The layout of a figure shows after the other chips of its card.
+ * - Lists of sample IDs with a date inside, one list per group as in
+ *   PanSeer, ask whether the date code is confounded with the groups, and
+ *   the answer names the groups that share no code.
  *
  * No model is called: the server has no model connected, and the fixture
  * aborts each request to a model's route.
@@ -41,6 +44,12 @@ const MICE = [
 /** A figure of two panels beside a constant of the analysis, as in the fetal gut notebook. */
 const FIGURE = [
   'import matplotlib.pyplot as plt\n\nfig, axes = plt.subplots(2, 1, sharex=True)\nMIN_READS = 100'
+];
+
+/** Lists of IDs of three groups, as in PanSeer: post samples share the code 181205 with healthy samples, and pre samples share none. */
+const ID_LISTS = [
+  'healthy_samples = [f"TSH-PL{d}{i:03d}" for d, n in [("180316", 20), ("181205", 30)] for i in range(1, n + 1)]\npost_samples = [f"TSH-PL{d}{i:03d}" for d, n in [("180510", 25), ("181205", 5)] for i in range(101, 101 + n)]\npre_samples = [f"TSH-PL180513{i:03d}" for i in range(1, 26)]',
+  'negative_leavein = healthy_samples[:25]\nlen(negative_leavein)'
 ];
 
 /** Write a notebook with these code cells. */
@@ -264,4 +273,40 @@ test('shows the layout of a figure after the other chips of its card', async ({
   ).toHaveText(['MIN_READS 100', 'nrows 2', 'ncols 1', 'sharex True'], {
     timeout: 120000
   });
+});
+
+test('offers in Worth asking next whether a date code in lists of sample IDs is confounded with the groups', async ({
+  page,
+  tmpPath
+}) => {
+  const file = `${tmpPath}/ids.ipynb`;
+  await newNotebook(page, file, ID_LISTS);
+  await openAndRun(page, file);
+  const step = nextSteps(page).filter({
+    hasText: 'Is the date code in the sample IDs confounded with the groups?'
+  });
+  await expect(step).toBeVisible({ timeout: 60000 });
+  await expect(step.locator('.jp-Epi-next-why')).toContainText(
+    'the 105 IDs of healthy_samples, post_samples and pre_samples hold 4 dates of 6 digits'
+  );
+});
+
+test('answers whether a date code in the sample IDs is confounded with the groups with the groups that share no code', async ({
+  page,
+  tmpPath
+}) => {
+  const file = `${tmpPath}/ids.ipynb`;
+  await newNotebook(page, file, ID_LISTS);
+  await openAndRun(page, file);
+  const card = await askNext(
+    page,
+    'Is the date code in the sample IDs confounded with the groups?'
+  );
+  await expect(card).toContainText(
+    '5 post samples share code 181205 with 30 healthy samples.',
+    { timeout: 60000 }
+  );
+  await expect(card).toContainText(
+    'No pre sample shares a code with any healthy sample.'
+  );
 });

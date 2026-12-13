@@ -1,10 +1,12 @@
-"""The helpers of whybook/design.py, which answer the batch rule and the order rule (design iterations 1.163 and 1.164).
+"""The helpers of whybook/design.py, which answer the batch rule, the order rule and the rule of a date code (design iterations 1.163, 1.164 and 1.170).
 
 ``confounded`` names the levels of a batch that hold one group only, and
 those that hold every group, as the ENCODE comparison of human and mouse
 tissues needs: 4 of its 5 lanes held one species. ``sample_order`` names the
 place where the profile of a table of samples shifts most, as the fetal gut
-table of Rackaityte et al. needs: after sample 80, 1616L.
+table of Rackaityte et al. needs: after sample 80, 1616L. ``code_in_ids``
+finds a date inside sample IDs and says which groups share no code, as
+PanSeer needs: no pre-diagnosis sample shares a code with a healthy sample.
 """
 
 import json
@@ -15,9 +17,10 @@ import pandas as pd
 import pytest
 
 import whybook
-from whybook import _display, plots
+from whybook import _display, design, plots
 
 DATA = Path(__file__).parent / "data"
+ID_CASES = json.loads((DATA / "id_codes.json").read_text())
 
 # The lanes of the 26 samples of Lin et al. (2014), from the sample sheet of Gilad and Mizrahi-Man (2015).
 LANES = {
@@ -203,3 +206,103 @@ def test_counts_each_patient_once_when_the_site_and_the_arm_stay_the_same_within
         "The share of arm B runs from 33% in site north to 67% in site south.",
     ]
     assert table["patients"].tolist() == [3, 3]
+
+
+# A date inside sample IDs.
+
+
+@pytest.mark.parametrize("case", ID_CASES, ids=[case["case"] for case in ID_CASES])
+def test_finds_the_date_inside_the_ids_where_the_kernels_listing_finds_it(case):
+    found = design.id_date(case["ids"])
+    expected = case["found"]
+    assert ((found.format, found.digits, found.run) if found else None) == ((expected["format"], expected["digits"], expected["run"]) if expected else None)
+
+
+def panseer_lists():
+    """Lists of IDs with the codes of PanSeer's groups and their counts of samples, each code numbering its samples on."""
+    groups = {
+        "healthy": {"180309": 2, "180316": 48, "180323": 37, "180410": 21, "180417": 31, "180424": 17, "180703": 10, "180706": 13, "181128": 93, "181205": 142},
+        "post_diagnosis": {"171221": 11, "180504": 68, "180508": 51, "180510": 83, "181205": 10},
+        "pre_diagnosis": {"180123": 24, "180513": 109, "180516": 58},
+    }
+    serials: dict[str, int] = {}
+    lists = {}
+    for name, codes in groups.items():
+        ids = []
+        for code, count in codes.items():
+            for _ in range(count):
+                serials[code] = serials.get(code, 0) + 1
+                ids.append(f"TSH-PL{code}{serials[code]:03d}")
+        lists[name] = ids
+    return lists
+
+
+def test_says_which_groups_of_panseer_share_no_code(capsys):
+    table = whybook.code_in_ids(panseer_lists())
+    assert lines(capsys) == [
+        "In the 828 IDs, the first 6 of the 9 digits after TSH-PL read as a date, YYMMDD: 17 codes from 2017-12-21 to 2018-12-05.",
+        "16 of 17 codes hold one group only.",
+        "10 post_diagnosis samples share code 181205 with 142 healthy samples.",
+        "No pre_diagnosis sample shares a code with any healthy sample.",
+        "No pre_diagnosis sample shares a code with any post_diagnosis sample.",
+    ]
+    assert table.loc["181205"].tolist() == [142, 10, 0, 152]
+    assert list(table.columns) == ["healthy", "post_diagnosis", "pre_diagnosis", "samples"]
+
+
+def test_names_the_levels_of_the_column_of_a_frame_whose_index_holds_the_ids(capsys):
+    lists = panseer_lists()
+    ids = [item for items in lists.values() for item in items]
+    info = pd.DataFrame({"Sample Type": ["Healthy"] * 414 + ["Post-Diagnosis"] * 223 + ["Pre-Diagnosis"] * 191}, index=ids)
+    table = whybook.code_in_ids(info, "Sample Type")
+    assert lines(capsys)[2] == "10 Post-Diagnosis samples share code 181205 with 142 Healthy samples."
+    assert list(table.columns) == ["Healthy", "Post-Diagnosis", "Pre-Diagnosis", "samples"]
+
+
+def test_reads_the_ids_of_a_column(capsys):
+    lists = panseer_lists()
+    sheet = pd.DataFrame({"sample": lists["healthy"] + lists["pre_diagnosis"], "group": ["healthy"] * 414 + ["pre"] * 191})
+    whybook.code_in_ids(sheet, "group", ids="sample")
+    assert lines(capsys)[-1] == "No pre sample shares a code with any healthy sample."
+
+
+def test_counts_a_sample_on_many_rows_of_a_long_table_once(capsys):
+    lists = panseer_lists()
+    ids = lists["healthy"] + lists["post_diagnosis"]
+    long = pd.DataFrame({"sample": ids * 3, "group": (["healthy"] * 414 + ["post"] * 223) * 3, "gene": ["A"] * 637 + ["B"] * 637 + ["C"] * 637})
+    table = whybook.code_in_ids(long, "group", ids="sample")
+    assert lines(capsys)[0] == "In the 637 IDs, the first 6 of the 9 digits after TSH-PL read as a date, YYMMDD: 14 codes from 2017-12-21 to 2018-12-05."
+    assert table.loc["181205"].tolist() == [142, 10, 152]
+
+
+def test_says_that_a_code_of_its_own_for_each_group_is_the_groups_label(capsys):
+    whybook.code_in_ids({"case": [f"S180513{n:03d}" for n in range(20)], "control": [f"S180514{n:03d}" for n in range(20)]})
+    assert lines(capsys)[1:] == [
+        "Each group has a code of its own, and each code one group: the code is the group's label, so the IDs cannot tell a batch from the groups."
+    ]
+
+
+def test_finds_no_batch_where_every_code_holds_both_groups_evenly(capsys):
+    days = ("180513", "180514")
+    whybook.code_in_ids({"case": [f"S{d}{n:03d}" for d in days for n in range(20)], "control": [f"S{d}{n:03d}" for d in days for n in range(20, 40)]})
+    assert lines(capsys)[1:] == ["Every code holds both case and control, in about the same shares."]
+
+
+def test_leaves_out_the_ids_of_another_form_and_says_how_many(capsys):
+    lists = panseer_lists()
+    whybook.code_in_ids({"healthy": lists["healthy"] + [f"BC_Lung_ND{n}" for n in range(1, 9)], "pre_diagnosis": lists["pre_diagnosis"]})
+    assert lines(capsys)[:2] == [
+        "In 605 IDs, the first 6 of the 9 digits after TSH-PL read as a date, YYMMDD: 13 codes from 2018-01-23 to 2018-12-05.",
+        "The other 8 IDs have another form, and the table leaves them out.",
+    ]
+
+
+def test_says_when_the_ids_hold_no_date(capsys):
+    table = whybook.code_in_ids({"case": [f"CASE{n:02d}" for n in range(10)], "control": [f"CTRL{n:02d}" for n in range(10)]})
+    assert lines(capsys) == ["No date sits in one place in the 20 IDs: the IDs hold no date code."]
+    assert table.empty
+
+
+def test_names_the_place_of_a_date_after_another_number(capsys):
+    whybook.code_in_ids({"a": [f"P{p:02d}_20180513" for p in range(10)], "b": [f"P{p:02d}_20180611" for p in range(10, 20)]})
+    assert lines(capsys)[0] == "In the 20 IDs, the 8 digits of the second number in each ID read as a date, YYYYMMDD: 2 codes from 2018-05-13 to 2018-06-11."

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .. import codegen, privacy
-from . import batches, reshape, sample_order, values
+from . import batches, id_codes, reshape, sample_order, values
 from .marks import as_code, as_data, plain
 from .models import Candidate, Context, InvalidRequest, Placement
 from .rankers import score_candidate
@@ -1354,6 +1354,21 @@ def next_steps(cells: list[CellInfo], context: Context, groups: dict[str, list[d
                 reasons=[batches.reason(pair)],
                 placement=Placement("new", cells[-1].id if cells else None, "new cell at the end"),
                 code=batches.code(pair.frame, pair.batch, pair.group, batches.unit_of(pair.frame, pair.batch, pair.group, context)),
+            )
+        )
+    # A date inside the sample IDs, crossed with the groups (design iteration 1.170).
+    for asked in id_codes.questions(cells, context):
+        steps.append(
+            Candidate(
+                id=question_id(asked.text, *asked.names),
+                text=asked.text,
+                type="quality",
+                origin="template",
+                variables=(),
+                prior=0.8,
+                reasons=[asked.reason],
+                placement=Placement("new", cells[-1].id if cells else None, "new cell at the end"),
+                code=asked.code,
             )
         )
     # A table of samples with many measures, whose order can hold a batch (design iteration 1.164).

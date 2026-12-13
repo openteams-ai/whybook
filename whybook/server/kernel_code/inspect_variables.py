@@ -13,12 +13,14 @@ a 4 812-column panel from being summarised again after every cell.
 
 
 def _whybook_inspect_variables(args):
+    import datetime
     import importlib.machinery
     import importlib.metadata
     import importlib.util
     import math
     import numbers
     import os
+    import random
     import re
     import sys
     import types
@@ -116,6 +118,102 @@ def _whybook_inspect_variables(args):
             len(run) >= 32 or (re.search("[A-Z]", run) and re.search("[a-z]", run) and re.search("[0-9]", run))
             for run in long_run.findall(text)
         )
+
+    # A date inside sample IDs, such as 180513 in TSH-PL180513004, can mark the
+    # batch that processed the samples (design iteration 1.170). The listing
+    # gives where the date sits and how many values it has, and never an ID or
+    # a code: the view sends the listing with every request to a model.
+    # whybook/design.py finds the date by the same rule, and
+    # tests/data/id_codes.json holds the cases that both pass.
+    id_run = re.compile(r"\d+")
+    id_letters = re.compile(r"[A-Za-z]+")
+    id_six_digits = re.compile(r"\d{6}")
+    # The most IDs that the listing reads in a frame, and in a sequence, which
+    # it reads again at each listing: 100,000 IDs with a date add about 210 ms.
+    id_limit = 100_000
+    id_sequence_limit = 20_000
+    id_most_codes = 50
+    # Of more IDs than twice this, a sample is read first, since most IDs hold
+    # no date: 100,000 IDs without one then add about 20 ms in place of 200.
+    id_sample = 1_000
+
+    def id_is_date(text, digits):
+        try:
+            if digits == 8:
+                year = int(text[:4])
+                if not 1900 <= year <= 2099:
+                    return False
+                datetime.date(year, int(text[4:6]), int(text[6:8]))
+            else:
+                datetime.date(2000 + int(text[:2]), int(text[2:4]), int(text[4:6]))
+        except ValueError:
+            return False
+        return True
+
+    def id_date(texts, fewest):
+        """Where a date sits in most of the IDs, as (the IDs that hold it, their codes, the listing's field, the form); None without one.
+
+        The IDs of one form, with punctuation as it is, any run of letters and
+        any run of digits, hold at least half of the texts: CTRL_180513_01
+        and CASE_180601_02 are of one form, and BC_Lung_ND1 is of another. In
+        one run of digits of that form, the first 8 digits of every ID read
+        as YYYYMMDD, or the first 6 as YYMMDD, and the date is only a part of
+        the ID: 180513 of TSH-PL180513004, but not a column of dates written
+        as 20180513.
+        """
+        if not fewest <= len(texts) <= id_limit or not any(id_six_digits.search(text) for text in texts[:200]):
+            return None
+        if len(texts) > 2 * id_sample:
+            # Every form of the sample counts, since the form of half of the
+            # IDs can hold less than half of the sample.
+            forms = {}
+            for text in random.Random(0).sample(texts, id_sample):
+                forms.setdefault(id_letters.sub("A", id_run.sub("#", text)), []).append(text)
+            if not any(id_where(held, shape, False) for shape, held in forms.items()):
+                return None
+        shapes = [id_letters.sub("A", id_run.sub("#", text)) for text in texts]
+        counted = {}
+        for shape in shapes:
+            counted[shape] = counted.get(shape, 0) + 1
+        shape = max(counted, key=counted.get)
+        if counted[shape] < fewest or counted[shape] * 2 < len(texts):
+            return None
+        held = [text for text, form in zip(texts, shapes) if form == shape]
+        found = id_where(held, shape, True)
+        if found is None:
+            return None
+        run, name, digits, codes = found
+        field = {"format": name, "digits": digits, "run": run, "codes": len(set(codes)), "ids": len(held), "of": len(texts)}
+        return held, codes, field, (shape, run, digits)
+
+    def id_where(held, shape, whole):
+        """The first run of digits of IDs of one form whose first 8 or 6 digits read as a date in every ID, as (the run, the format, its digits, the codes); None without one.
+
+        Of a sample (``whole`` False), the run may hold only the date, as
+        180513, while the run of the whole IDs holds the date and a serial.
+        """
+        runs = [id_run.findall(text) for text in held]
+        for run in range(shape.count("#")):
+            parts = [found[run] for found in runs]
+            shortest = min(len(part) for part in parts)
+            for name, digits in (("YYYYMMDD", 8), ("YYMMDD", 6)):
+                if shortest < digits or (whole and shape == "#" and max(len(part) for part in parts) == digits):
+                    continue
+                codes = [part[:digits] for part in parts]
+                distinct = set(codes)
+                if len(distinct) <= id_most_codes and all(id_is_date(code, digits) for code in distinct):
+                    return run, name, digits, codes
+        return None
+
+    def id_texts(values):
+        """The texts of a sequence of IDs, None when an item is no text."""
+        texts = []
+        # A pandas index of 100,000 texts takes 60 ms to walk, and its list 7 ms.
+        for value in values.tolist() if hasattr(values, "tolist") else values:
+            if not isinstance(value, str):
+                return None
+            texts.append(value)
+        return texts
 
     def type_name(value):
         cls = type(value)
@@ -408,6 +506,26 @@ def _whybook_inspect_variables(args):
             key = column_key(label)
             if key is not None:
                 columns[-1]["key"] = key
+        index_code = None
+        if detailed and rows <= id_limit:
+            # The IDs of the rows: a pandas frame's index, and columns of text of
+            # many values. Each ID counts once, since a long table repeats a
+            # sample on many rows, and a date of each sample is then no batch.
+            if is_pandas and not isinstance(native.index, pd.RangeIndex):
+                found = id_date(id_texts(native.index.drop_duplicates()) or [], 10)
+                index_code = found[2] if found else None
+            texts = [at for at, column in enumerate(columns) if column.get("tag") in ("text", "id", "cat") and column.get("unique", 0) >= 10]
+            for at in texts[:10]:
+                try:
+                    if is_pandas:
+                        values = native[labels[at]].dropna().drop_duplicates().tolist()
+                    else:
+                        values = frame.get_column(labels[at]).drop_nulls().unique(maintain_order=True).to_list()
+                except Exception:
+                    continue
+                found = id_date(id_texts(values) or [], 10)
+                if found:
+                    columns[at]["id_code"] = found[2]
         groups, grouped_by, selection = frame_metadata(value, labels)
         entry = {
             "name": name,
@@ -423,6 +541,8 @@ def _whybook_inspect_variables(args):
             entry["grouped_by"] = grouped_by
         if selection:
             entry["selection"] = selection
+        if index_code:
+            entry["id_code"] = index_code
         return entry
 
     def describe_model(name, value):
@@ -532,7 +652,7 @@ def _whybook_inspect_variables(args):
                     entry["defined_in"] = source
                 return entry
         if isinstance(shape, tuple):
-            return {
+            entry = {
                 "name": name,
                 "label": name,
                 "kind": "array",
@@ -540,16 +660,33 @@ def _whybook_inspect_variables(args):
                 "shape": list(shape),
                 "dtype": str(getattr(value, "dtype", "")),
             }
-        entry = {"name": name, "label": name, "kind": "other", "type": type_}
-        try:
-            entry["length"] = len(value)
-        except Exception:
-            pass
+        else:
+            entry = {"name": name, "label": name, "kind": "other", "type": type_}
+            try:
+                entry["length"] = len(value)
+            except Exception:
+                pass
+        # A list, a tuple, a set, an index or an array of IDs.
+        sequence = isinstance(value, (list, tuple, set, frozenset)) or (isinstance(shape, tuple) and len(shape) == 1)
+        found = None
+        if sequence:
+            try:
+                size = shape[0] if isinstance(shape, tuple) else len(value)
+                if 5 <= size <= id_sequence_limit:
+                    found = id_date(id_texts(value) or [], 5)
+            except Exception:
+                # An array of unknown length, or whose items cannot be read, still gets its entry.
+                found = None
+        if found:
+            held, codes, entry["id_code"], form = found
+            id_lists[name] = (form, set(held), set(codes))
         return entry
 
     shell = get_ipython()
     hidden = set(getattr(shell, "user_ns_hidden", {}))
     variables = []
+    # The sequences of IDs with a date inside: their form, their IDs and their codes, by name.
+    id_lists = {}
     # list() takes a snapshot: the main shell may add names while a subshell runs this.
     for name, value in list(shell.user_ns.items()):
         if name.startswith("_") or name in hidden or isinstance(value, skipped_types):
@@ -558,6 +695,27 @@ def _whybook_inspect_variables(args):
             variables.append(describe(name, value))
         except Exception as error:
             variables.append({"name": name, "label": name, "kind": "other", "type": type_name(value), "error": repr(error)})
+
+    # Sequences of IDs of one form that share no ID are the groups that the
+    # analysis compares, as healthy_samples and pre_diagnosis_samples are:
+    # the largest first, and none that holds every ID of its form.
+    entries = {entry["name"]: entry for entry in variables}
+    families = {}
+    for name, (form, _, _) in id_lists.items():
+        families.setdefault(form, []).append(name)
+    for names in families.values():
+        every = set().union(*(id_lists[name][1] for name in names))
+        picked, taken = [], set()
+        for name in sorted(names, key=lambda name: -len(id_lists[name][1])):
+            held = id_lists[name][1]
+            if held != every and held.isdisjoint(taken):
+                picked.append(name)
+                taken |= held
+        if len(picked) < 2 or len(taken) * 2 < len(every):
+            continue
+        codes = set().union(*(id_lists[name][2] for name in picked))
+        for name in picked:
+            entries[name]["id_code"].update({"groups": picked, "group_codes": len(codes), "group_ids": len(taken)})
 
     packages = {}
     for module, distribution in packages_to_report:
