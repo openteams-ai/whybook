@@ -2730,6 +2730,27 @@ export class EpiModel implements IDisposable {
     return definitions;
   }
 
+  /**
+   * The names that cells below this one define and that neither it nor a
+   * cell above it defines.
+   */
+  private _madeBelow(cell: IEpiCell): Set<string> {
+    const cells = this.codeCells();
+    const at = cells.findIndex(each => each.id === cell.id);
+    if (at < 0) {
+      return new Set();
+    }
+    const before = new Set(
+      cells.slice(0, at + 1).flatMap(each => each.analysis?.defs ?? [])
+    );
+    return new Set(
+      cells
+        .slice(at + 1)
+        .flatMap(each => each.analysis?.defs ?? [])
+        .filter(name => !before.has(name))
+    );
+  }
+
   // What the server needs.
 
   itemJSON(item: IItem):
@@ -6419,6 +6440,31 @@ export class EpiModel implements IDisposable {
             ? ask.about
             : null;
     const language = (this.languageName() ?? 'python').toLowerCase();
+    // A notebook run from the top runs an edit or a branch before the cells
+    // below it, so a name that only those cells make stops it with a
+    // NameError (design iteration 1.167).
+    const later =
+      target && (where.kind === 'edit' || where.kind === 'branch')
+        ? this._madeBelow(target)
+        : null;
+    // The names that the question is about stay: the items that the analyst
+    // dropped, and what the cells that it names define.
+    if (later && ask?.kind === 'drop') {
+      for (const item of [ask.source, ask.target.item]) {
+        if (item) {
+          later.delete(
+            item.kind === 'column' ? (item.parent ?? '') : item.name
+          );
+        }
+      }
+    }
+    if (later && ask?.kind === 'cells') {
+      for (const cell of this.codeCells()) {
+        if (ask.cells.includes(cell.id)) {
+          cell.analysis?.defs.forEach(name => later.delete(name));
+        }
+      }
+    }
     return {
       question: { text: option.text, type: option.type },
       // The model writes the cell in the kernel's language.
@@ -6454,15 +6500,17 @@ export class EpiModel implements IDisposable {
         : undefined,
       // The server sends the model 30 columns of a frame, and the size of
       // each group of columns: the rest would only lengthen the request.
-      variables: (snapshot?.variables ?? []).map(variable => ({
-        ...variable,
-        columns: variable.columns?.slice(0, 30),
-        groups: variable.groups?.map(group => ({
-          label: group.label,
-          columns: [],
-          total: group.total ?? group.columns.length
-        }))
-      })),
+      variables: (snapshot?.variables ?? [])
+        .filter(variable => !later?.has(variable.name))
+        .map(variable => ({
+          ...variable,
+          columns: variable.columns?.slice(0, 30),
+          groups: variable.groups?.map(group => ({
+            label: group.label,
+            columns: [],
+            total: group.total ?? group.columns.length
+          }))
+        })),
       packages: snapshot?.packages ?? {},
       cells: this.codeCells().map(cell => `${cell.label} ${cell.title}`),
       // What the notebook defines and imports: the server adds the rest.
