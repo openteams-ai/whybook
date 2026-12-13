@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .. import codegen, privacy
-from . import batches, id_codes, reshape, sample_order, values
+from . import batches, id_codes, reshape, sample_order, survey, values
 from .marks import as_code, as_data, plain
 from .models import Candidate, Context, InvalidRequest, Placement
 from .rankers import score_candidate
@@ -1368,6 +1368,21 @@ def next_steps(cells: list[CellInfo], context: Context, groups: dict[str, list[d
                 prior=0.8,
                 reasons=[asked.reason],
                 placement=Placement("new", cells[-1].id if cells else None, "new cell at the end"),
+                code=asked.code,
+            )
+        )
+    # A model, a test or means on a frame of a survey, without its weights (design iteration 1.171).
+    for asked in survey.questions(cells, context):
+        steps.append(
+            Candidate(
+                id=question_id(asked.text, asked.cell),
+                text=asked.text,
+                type="quality",
+                origin="template",
+                variables=(),
+                prior=0.8,
+                reasons=[asked.reason],
+                placement=Placement("new", asked.cell, f"new cell after {asked.label}", "Next to the cell that leaves the weights out"),
                 code=asked.code,
             )
         )

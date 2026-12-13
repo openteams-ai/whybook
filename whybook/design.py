@@ -1,14 +1,15 @@
-"""Checks of how a study's samples were made: a batch that holds one group only, a main variation that follows the order of the samples, and a date inside the sample IDs.
+"""Checks of how a study's samples were made: a batch that holds one group only, a main variation that follows the order of the samples, a date inside the sample IDs, and survey weights.
 
 Rules of "Worth asking next" answer with these helpers, with no model
-(design iterations 1.163, 1.164 and 1.170). A column named as a batch, such
-as the lane of a sequencer, beside a column that the analysis compares asks
-whether the batch is confounded with it. A table of samples with many
-measures asks whether its main variation follows the order of the samples.
-A date inside the sample IDs, such as 180513 of TSH-PL180513004, asks
-whether it is confounded with the groups. Each helper prints its result in a
-few short lines and returns a pandas DataFrame, as the helpers of explore.py
-do.
+(design iterations 1.163, 1.164, 1.170 and 1.171). A column named as a
+batch, such as the lane of a sequencer, beside a column that the analysis
+compares asks whether the batch is confounded with it. A table of samples
+with many measures asks whether its main variation follows the order of the
+samples. A date inside the sample IDs, such as 180513 of TSH-PL180513004,
+asks whether it is confounded with the groups. A model fitted without the
+weights of a survey asks whether the weights change it. Each helper prints
+its result in a few short lines and returns a pandas DataFrame, as the
+helpers of explore.py do.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from __future__ import annotations
 import datetime
 import math
 import re
+import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -495,4 +497,179 @@ def code_in_ids(data: Any, groups: str | None = None, *, ids: str | None = None)
         print(f"{_plural(len(every), 'code')} hold every group: compare the groups inside them, {', '.join(every[:3])}{more}.")
     else:
         print("No code holds every group: no comparison of the groups is free of the code.")
+    return table
+
+
+# The p-value that the lines of ``weighted`` compare the two fits at.
+ALPHA = 0.05
+# Of the terms whose p-value crosses ALPHA or whose sign changes, the lines name at most this many.
+NAMED_TERMS = 5
+
+
+def _family(fit: Any):
+    """The family of a GLM that refits a fitted model of statsmodels, None for a model of another kind."""
+    import statsmodels.api as sm
+    from statsmodels.discrete.discrete_model import Logit, Poisson, Probit
+    from statsmodels.genmod.generalized_linear_model import GLM
+    from statsmodels.regression.linear_model import OLS
+
+    model = fit.model
+    if isinstance(model, GLM):
+        return model.family
+    if isinstance(model, Logit):
+        return sm.families.Binomial()
+    if isinstance(model, Probit):
+        return sm.families.Binomial(link=sm.families.links.Probit())
+    if isinstance(model, Poisson):
+        return sm.families.Poisson()
+    if type(model) is OLS:
+        return sm.families.Gaussian()
+    return None
+
+
+def _rows_of(fit: Any, frame: pd.DataFrame) -> pd.DataFrame:
+    """The rows of ``frame`` that a model was fitted on: by the labels of its rows, or by place for a model fitted on arrays of the same length."""
+    labels = getattr(getattr(fit.model, "data", None), "row_labels", None)
+    if labels is not None:
+        missing = pd.Index(labels).difference(frame.index)
+        if len(missing):
+            raise ValueError(f"{len(missing):,} rows of the model are not in the frame, such as {missing[0]!r}: give the frame that the model was fitted on")
+        return frame.loc[labels]
+    if len(frame) != int(fit.nobs):
+        raise ValueError(f"the model was fitted on arrays of {int(fit.nobs):,} rows and the frame has {len(frame):,}: give the frame of its rows")
+    return frame
+
+
+def _clusters(part: pd.DataFrame, strata: str | None, psu: str | None) -> tuple[np.ndarray | None, str]:
+    """The cluster of each row, a PSU within its stratum, and a line that says how the standard errors are computed."""
+    if psu is None:
+        return None, "With no PSUs, the standard errors are robust (HC1) and not clustered."
+    if strata is not None:
+        keys = part[strata].astype(str) + "\x1f" + part[psu].astype(str)
+        codes, levels = pd.factorize(keys)
+        return codes, f"The standard errors are clustered on {len(levels):,} PSUs of {psu} within the strata of {strata}."
+    codes, levels = pd.factorize(part[psu].astype(str))
+    return codes, f"The standard errors are clustered on {len(levels):,} PSUs of {psu}."
+
+
+def _mean_line(name: str, values: pd.Series, w: pd.Series) -> tuple[str, float, float]:
+    """The weighted and the unweighted share of a column of 0 and 1, or its mean, as a line."""
+    numbers = pd.to_numeric(values, errors="coerce").astype(float)
+    kept = numbers.notna() & w.notna()
+    weighted_mean = float(np.average(numbers[kept], weights=w[kept])) if kept.any() else float("nan")
+    plain_mean = float(numbers[kept].mean()) if kept.any() else float("nan")
+    if kept.any() and set(numbers[kept].unique()) <= {0.0, 1.0}:
+        # A tenth of a percent: weights often move a share by less than a point.
+        return f"{name} is {100 * weighted_mean:.1f}% weighted, and {100 * plain_mean:.1f}% unweighted.", weighted_mean, plain_mean
+    return f"The mean of {name} is {_number(weighted_mean)} weighted, and {_number(plain_mean)} unweighted.", weighted_mean, plain_mean
+
+
+def weighted(
+    data: Any,
+    weights: str,
+    *,
+    strata: str | None = None,
+    psu: str | None = None,
+    model: Any = None,
+    outcome: str | None = None,
+    by: str | None = None,
+):
+    """How the design of a survey changes a model, or the means of a column: its weights, and its clusters within strata.
+
+    ``data`` is the frame that holds the weights, the column ``weights``, and
+    the strata and the primary sampling units (PSUs) where it has them, as
+    ``_LLCPWT``, ``_STSTR`` and ``_PSU`` of BRFSS. With ``model``, a fitted
+    model of statsmodels (OLS, a GLM, logit, probit or Poisson), it refits
+    the model on the same rows with the weights, scaled to a mean of 1, and
+    with standard errors clustered on the PSUs within their strata: the
+    table gives each term's estimate, standard error and p-value from the
+    model as it was fitted beside those with the design, and the lines name
+    the terms whose p-value crosses 0.05 or whose sign changes. A cluster
+    of PSUs gives the standard errors that a survey package gives within
+    about 1%, as R's survey gives for BRFSS, though it leaves out the
+    gain of the strata. With ``outcome``, and ``by`` for its groups, the
+    lines and the table give its weighted and unweighted share, or mean.
+    The model's outcome gets the same line.
+    """
+    frame = _pandas(data)
+    part = _rows_of(model, frame) if model is not None else frame
+    w = pd.to_numeric(part[weights], errors="coerce").astype(float)
+    usable = w.notna() & (w >= 0)
+    rows = f"the {_plural(len(part), 'row')} of the model" if model is not None else f"the {_plural(len(part), 'row')}"
+    print(f"The weights {weights} run from {_number(w[usable].min())} to {_number(w[usable].max())} in {rows}.")
+    if not usable.all():
+        print(f"{_plural(int((~usable).sum()), 'row')} have no weight, and every weighted number leaves them out.")
+    name = outcome or (str(model.model.endog_names) if model is not None else None)
+    if name is not None:
+        values = part[name] if name in part.columns else pd.Series(np.asarray(model.model.endog), index=part.index)
+        if by is not None:
+            table = []
+            for level, rows_of_level in part.groupby(by, observed=True, sort=True).groups.items():
+                line, weighted_mean, plain_mean = _mean_line(name, values.loc[rows_of_level], w.loc[rows_of_level].where(usable))
+                table.append((_level_text(level), weighted_mean, plain_mean, len(rows_of_level)))
+                print(f"{by} {_level_text(level)}: {line[0].lower() + line[1:] if line.startswith('The') else line}")
+            if model is None:
+                frame_out = WholeTextFrame([row[1:] for row in table], index=pd.Index([row[0] for row in table], name=by), columns=["weighted", "unweighted", "rows"])
+                return frame_out
+        else:
+            line, weighted_mean, plain_mean = _mean_line(name, values, w.where(usable))
+            print(line)
+            if model is None:
+                return WholeTextFrame({"weighted": [weighted_mean], "unweighted": [plain_mean], "rows": [int(usable.sum())]}, index=pd.Index([name], name="column"))
+    if model is None:
+        print("Give a model or an outcome: there is nothing to weigh.")
+        return WholeTextFrame({"weighted": [], "unweighted": []})
+    family = _family(model)
+    if family is None:
+        print(f"The refit takes OLS, a GLM, logit, probit and Poisson models of statsmodels: {type(model.model).__name__} is none of them.")
+        return WholeTextFrame({"estimate": []})
+    import statsmodels.api as sm
+    from statsmodels.tools.sm_exceptions import SpecificationWarning
+
+    clusters, how = _clusters(part, strata, psu)
+    endog, exog = np.asarray(model.model.endog, dtype=float), np.asarray(model.model.exog, dtype=float)
+    kept = usable.to_numpy().copy()
+    if clusters is not None:
+        kept &= clusters >= 0
+    scaled = w.to_numpy()[kept] / w.to_numpy()[kept].mean()
+    refit = sm.GLM(endog[kept], exog[kept], family=family, var_weights=scaled)
+    with warnings.catch_warnings():
+        # statsmodels warns that var_weights with clusters are not fully supported: on BRFSS the errors match R's survey within 1%.
+        warnings.simplefilter("ignore", SpecificationWarning)
+        fitted = refit.fit(cov_type="cluster", cov_kwds={"groups": clusters[kept]}) if clusters is not None else refit.fit(cov_type="HC1")
+    print(how)
+    terms = list(model.model.exog_names)
+    before = [np.asarray(getattr(model, part_name), dtype=float) for part_name in ("params", "bse", "pvalues")]
+    after = [np.asarray(getattr(fitted, part_name), dtype=float) for part_name in ("params", "bse", "pvalues")]
+    table = WholeTextFrame(
+        {
+            "estimate": before[0],
+            "SE": before[1],
+            "p": before[2],
+            "weighted estimate": after[0],
+            "weighted SE": after[1],
+            "weighted p": after[2],
+        },
+        index=pd.Index(terms, name="term"),
+    )
+    changed = [
+        term
+        for term, row in table.iterrows()
+        if term not in ("Intercept", "const") and ((row["p"] < ALPHA) != (row["weighted p"] < ALPHA) or np.sign(row["estimate"]) != np.sign(row["weighted estimate"]))
+    ]
+    counted = len([term for term in terms if term not in ("Intercept", "const")])
+    design = "the weights and the clusters" if clusters is not None else "the weights"
+    if not changed:
+        print(f"No term crosses p = {ALPHA} or changes sign with {design}.")
+    else:
+        verbs = ("crosses", "changes") if len(changed) == 1 else ("cross", "change")
+        print(f"{len(changed)} of {_plural(counted, 'term')} {verbs[0]} p = {ALPHA} or {verbs[1]} sign with {design}:")
+        for term in changed[:NAMED_TERMS]:
+            row = table.loc[term]
+            print(
+                f"{term}: {_number(row['estimate'])} (p {_p(row['p'])}) as fitted, and {_number(row['weighted estimate'])}"
+                f" (SE {_number(row['weighted SE'])}, p {_p(row['weighted p'])}) with the design."
+            )
+        if len(changed) > NAMED_TERMS:
+            print(f"And {len(changed) - NAMED_TERMS} more, in the table.")
     return table

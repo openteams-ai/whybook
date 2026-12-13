@@ -1,7 +1,8 @@
 /**
- * The batch rule, the order rule, the order of the chips and the rule of a
- * date code inside sample IDs (design iterations 1.163 to 1.165 and 1.170),
- * from published analyses that the owner opened in Whybook with no model.
+ * The batch rule, the order rule, the order of the chips, the rule of a date
+ * code inside sample IDs and the survey rule (design iterations 1.163 to
+ * 1.165, 1.170 and 1.171), from published analyses that the owner opened in
+ * Whybook with no model.
  *
  * - A column named as a batch, such as the lane of a sequencer, beside the
  *   species that a cell compares asks "Is lane confounded with species?",
@@ -15,6 +16,8 @@
  * - Lists of sample IDs with a date inside, one list per group as in
  *   PanSeer, ask whether the date code is confounded with the groups, and
  *   the answer names the groups that share no code.
+ * - A model fitted without the weights of a survey asks whether the weights
+ *   change it, and the answer names the term whose p-value crosses 0.05.
  *
  * No model is called: the server has no model connected, and the fixture
  * aborts each request to a model's route.
@@ -50,6 +53,12 @@ const FIGURE = [
 const ID_LISTS = [
   'healthy_samples = [f"TSH-PL{d}{i:03d}" for d, n in [("180316", 20), ("181205", 30)] for i in range(1, n + 1)]\npost_samples = [f"TSH-PL{d}{i:03d}" for d, n in [("180510", 25), ("181205", 5)] for i in range(101, 101 + n)]\npre_samples = [f"TSH-PL180513{i:03d}" for i in range(1, 26)]',
   'negative_leavein = healthy_samples[:25]\nlen(negative_leavein)'
+];
+
+/** 1,000 respondents of a survey that samples group b ten times as often as its share, and a model of y fitted without the weights. */
+const SURVEY = [
+  'import numpy as np\nimport pandas as pd\n\nrng = np.random.default_rng(1)\ngroup = rng.choice(["a", "b"], size=1000, p=[0.3, 0.7])\nx = rng.normal(size=1000)\nslope = np.where(group == "a", 0.0, 0.4)\ndf = pd.DataFrame({"y": (rng.random(1000) < 1 / (1 + np.exp(-(slope * x - 1)))).astype(int), "x": x, "group": group})\ndf["_LLCPWT"] = np.where(group == "a", 2000.0, 200.0) * rng.uniform(0.5, 2.0, 1000)\ndf["_STSTR"] = rng.integers(1, 21, 1000)\ndf["_PSU"] = df["_STSTR"] * 100 + rng.integers(1, 6, 1000)\ndf.shape',
+  'import statsmodels.formula.api as smf\n\nmodel = smf.logit("y ~ x", data=df).fit(disp=0)\nmodel.params'
 ];
 
 /** Write a notebook with these code cells. */
@@ -308,5 +317,38 @@ test('answers whether a date code in the sample IDs is confounded with the group
   );
   await expect(card).toContainText(
     'No pre sample shares a code with any healthy sample.'
+  );
+});
+
+test('offers in Worth asking next whether a model fitted without the survey weights changes with them', async ({
+  page,
+  tmpPath
+}) => {
+  const file = `${tmpPath}/survey.ipynb`;
+  await newNotebook(page, file, SURVEY);
+  await openAndRun(page, file);
+  const step = nextSteps(page).filter({
+    hasText: 'Does model change with the survey weights of df?'
+  });
+  await expect(step).toBeVisible({ timeout: 60000 });
+  await expect(step.locator('.jp-Epi-next-why')).toContainText(
+    'df holds the survey weight _LLCPWT, the strata _STSTR and the PSUs _PSU, and [2] fits model without them'
+  );
+});
+
+test('answers whether a model changes with the survey weights with the term whose p-value crosses 0.05', async ({
+  page,
+  tmpPath
+}) => {
+  const file = `${tmpPath}/survey.ipynb`;
+  await newNotebook(page, file, SURVEY);
+  await openAndRun(page, file);
+  const card = await askNext(
+    page,
+    'Does model change with the survey weights of df?'
+  );
+  await expect(card).toContainText(
+    'x: 0.2857 (p < 0.001) as fitted, and 0.003014 (SE 0.1147, p = 0.98) with the design.',
+    { timeout: 60000 }
   );
 });

@@ -37,6 +37,7 @@ _HELPERS = {
     "screen": "explore",
     "summary": "explore",
     "time_profile": "explore",
+    "weighted": "design",
     "who_is_in": "explore",
     "within_between": "explore",
 }

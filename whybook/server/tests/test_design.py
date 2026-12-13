@@ -1,4 +1,4 @@
-"""The helpers of whybook/design.py, which answer the batch rule, the order rule and the rule of a date code (design iterations 1.163, 1.164 and 1.170).
+"""The helpers of whybook/design.py, which answer the batch rule, the order rule, the rule of a date code and the survey rule (design iterations 1.163, 1.164, 1.170 and 1.171).
 
 ``confounded`` names the levels of a batch that hold one group only, and
 those that hold every group, as the ENCODE comparison of human and mouse
@@ -7,6 +7,8 @@ place where the profile of a table of samples shifts most, as the fetal gut
 table of Rackaityte et al. needs: after sample 80, 1616L. ``code_in_ids``
 finds a date inside sample IDs and says which groups share no code, as
 PanSeer needs: no pre-diagnosis sample shares a code with a healthy sample.
+``weighted`` refits a model with the weights and the clusters of a survey,
+as the BRFSS runs of data-to-paper need.
 """
 
 import json
@@ -306,3 +308,103 @@ def test_says_when_the_ids_hold_no_date(capsys):
 def test_names_the_place_of_a_date_after_another_number(capsys):
     whybook.code_in_ids({"a": [f"P{p:02d}_20180513" for p in range(10)], "b": [f"P{p:02d}_20180611" for p in range(10, 20)]})
     assert lines(capsys)[0] == "In the 20 IDs, the 8 digits of the second number in each ID read as a date, YYYYMMDD: 2 codes from 2018-05-13 to 2018-06-11."
+
+
+# Survey weights.
+
+
+def survey(seed=1, rows=1000):
+    """Respondents of a survey that samples group b ten times as often as its share: the weights undo it.
+
+    In group b, the outcome rises with x; in group a, it does not. The
+    unweighted fit sees mostly b, and the weighted one mostly a.
+    """
+    rng = np.random.default_rng(seed)
+    group = rng.choice(["a", "b"], size=rows, p=[0.3, 0.7])
+    x = rng.normal(size=rows)
+    slope = np.where(group == "a", 0.0, 0.4)
+    y = (rng.random(rows) < 1 / (1 + np.exp(-(slope * x - 1)))).astype(int)
+    weight = np.where(group == "a", 2000.0, 200.0) * rng.uniform(0.5, 2.0, rows)
+    strata = rng.integers(1, 21, rows)
+    psu = strata * 100 + rng.integers(1, 6, rows)
+    return pd.DataFrame({"y": y, "x": x, "group": group, "_LLCPWT": weight, "_STSTR": strata, "_PSU": psu})
+
+
+def test_refits_a_model_with_the_weights_and_the_clusters_and_names_the_term_that_crosses_005(capsys):
+    import statsmodels.formula.api as smf
+
+    df = survey()
+    model = smf.logit("y ~ x", data=df).fit(disp=0)
+    table = whybook.weighted(df, "_LLCPWT", strata="_STSTR", psu="_PSU", model=model)
+    printed = lines(capsys)
+    assert printed == [
+        "The weights _LLCPWT run from 100.9 to 3,988.3 in the 1,000 rows of the model.",
+        "y is 32.0% weighted, and 30.7% unweighted.",
+        "The standard errors are clustered on 100 PSUs of _PSU within the strata of _STSTR.",
+        "1 of 1 term crosses p = 0.05 or changes sign with the weights and the clusters:",
+        "x: 0.2857 (p < 0.001) as fitted, and 0.003014 (SE 0.1147, p = 0.98) with the design.",
+    ]
+    assert list(table.columns) == ["estimate", "SE", "p", "weighted estimate", "weighted SE", "weighted p"]
+    assert list(table.index) == ["Intercept", "x"]
+
+
+@pytest.mark.filterwarnings("ignore:cov_type not fully supported with var_weights")
+def test_the_refit_matches_a_glm_with_scaled_weights_and_errors_clustered_on_the_psus_within_strata():
+    import statsmodels.api as sm
+    import statsmodels.formula.api as smf
+
+    df = survey()
+    model = smf.logit("y ~ x + group", data=df).fit(disp=0)
+    table = whybook.weighted(df, "_LLCPWT", strata="_STSTR", psu="_PSU", model=model)
+    clusters = pd.factorize(df["_STSTR"].astype(str) + "-" + df["_PSU"].astype(str))[0]
+    expected = smf.glm("y ~ x + group", data=df, family=sm.families.Binomial(), var_weights=df["_LLCPWT"] / df["_LLCPWT"].mean()).fit(
+        cov_type="cluster", cov_kwds={"groups": clusters}
+    )
+    assert np.allclose(table["weighted estimate"], expected.params)
+    assert np.allclose(table["weighted SE"], expected.bse)
+
+
+def test_refits_a_model_fitted_on_arrays_on_the_rows_of_a_part_of_the_frame(capsys):
+    import statsmodels.api as sm
+
+    df = survey()
+    kept = df[df["x"] > -2]
+    result = sm.Logit(kept["y"], sm.add_constant(kept[["x"]])).fit(disp=0)
+    table = whybook.weighted(df, "_LLCPWT", strata="_STSTR", psu="_PSU", model=result)
+    assert lines(capsys)[0].endswith(f"in the {len(kept):,} rows of the model.")
+    assert list(table.index) == ["const", "x"]
+
+
+def test_names_no_term_when_the_weights_change_no_conclusion(capsys):
+    import statsmodels.formula.api as smf
+
+    df = survey()
+    df["_LLCPWT"] = 500.0
+    whybook.weighted(df, "_LLCPWT", psu="_PSU", model=smf.ols("y ~ x", data=df).fit())
+    assert lines(capsys)[-2:] == ["The standard errors are clustered on 100 PSUs of _PSU.", "No term crosses p = 0.05 or changes sign with the weights and the clusters."]
+
+
+def test_a_weight_alone_gets_robust_errors_and_no_clusters(capsys):
+    import statsmodels.formula.api as smf
+
+    df = survey()
+    whybook.weighted(df, "_LLCPWT", model=smf.logit("y ~ x", data=df).fit(disp=0))
+    assert lines(capsys)[2:4] == [
+        "With no PSUs, the standard errors are robust (HC1) and not clustered.",
+        "1 of 1 term crosses p = 0.05 or changes sign with the weights:",
+    ]
+
+
+def test_gives_the_weighted_and_unweighted_share_of_an_outcome_in_each_group(capsys):
+    table = whybook.weighted(survey(), "_LLCPWT", strata="_STSTR", psu="_PSU", outcome="y", by="group")
+    assert lines(capsys)[1:] == ["group a: y is 32.5% weighted, and 32.0% unweighted.", "group b: y is 29.8% weighted, and 30.1% unweighted."]
+    assert table["rows"].tolist() == [303, 697]
+
+
+def test_a_model_fitted_on_other_rows_raises_an_error_that_names_one():
+    import statsmodels.formula.api as smf
+
+    df = survey()
+    model = smf.logit("y ~ x", data=df).fit(disp=0)
+    with pytest.raises(ValueError, match="rows of the model are not in the frame"):
+        whybook.weighted(df.iloc[:100], "_LLCPWT", model=model)
