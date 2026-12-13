@@ -403,3 +403,9 @@ def test_a_time_index_and_a_number_ask_how_many_rows_each_unit_has(shown, capsys
     assert plain(counts["text"]) == "How many rows does each patient have in visits?"
     run(counts["code"])
     assert capsys.readouterr().out == "10 patients in 60 rows.\n"
+
+
+def test_the_means_of_ordered_levels_run_from_the_first_level_to_the_last(capsys):
+    stages = pd.DataFrame({"stage": pd.Categorical(["III", "II", "I"] * 4, categories=["I", "II", "III"], ordered=True), "y": [6.0, 2.0, 4.0] * 4})
+    explore.compare_levels(stages, "y", "stage")
+    assert capsys.readouterr().out.startswith("Mean y from 4 (I) to 6 (III) over the 3 levels of stage, lowest 2 (II), one value per row.\n")

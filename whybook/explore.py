@@ -649,12 +649,37 @@ def icc(data: Any, y: str, group: str):
     )
 
 
+def _in_order(values: Any) -> bool:
+    """Whether the levels of a column have an order of their own: numbers, true and false, dates, or an ordered category."""
+    dtype = values.dtype
+    if isinstance(dtype, pd.CategoricalDtype):
+        return bool(dtype.ordered)
+    return pd.api.types.is_numeric_dtype(dtype) or pd.api.types.is_datetime64_any_dtype(dtype)
+
+
+def _ends_of(values: Any, ordered: bool) -> tuple[Any, Any, list[tuple[str, Any]]]:
+    """The levels that a sentence runs from and to, and the lowest and the highest level when one lies between those two.
+
+    Levels in an order run from the first to the last, so that a fall from
+    25% before to 3% after reads as a fall: "from 25% (0) to 3% (1)". Levels
+    with no order run from the lowest value to the highest.
+    """
+    low, high = values.idxmin(), values.idxmax()
+    if not ordered:
+        return low, high, []
+    first, last = values.index[0], values.index[-1]
+    inside = [(word, level) for word, level in (("lowest", low), ("highest", high)) if level not in (first, last)]
+    return first, last, inside
+
+
 def compare_levels(data: Any, y: str, by: str, *, unit: str | None = None):
     """``y`` for each level of ``by``, and a line on whether the means differ.
 
     The table gives each level's count, mean, standard deviation and the 95%
     interval of its mean, in the order of the levels. The line gives the
-    lowest and the highest mean, and a one-way analysis of variance. With
+    means from the first level to the last when the levels have an order,
+    such as 0 and 1 or dates, and else from the lowest mean to the highest,
+    and a one-way analysis of variance. With
     ``unit``, when ``by`` stays the same within each unit, as the tariff of
     a home does, each unit counts once, with its mean: the days of one home
     are no independent rows.
@@ -684,8 +709,9 @@ def compare_levels(data: Any, y: str, by: str, *, unit: str | None = None):
     )
     table.index.name = by
     k, n = len(sizes), int(sizes.sum())
-    lowest, highest = means.idxmin(), means.idxmax()
-    line = f"Mean {y} from {_number(means[lowest])} ({lowest}) to {_number(means[highest])} ({highest}) over the {_plural(k, 'level')} of {by}"
+    first, last, inside = _ends_of(means, _in_order(part[by]))
+    line = f"Mean {y} from {_number(means[first])} ({first}) to {_number(means[last])} ({last}) over the {_plural(k, 'level')} of {by}"
+    line += "".join(f", {word} {_number(means[level])} ({level})" for word, level in inside)
     # What the means average, as the bars of the same levels say it (design iteration 1.85).
     print(line + (f", one mean per {_noun(unit)}." if counted != "rows" else ", one value per row."))
     if k > 1 and n > k and within > 0:
@@ -724,7 +750,9 @@ def cross_table(data: Any, a: str, b: str, *, unit: str | None = None):
     chi-square on the counts, with Yates' correction for a table of two rows
     and two columns, as scipy.stats.chi2_contingency computes it by default.
     A line says when a cell expects fewer than 5 rows, where the test is
-    rough.
+    rough. Of two levels of ``b``, the first line gives the share of the
+    second from the first level of ``a`` to the last when the levels of ``a``
+    have an order, and else from the lowest share to the highest.
     """
     frame = _pandas(data)
     extra = [unit] if unit and unit not in (a, b) else []
@@ -751,8 +779,9 @@ def cross_table(data: Any, a: str, b: str, *, unit: str | None = None):
         # The share of the second level of b in each level of a: the electric cars of each tariff.
         level = counts.columns[1]
         shares = counts[level] / totals
-        low, high = shares.idxmin(), shares.idxmax()
-        print(f"{b} {level}: from {_share(shares[low])} ({low}) to {_share(shares[high])} ({high}) over the {_plural(len(counts), 'level')} of {a}{once}.")
+        first, last, inside = _ends_of(shares, _in_order(part[a]))
+        span = "".join(f", {word} {_share(shares[at])} ({at})" for word, at in inside)
+        print(f"{b} {level}: from {_share(shares[first])} ({first}) to {_share(shares[last])} ({last}) over the {_plural(len(counts), 'level')} of {a}{span}{once}.")
     else:
         print(f"{a} by {b}: {_plural(int(totals.sum()), counted[:-1])}{once}.")
     if min(counts.shape) < 2:

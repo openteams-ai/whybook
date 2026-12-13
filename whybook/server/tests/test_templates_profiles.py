@@ -506,3 +506,16 @@ def test_who_is_in_the_rows_of_a_range_counts_rows_units_and_levels(capsys):
     assert table.loc[("treatment_arm", "B")].to_dict() == {"here": "100%", "all": "50%", "of": "patients"}
     explore.compare_levels(frame[frame["week"].between(4, 6)], "pain", "treatment_arm", unit="patient_id")
     assert "over the 1 level of treatment_arm, one mean per patient." in capsys.readouterr().out
+
+
+def test_the_share_of_a_flag_runs_from_the_first_level_to_the_last_when_the_levels_have_an_order(capsys):
+    # As in the NICU case of data-to-paper: meconium recovered in 29 of 115 infants before the guideline (PrePost 0) and 3 of 106 after (1).
+    nicu = pd.DataFrame({"PrePost": [0] * 115 + [1] * 106, "MeconiumRecovered": [1] * 29 + [0] * 86 + [1] * 3 + [0] * 103})
+    explore.cross_table(nicu, "PrePost", "MeconiumRecovered")
+    assert capsys.readouterr().out.startswith("MeconiumRecovered 1: from 25% (0) to 3% (1) over the 2 levels of PrePost.\n")
+
+
+def test_the_share_of_a_flag_names_the_highest_level_that_lies_between_the_first_and_the_last(capsys):
+    years = pd.DataFrame({"year": [2019] * 10 + [2020] * 10 + [2021] * 10, "event": [1] * 2 + [0] * 8 + [1] * 7 + [0] * 3 + [1] * 4 + [0] * 6})
+    explore.cross_table(years, "year", "event")
+    assert capsys.readouterr().out.startswith("event 1: from 20% (2019) to 40% (2021) over the 3 levels of year, highest 70% (2020).\n")
