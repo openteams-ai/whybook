@@ -83,6 +83,8 @@ async def test_the_model_reads_the_cells_and_the_rules_findings_and_asks_about_c
     assert sent["outcome"] == "pain" and sent["unit"] == "patient"
     assert sent["already_asked"] == ["Does pain fall with week?"]
     assert "do not repeat them" in prompts[0]["system"]
+    # A survey's design that the analysis leaves out, which no rule finds where the data hold no weight (design iteration 1.171).
+    assert "a survey with a sampling design (weights, strata, clusters)" in " ".join(prompts[0]["system"].split())
     assert events[0]["type"] == "progress"
     result = events[-1]
     assert result["type"] == "result" and result["cost_usd"] == 0.004

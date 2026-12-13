@@ -35,6 +35,8 @@ data, the models, the checks that were not run, and the claims that the outputs 
 question is about one cell, which "cell" names by its label, such as "[5]", and can be answered
 with the notebook's data. Each question has at most 20 words, and names the variables and the
 columns as the code names them.
+Consider whether the data come from a survey with a sampling design (weights, strata, clusters),
+named in the notebook or not, and whether the analysis uses it.
 "cells" lists the code cells in order: their label, title and code, the kinds of their outputs,
 and what the outputs print, when the notebook lets you read it.
 "findings" lists what the view's rules found already: do not repeat them, ask what they miss.
