@@ -379,22 +379,48 @@ export function noteBody(source: string): string {
  * that leaves a bracket open, as a call written over several lines does,
  * closes it after an ellipsis: `corpus = pl.DataFrame(` gives
  * "corpus = pl.DataFrame(…)" (design iteration 1.137). The cut at 100
- * characters counts too.
+ * characters counts too. A comment line of dashes or equal signs frames a
+ * title, as `# ---------- load (as a1)` and `# =====` do: the title is the
+ * words after them, or the next comment line. When no comment before the
+ * first line of code holds words, that line of code is the title, as it is
+ * for a cell without comments.
  */
 export function firstLine(
   source: string,
   language: ILanguage | null = null
 ): string {
-  const line = source
+  const lines = source
     .split('\n')
     .map(text => text.trim())
-    .find(text => text.length > 0);
+    .filter(text => text.length > 0);
+  const line = lines[0];
   if (!line) {
     return '';
   }
   const comment = language?.commentText(line) ?? null;
-  const text = (comment ?? line.replace(/^#+/, '').trim()).slice(0, 100);
-  return language && comment === null ? closeBrackets(text) : text;
+  if (language && comment !== null) {
+    for (const next of lines) {
+      const text = next === line ? comment : language.commentText(next);
+      if (text === null) {
+        return closeBrackets(next.slice(0, 100));
+      }
+      const words = withoutRules(text);
+      if (words) {
+        return words.slice(0, 100);
+      }
+    }
+    return '';
+  }
+  const text = line.replace(/^#+/, '').trim().slice(0, 100);
+  return language ? closeBrackets(text) : text;
+}
+
+/** A comment's text without the runs of dashes, equal signs and the like at its ends: "load (as a1)" of "------ load (as a1)". */
+function withoutRules(text: string): string {
+  return text
+    .replace(/^[-=_*~+#]{2,}\s*/, '')
+    .replace(/\s*[-=_*~+#]{2,}$/, '')
+    .trim();
 }
 
 /** The bracket that closes each opening one. */

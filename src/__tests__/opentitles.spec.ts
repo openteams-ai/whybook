@@ -3,7 +3,10 @@
  * src/model/notebook.ts). A call written over several lines left titles such
  * as "corpus = pl.DataFrame(": a line of code that leaves a bracket open now
  * closes it after an ellipsis. A bracket in a string or a comment does not
- * count, and a comment, a text and an error message stay as they are.
+ * count, and a comment, a text and an error message stay as they are. A
+ * comment line of dashes or equal signs gave titles such as "------ load
+ * (as a1)": the title is now the words after them, the next comment line, or
+ * else the first line of code.
  */
 import './fakes/quiet';
 
@@ -130,5 +133,29 @@ describe('the card of a call written over several lines', () => {
       'corpus = pl.DataFrame(…)',
       'corpus.with_columns(…)'
     ]);
+  });
+});
+
+describe('the title of a cell that starts with a comment line of dashes', () => {
+  it('takes the words after the dashes', () => {
+    expect(
+      firstLine(
+        '# ------------------------------------------------------------------ load (as a1)\nrawA = pd.read_csv(path)',
+        PYTHON
+      )
+    ).toBe('load (as a1)');
+  });
+
+  it('takes the next comment line after a line of equal signs', () => {
+    expect(
+      firstLine(
+        '# ============================================================\n# 1. LIBRARIES AND SETTINGS\n# ============================================================\nimport os',
+        PYTHON
+      )
+    ).toBe('1. LIBRARIES AND SETTINGS');
+  });
+
+  it('takes the line of code that follows a line of dashes', () => {
+    expect(firstLine('# =====\nimport os', PYTHON)).toBe('import os');
   });
 });
