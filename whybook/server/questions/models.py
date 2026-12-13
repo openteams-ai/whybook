@@ -232,6 +232,45 @@ def _count(value: Any) -> int | None:
 
 
 @dataclass(frozen=True)
+class Repeat:
+    """A column of a frame whose values repeat over its rows, as the kernel's listing gives it (design iteration 1.172).
+
+    ``units`` counts its values, and ``lowest``, ``median`` and ``highest``
+    the rows of one value. ``fixed`` names the other columns that stay the
+    same within each value, as the diagnosis of a donor does, and ``over``
+    those that with it name each row once, as the week of a patient does.
+    Counts and labels only, never a value.
+    """
+
+    column: str
+    units: int
+    lowest: int
+    median: float
+    highest: int
+    missing: int = 0
+    fixed: frozenset[str] = frozenset()
+    over: frozenset[str] = frozenset()
+
+    @classmethod
+    def from_json(cls, data: Any) -> Repeat | None:
+        if not isinstance(data, dict) or not isinstance(data.get("column"), str):
+            return None
+        rows = data.get("rows")
+        units = _count(data.get("units"))
+        if units is None or not isinstance(rows, list) or len(rows) != 3:
+            return None
+        lowest, median, highest = rows
+        if _count(lowest) is None or _count(highest) is None or isinstance(median, bool) or not isinstance(median, (int, float)):
+            return None
+
+        def labels(key: str) -> frozenset[str]:
+            found = data.get(key)
+            return frozenset(str(label) for label in found if isinstance(label, str)) if isinstance(found, list) else frozenset()
+
+        return cls(data["column"], units, lowest, float(median), highest, _count(data.get("missing")) or 0, labels("fixed"), labels("over"))
+
+
+@dataclass(frozen=True)
 class IdCode:
     """A date inside IDs, as the kernel's listing gives it: its format, how many codes and IDs hold it, and never an ID or a code (design iteration 1.170).
 
@@ -332,6 +371,8 @@ class Context:
     stats: dict[str, dict[str, ColumnStats]] = field(default_factory=dict)
     # The dates inside IDs, by variable: a frame's index and its columns, or the items of a sequence.
     ids: dict[str, IdCodes] = field(default_factory=dict)
+    # The columns whose values repeat over the rows, by frame and label (design iteration 1.172).
+    repeats: dict[str, dict[str, Repeat]] = field(default_factory=dict)
 
     def levels(self, frame: str, column: str) -> int | None:
         """How many values a column of ``frame`` holds, as the listing counts them; None where the view sent no count."""
@@ -393,6 +434,7 @@ class Context:
         columns = {}
         rows = {}
         stats = {}
+        repeats: dict[str, dict[str, Repeat]] = {}
         for name, frame in frames.items():
             # The templates write a frame by its name as it is, and a frame that a notebook keeps can have any text for its name.
             if templates and not codegen.is_name(name):
@@ -408,6 +450,12 @@ class Context:
             counted = frame.get("stats") if "columns" in frame else None
             if isinstance(counted, dict):
                 stats[str(name)] = {str(label): ColumnStats.from_json(entry) for label, entry in counted.items() if str(label) in columns[str(name)]}
+            listed_repeats = frame.get("repeats") if "columns" in frame else None
+            if isinstance(listed_repeats, list):
+                found_repeats = [Repeat.from_json(entry) for entry in listed_repeats]
+                kept_repeats = {item.column: item for item in found_repeats if item is not None and item.column in columns[str(name)]}
+                if kept_repeats:
+                    repeats[str(name)] = kept_repeats
         # The keys of the columns of each label, None for a key that is the label.
         found: dict[str, set[str | None]] = {}
         for labels in columns.values():
@@ -445,6 +493,7 @@ class Context:
             language=language,
             stats=stats,
             ids=ids,
+            repeats=repeats,
         )
 
 

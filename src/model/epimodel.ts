@@ -2858,7 +2858,10 @@ export class EpiModel implements IDisposable {
             variable.columns.map(column => [column.label, column.tag])
           ),
           ...(keys.length ? { keys: Object.fromEntries(keys) } : {}),
-          ...(stats ? { stats } : {})
+          ...(stats ? { stats } : {}),
+          // The columns whose values repeat over the rows, which the rule of
+          // repeated units reads: counts and labels only.
+          ...(variable.repeats?.length ? { repeats: variable.repeats } : {})
         };
       }
     }

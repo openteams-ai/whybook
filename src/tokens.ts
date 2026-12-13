@@ -71,6 +71,23 @@ export interface IIdCode {
   group_ids?: number;
 }
 
+/**
+ * A column of a frame whose values repeat over its rows, as the kernel lists
+ * it (design iteration 1.172): a donor over its mice, a patient over the
+ * weeks of a long table. `units` counts its values and `rows` gives the
+ * fewest, the median and the most rows of one value; `fixed` names the
+ * other columns that stay the same within each value, and `over` those that
+ * with it name each row once. Counts and labels only, never a value.
+ */
+export interface IRepeat {
+  column: string;
+  units: number;
+  rows: [number, number, number];
+  missing: number;
+  fixed: string[];
+  over: string[];
+}
+
 /** A column's key that is not a string: a number, a flag, or the parts of a tuple. */
 export type ColumnKey = number | boolean | (string | number | boolean)[];
 
@@ -120,6 +137,8 @@ export interface IVariable {
   unchanged?: boolean;
   /** A date inside the IDs of a frame's index, or of a sequence's items. */
   id_code?: IIdCode;
+  /** The columns of a frame whose values repeat over its rows. */
+  repeats?: IRepeat[];
   error?: string;
   /** From the last run, as the notebook kept it: not in the kernel now. */
   stale?: boolean;

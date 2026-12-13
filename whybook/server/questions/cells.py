@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .. import codegen, privacy
-from . import batches, id_codes, reshape, sample_order, survey, values
+from . import batches, id_codes, reshape, sample_order, survey, units, values
 from .marks import as_code, as_data, plain
 from .models import Candidate, Context, InvalidRequest, Placement
 from .rankers import score_candidate
@@ -1383,6 +1383,21 @@ def next_steps(cells: list[CellInfo], context: Context, groups: dict[str, list[d
                 prior=0.8,
                 reasons=[asked.reason],
                 placement=Placement("new", asked.cell, f"new cell after {asked.label}", "Next to the cell that leaves the weights out"),
+                code=asked.code,
+            )
+        )
+    # Rows that repeat the same unit, which a test or a model reads as independent rows (design iteration 1.172).
+    for asked in units.questions(cells, context):
+        steps.append(
+            Candidate(
+                id=question_id(asked.text, asked.frame, asked.unit),
+                text=asked.text,
+                type="quality",
+                origin="template",
+                variables=(),
+                prior=0.8,
+                reasons=[asked.reason],
+                placement=Placement("new", asked.cell, f"new cell after {asked.label}", "Next to the cell that reads the rows"),
                 code=asked.code,
             )
         )

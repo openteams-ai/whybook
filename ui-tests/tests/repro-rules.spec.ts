@@ -1,8 +1,8 @@
 /**
  * The batch rule, the order rule, the order of the chips, the rule of a date
- * code inside sample IDs and the survey rule (design iterations 1.163 to
- * 1.165, 1.170 and 1.171), from published analyses that the owner opened in
- * Whybook with no model.
+ * code inside sample IDs, the survey rule and the rule of repeated units
+ * (design iterations 1.163 to 1.165 and 1.170 to 1.172), from published
+ * analyses that the owner opened in Whybook with no model.
  *
  * - A column named as a batch, such as the lane of a sequencer, beside the
  *   species that a cell compares asks "Is lane confounded with species?",
@@ -18,6 +18,9 @@
  *   the answer names the groups that share no code.
  * - A model fitted without the weights of a survey asks whether the weights
  *   change it, and the answer names the term whose p-value crosses 0.05.
+ * - Mice of 8 donors, each donor with one diagnosis, modelled row by row,
+ *   ask whether the rows repeat the same donor (design iteration 1.172),
+ *   and the answer fits the model again on the means of each donor.
  *
  * No model is called: the server has no model connected, and the fixture
  * aborts each request to a model's route.
@@ -59,6 +62,12 @@ const ID_LISTS = [
 const SURVEY = [
   'import numpy as np\nimport pandas as pd\n\nrng = np.random.default_rng(1)\ngroup = rng.choice(["a", "b"], size=1000, p=[0.3, 0.7])\nx = rng.normal(size=1000)\nslope = np.where(group == "a", 0.0, 0.4)\ndf = pd.DataFrame({"y": (rng.random(1000) < 1 / (1 + np.exp(-(slope * x - 1)))).astype(int), "x": x, "group": group})\ndf["_LLCPWT"] = np.where(group == "a", 2000.0, 200.0) * rng.uniform(0.5, 2.0, 1000)\ndf["_STSTR"] = rng.integers(1, 21, 1000)\ndf["_PSU"] = df["_STSTR"] * 100 + rng.integers(1, 6, 1000)\ndf.shape',
   'import statsmodels.formula.api as smf\n\nmodel = smf.logit("y ~ x", data=df).fit(disp=0)\nmodel.params'
+];
+
+/** 96 mice of 8 donors, 12 each, and a model of marbles buried that counts each mouse: each donor has one diagnosis. */
+const DONORS = [
+  'import numpy as np\nimport pandas as pd\nimport statsmodels.formula.api as smf\n\nrng = np.random.default_rng(14)\ndonors = pd.DataFrame({"Donor": [f"D{i}" for i in range(1, 9)], "ASD_diagnosis": ["ASD"] * 5 + ["NT"] * 3})\nmice = donors.loc[donors.index.repeat(12)].reset_index(drop=True)\nlevel = {donor: rng.normal(0, 1.5) for donor in donors["Donor"]}\nmice["MB_buried"] = 8 + mice["Donor"].map(level) + rng.normal(0, 2, len(mice))\nmice.shape',
+  'marbles = smf.ols("MB_buried ~ ASD_diagnosis", data=mice).fit()\nmarbles.params'
 ];
 
 /** Write a notebook with these code cells. */
@@ -350,5 +359,40 @@ test('answers whether a model changes with the survey weights with the term whos
   await expect(card).toContainText(
     'x: 0.2857 (p < 0.001) as fitted, and 0.003014 (SE 0.1147, p = 0.98) with the design.',
     { timeout: 60000 }
+  );
+});
+
+test('offers in Worth asking next whether the rows of mice repeat the same donor', async ({
+  page,
+  tmpPath
+}) => {
+  const file = `${tmpPath}/donors.ipynb`;
+  await newNotebook(page, file, DONORS);
+  await openAndRun(page, file);
+  const step = nextSteps(page).filter({
+    hasText: 'Do the rows of mice repeat the same Donor?'
+  });
+  await expect(step).toBeVisible({ timeout: 60000 });
+  await expect(step.locator('.jp-Epi-next-why')).toContainText(
+    '8 Donors hold the 96 rows of mice, each with one ASD_diagnosis, and [2] fits a model row by row'
+  );
+});
+
+test('answers whether the rows of mice repeat the same donor with the model on the means of each donor', async ({
+  page,
+  tmpPath
+}) => {
+  const file = `${tmpPath}/donors.ipynb`;
+  await newNotebook(page, file, DONORS);
+  await openAndRun(page, file);
+  const card = await askNext(
+    page,
+    'Do the rows of mice repeat the same Donor?'
+  );
+  await expect(card).toContainText('Each Donor has one ASD_diagnosis.', {
+    timeout: 60000
+  });
+  await expect(card).toContainText(
+    'ASD_diagnosis[T.NT]: 1.998 (p < 0.001) on the rows, and 1.998 (p = 0.16) on the means.'
   );
 });

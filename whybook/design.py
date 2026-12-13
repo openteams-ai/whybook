@@ -1,15 +1,17 @@
-"""Checks of how a study's samples were made: a batch that holds one group only, a main variation that follows the order of the samples, a date inside the sample IDs, and survey weights.
+"""Checks of how a study's samples were made: a batch that holds one group only, a main variation that follows the order of the samples, a date inside the sample IDs, survey weights, and rows that repeat a unit.
 
 Rules of "Worth asking next" answer with these helpers, with no model
-(design iterations 1.163, 1.164, 1.170 and 1.171). A column named as a
-batch, such as the lane of a sequencer, beside a column that the analysis
+(design iterations 1.163, 1.164, 1.170, 1.171 and 1.172). A column named as
+a batch, such as the lane of a sequencer, beside a column that the analysis
 compares asks whether the batch is confounded with it. A table of samples
 with many measures asks whether its main variation follows the order of the
 samples. A date inside the sample IDs, such as 180513 of TSH-PL180513004,
 asks whether it is confounded with the groups. A model fitted without the
-weights of a survey asks whether the weights change it. Each helper prints
-its result in a few short lines and returns a pandas DataFrame, as the
-helpers of explore.py do.
+weights of a survey asks whether the weights change it. Rows that repeat the
+same unit, such as the mice of one donor, ask how alike they are and what a
+comparison of the means of each unit gives. Each helper prints its result in
+a few short lines and returns a pandas DataFrame, as the helpers of
+explore.py do.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .explore import WholeTextFrame, _f_sf, _level_text, _noun, _number, _observed, _p, _plural, _share
+from .explore import WholeTextFrame, _f_sf, _icc_numbers, _level_text, _noun, _number, _observed, _p, _plural, _share
 from .plots import _pandas, scatter
 
 # Two groups whose shares in every level of the batch lie within this
@@ -673,3 +675,340 @@ def weighted(
         if len(changed) > NAMED_TERMS:
             print(f"And {len(changed) - NAMED_TERMS} more, in the table.")
     return table
+
+
+# Rows that repeat the same unit, such as the mice of one donor or the weeks
+# of one patient (design iteration 1.172).
+# A column of times, by its name: the weeks or the rounds of a long table.
+_TIMES = re.compile(
+    r"^(?:(?:study|trial|visit|follow_?up)_)?"
+    r"(?:week|day|month|year|hour|minute|visit|wave|timepoint|time_point|period|quarter|session|time|t|round|cycle|date)"
+    r"(?:_(?:num|number|no|nr|index|idx))?$"
+)
+# The view shows a printed text of up to this many lines in full (SHORT_TEXT_LINES in src/model/logs.ts), and the refit names up to UNIT_TERMS terms.
+SHOWN_LINES = 10
+UNIT_TERMS = 3
+# The tests that compare the groups, by the name that ``test`` takes.
+_TESTS = {
+    "t": "Student's t test",
+    "welch": "Welch's t test",
+    "anova": "a one-way analysis of variance",
+    "mannwhitneyu": "the Mann-Whitney U test",
+    "kruskal": "the Kruskal-Wallis test",
+}
+
+
+def _many(noun: str) -> str:
+    """The plural of a noun that a column names: Donors, IDs, fetuses, mice."""
+    if noun.lower().endswith("mouse"):
+        return noun[:-5] + ("Mice" if noun[-5] == "M" else "mice")
+    if noun.lower().endswith(("s", "x", "z", "ch", "sh")):
+        return noun + "es"
+    return noun + "s"
+
+
+def _a(noun: str) -> str:
+    """The noun with its article: "a Donor", "an ID", "an SNP"."""
+    sounds = noun[:1] in "AEIOaeio" or (noun.isupper() and len(noun) <= 4 and noun[:1] in "AEFHILMNORSX")
+    return f"{'an' if sounds else 'a'} {noun}"
+
+
+def _compare(values: list[np.ndarray], test: str) -> float:
+    """The p-value of a test of the groups' values: a t test, a one-way analysis of variance, or a test of ranks from scipy."""
+    if test in ("mannwhitneyu", "kruskal"):
+        from scipy import stats
+
+        return float(stats.mannwhitneyu(*values).pvalue if test == "mannwhitneyu" else stats.kruskal(*values).pvalue)
+    if test in ("t", "welch"):
+        a, b = values
+        va, vb = a.var(ddof=1) / len(a), b.var(ddof=1) / len(b)
+        if test == "welch":
+            se2 = va + vb
+            df = se2**2 / (va**2 / (len(a) - 1) + vb**2 / (len(b) - 1))
+        else:
+            df = len(a) + len(b) - 2
+            pooled = ((len(a) - 1) * a.var(ddof=1) + (len(b) - 1) * b.var(ddof=1)) / df
+            se2 = pooled * (1 / len(a) + 1 / len(b))
+        t2 = (a.mean() - b.mean()) ** 2 / se2 if se2 > 0 else math.inf
+        return 0.0 if math.isinf(t2) else _f_sf(t2, 1, df)
+    joined = np.concatenate(values)
+    groups = np.repeat(np.arange(len(values)), [len(group) for group in values])
+    sizes = np.array([len(group) for group in values])
+    means = np.array([group.mean() for group in values])
+    k, n = len(values), len(joined)
+    between = float((sizes * (means - joined.mean()) ** 2).sum()) / (k - 1)
+    within = float(((joined - means[groups]) ** 2).sum()) / (n - k)
+    return 0.0 if within == 0 else _f_sf(between / within, k - 1, n - k)
+
+
+def _long_over(frame: pd.DataFrame, unit: str, skip: set[str]) -> str | None:
+    """A column of times that with the unit names each row once, as the week of a patient does; None without one."""
+    for column in frame.columns:
+        if column in skip or column == unit:
+            continue
+        values = frame[column]
+        if not (pd.api.types.is_datetime64_any_dtype(values) or _TIMES.match(str(column).lower())):
+            continue
+        both = frame[[unit, column]].dropna()
+        if values.nunique() >= 2 and len(both) and not both.duplicated().any():
+            return str(column)
+    return None
+
+
+def _term_columns(term: str) -> list[str | None]:
+    """The columns that a term of a formula reads, None for a factor that transforms its column: ["arm", "sex"] for "arm:C(sex)"."""
+    from .explore import _factor_column, _top_level
+
+    factors = [part for piece in _top_level(term, "*") for part in _top_level(piece, ":")]
+    return [_factor_column(factor) for factor in factors]
+
+
+def _fixed_terms(model: Any, frame: pd.DataFrame, unit: str, noun: str) -> str | None:
+    """The line that names the columns of a model's terms that stay the same within each unit: "Each Donor has one ASD_diagnosis."."""
+    from .explore import _top_level
+
+    formula = getattr(model.model, "formula", None)
+    if not isinstance(formula, str) or "~" not in formula:
+        return None
+    rows = _rows_of(model, frame)
+    columns = [
+        column
+        for term in _top_level(formula.split("~", 1)[1], "+")
+        for column in _term_columns(term.strip())
+        if column is not None and column in rows.columns and column != unit
+    ]
+    columns = list(dict.fromkeys(columns))
+    fixed = [column for column in columns if bool((rows.groupby(unit, observed=True)[column].nunique() <= 1).all())]
+    if not fixed:
+        return None
+    if len(fixed) <= 3:
+        return f"Each {noun} has one {_listed(fixed)}."
+    share = f"All {len(columns)}" if len(fixed) == len(columns) else f"{len(fixed)} of the {len(columns)}"
+    return f"{share} columns of the model's terms stay the same within each {noun}, such as {_listed(fixed[:3])}."
+
+
+def _refit_on_means(model: Any, frame: pd.DataFrame, unit: str, noun: str, nouns: str) -> tuple[list[str], list[str], Any, int]:
+    """The model refitted on one row per unit, the means of its numbers: the lines on the fit, the lines of its terms, a table of the terms of both fits, None when no refit can run, and how many terms cross p = 0.05 or change sign."""
+    from .explore import _top_level
+
+    formula = getattr(model.model, "formula", None)
+    if not isinstance(formula, str) or "~" not in formula:
+        return ["The refit on the means needs a model fitted from a formula."], [], None, 0
+    rows = _rows_of(model, frame)
+    outcome, right = (part.strip() for part in formula.split("~", 1))
+    kept, left_out, used = [], [], set()
+    for term in (part.strip() for part in _top_level(right, "+")):
+        columns = _term_columns(term)
+        varying = [
+            column
+            for column in columns
+            if column is not None
+            and column in rows.columns
+            and not pd.api.types.is_numeric_dtype(rows[column].dtype)
+            and bool((rows.groupby(unit, observed=True)[column].nunique() > 1).any())
+        ]
+        if None in columns or varying:
+            left_out.append(term)
+        else:
+            kept.append(term)
+            used.update(columns)
+    outcome_column = _term_columns(outcome)[0]
+    if outcome_column is None or not kept:
+        return [f"The model's terms vary within the {nouns}: no model of the {noun} means can hold them."], [], None, 0
+    columns = [column for column in dict.fromkeys([outcome_column, *used]) if column in rows.columns]
+    grouped = rows.groupby(unit, observed=True)
+    numbers = [column for column in columns if pd.api.types.is_numeric_dtype(rows[column].dtype) and not pd.api.types.is_bool_dtype(rows[column].dtype)]
+    means = grouped[numbers].mean() if numbers else pd.DataFrame(index=grouped.size().index)
+    others = [column for column in columns if column not in numbers]
+    if others:
+        means = means.join(grouped[others].first())
+    from statsmodels.genmod.generalized_linear_model import GLM
+
+    arguments = {"family": model.model.family} if isinstance(model.model, GLM) else {}
+    refit = type(model.model).from_formula(f"{outcome} ~ {' + '.join(kept)}", data=means.reset_index(), **arguments)
+    if len(means) <= len(refit.exog_names):
+        return [f"The {len(means):,} {noun} means are too few for the {len(refit.exog_names)} terms of the model."], [], None, 0
+    try:
+        fitted = refit.fit(disp=0)
+    except TypeError:
+        fitted = refit.fit()
+    said = []
+    if left_out:
+        verb = "varies" if len(left_out) == 1 else "vary"
+        said.append(f"{_listed(left_out)} {verb} within the {nouns}, and the model of their means leaves {'it' if len(left_out) == 1 else 'them'} out.")
+    terms = [term for term in fitted.params.index if term in model.params.index]
+    table = WholeTextFrame(
+        {
+            "estimate": [float(model.params[term]) for term in terms],
+            "p": [float(model.pvalues[term]) for term in terms],
+            f"estimate on the {noun} means": [float(fitted.params[term]) for term in terms],
+            f"p on the {noun} means": [float(fitted.pvalues[term]) for term in terms],
+        },
+        index=pd.Index(terms, name="term"),
+    )
+    named = [term for term in terms if term not in ("Intercept", "const")]
+    changed = [
+        term
+        for term in named
+        if (table.loc[term, "p"] < ALPHA) != (table.loc[term, f"p on the {noun} means"] < ALPHA)
+        or np.sign(table.loc[term, "estimate"]) != np.sign(table.loc[term, f"estimate on the {noun} means"])
+    ]
+    where = f"on the {len(means):,} {noun} means"
+    if not changed:
+        said.append(f"No term crosses p = {ALPHA} or changes sign {where}.")
+    else:
+        verbs = ("crosses", "changes") if len(changed) == 1 else ("cross", "change")
+        said.append(f"{len(changed)} of {_plural(len(named), 'term')} {verbs[0]} p = {ALPHA} or {verbs[1]} sign {where}:")
+    # The terms that change first, then the others by their p-value on the rows.
+    shown = changed + sorted((term for term in named if term not in changed), key=lambda term: table.loc[term, "p"])
+    lines = [
+        f"{term}: {_number(table.loc[term, 'estimate'])} (p {_p(table.loc[term, 'p'])}) on the rows,"
+        f" and {_number(table.loc[term, f'estimate on the {noun} means'])} (p {_p(table.loc[term, f'p on the {noun} means'])}) on the means."
+        for term in shown
+    ]
+    return said, lines, table, len(changed)
+
+
+def unit_repeats(data: Any, unit: str, outcome: str | None = None, by: str | None = None, *, model: Any = None, test: str | None = None):
+    """How the rows of a frame repeat the same unit, such as the mice of one donor, and what that does to a comparison of the rows.
+
+    The lines give how many units and rows there are, and the rows of one
+    unit (the fewest, the median and the most); how alike the rows of one
+    unit are for ``outcome``, as the intraclass correlation ICC(1), within
+    each level of ``by`` when it is given; and the number of independent rows
+    that the rows count as, ``n / (1 + (m - 1) ICC)``, where m is the mean
+    count of rows of a unit weighted by those counts (Kish's design effect).
+    A column of times that with the unit names each row once, such as a
+    week, makes the rows a long table of measures over time, and a line
+    says so.
+
+    ``by`` names the groups that an analysis compares: the line gives the
+    comparison on the rows and on the means of each unit, one row per unit
+    and level of ``by``, with ``test``: "t" for Student's t test, "welch",
+    "anova", "mannwhitneyu" or "kruskal". Without ``test``, Welch's t test
+    compares two groups and a one-way analysis of variance more. ``data`` can
+    also be a mapping of frames, one per group: ``{"meconium": meconium,
+    "controls": controls}``. With ``model``, a model of statsmodels fitted
+    from a formula on ``data``, the model is fitted again on the means of
+    each unit, and the lines name the terms whose p-value crosses 0.05 or
+    whose sign changes, those first. A term of text that varies within the
+    units stays out of that refit. The lines are at most SHOWN_LINES, as
+    many as Whybook shows of a printed text in full.
+    """
+    names = None
+    if isinstance(data, Mapping):
+        if by is not None:
+            raise ValueError("a mapping of frames names its groups by its keys: give no by")
+        names = [str(label) for label in data]
+        by = "group" if all("group" not in _pandas(part).columns for part in data.values()) else "__group__"
+        frame = pd.concat([_pandas(part).assign(**{by: str(label)}) for label, part in data.items()], ignore_index=True)
+    else:
+        frame = _pandas(data)
+    if outcome is None and model is not None:
+        outcome = str(model.model.endog_names)
+    if outcome is None:
+        raise ValueError("give the outcome, or a model whose outcome it is")
+    noun = _noun(unit)
+    nouns = _many(noun)
+    needed = [column for column in dict.fromkeys([unit, outcome, *([by] if by else [])])]
+    without = int(frame[unit].isna().sum())
+    part = frame[needed].dropna()
+    sizes = part.groupby(unit, observed=True).size()
+    sizes = sizes[sizes > 0]
+    k, n = len(sizes), int(sizes.sum())
+    if k < 2 or sizes.max() < 2:
+        print(f"{_plural(n, 'row')} of {_plural(k, noun)}: no {noun} has two rows, so no row repeats one.")
+        return WholeTextFrame({"rows": []})
+    said = []
+    if sizes.min() == sizes.max():
+        said.append(f"{n:,} rows of {k:,} {nouns}, {sizes.min():,} each.")
+    else:
+        said.append(f"{n:,} rows of {k:,} {nouns}: {sizes.min():,} to {sizes.max():,} rows each, median {_number(sizes.median())}.")
+    if without:
+        said.append(f"{_plural(without, 'row')} have no {unit}, and the lines leave them out.")
+    over = _long_over(frame, unit, {outcome, *([by] if by else [])})
+    if over:
+        said.append(f"Each {noun} has one row per {over}: a long table of measures over {over}.")
+    fixed = _fixed_terms(model, frame, unit, noun) if model is not None else None
+    if fixed:
+        said.append(fixed)
+    if by is not None:
+        held = part.groupby(unit, observed=True)[by].nunique()
+        what = "group" if names else by
+        if bool((held <= 1).all()):
+            counts = part.drop_duplicates(subset=[unit]).groupby(by, observed=True).size()
+            if len(counts) <= 4:
+                pieces = [f"{_level_text(level)} holds {_plural(int(count), noun) if index == 0 else f'{int(count):,}'}" for index, (level, count) in enumerate(counts.items())]
+                said.append(f"Each {noun} has one {what}: {_listed(pieces)}.")
+            else:
+                said.append(f"Each {noun} has one {what}: the {len(counts)} levels of {what} hold {counts.min():,} to {counts.max():,} {nouns} each.")
+        else:
+            mixed = int((held > 1).sum())
+            said.append(f"{mixed:,} of the {k:,} {nouns} have rows in more than one {'group' if names else f'level of {by}'}.")
+    values = part[outcome].astype(float)
+    what = f"the variance of {outcome}"
+    if model is not None:
+        # What the model leaves: the terms that it fits are no likeness of a unit's rows.
+        left = model.resid if hasattr(model, "resid") else model.resid_response
+        residuals = pd.Series(np.asarray(left, dtype=float), index=_rows_of(model, frame).index)
+        values = residuals.reindex(part.index).dropna()
+        part = part.loc[values.index]
+        what = "the variance that the model leaves"
+    elif by is not None:
+        # Within the groups: the difference between them is the comparison itself, not a likeness of a unit's rows.
+        values = values - values.groupby(part[by], observed=True).transform("mean")
+    if bool((part.groupby(unit, observed=True)[outcome].nunique() <= 1).all()):
+        estimate = 1.0
+        said.append(f"{outcome} is the same in every row of {_a(noun)}: all of its variance lies between the {nouns}.")
+    else:
+        found = _icc_numbers(values, part[unit])
+        estimate, low, high = (found[0], found[1], found[2]) if found else (0.0, 0.0, 0.0)
+        within = f"Within each {'group' if names else f'level of {by}'}, " if by is not None and model is None else ""
+        share = f"{_share(max(estimate, 0.0))} of {what}"
+        said.append(f"{within}{share if within else share[0].upper() + share[1:]} lies between the {nouns} (ICC {estimate:.2f}, 95% CI {low:.2f} to {high:.2f}).")
+    weighted_size = float((sizes**2).sum()) / n
+    effect = 1 + (weighted_size - 1) * min(max(estimate, 0.0), 1.0)
+    said.append(f"So the {n:,} rows count as about {round(n / effect):,} independent rows (design effect {effect:.1f}).")
+    if model is not None:
+        refit_said, term_lines, table, crossed = _refit_on_means(model, frame, unit, noun, nouns)
+        said += refit_said
+        if table is not None:
+            # As many terms as the view shows in full, and a line for the others that cross or change sign: the table holds them.
+            room = max(1, min(UNIT_TERMS, SHOWN_LINES - len(said) - 1))
+            said += term_lines[:room]
+            if crossed > room:
+                said.append(f"And {crossed - room} more, in the table.")
+            print("\n".join(said))
+            return table
+    print("\n".join(said))
+    if by is None:
+        return WholeTextFrame(
+            {
+                nouns: [k],
+                "rows": [n],
+                "rows of one": [f"{sizes.min():,} to {sizes.max():,}, median {_number(sizes.median())}"],
+                "ICC": [round(estimate, 3)],
+                "design effect": [round(effect, 2)],
+                "independent rows": [round(n / effect)],
+            },
+            index=pd.Index([outcome]),
+        )
+    levels = list(pd.unique(part[by])) if names is None else [name for name in names if name in set(part[by])]
+    if test is None:
+        test = "welch" if len(levels) == 2 else "anova"
+    if test not in _TESTS:
+        raise ValueError(f"test must be one of {', '.join(_TESTS)}")
+    if test in ("t", "welch", "mannwhitneyu") and len(levels) != 2:
+        test = "anova" if test != "mannwhitneyu" else "kruskal"
+    means = part.groupby([unit, by], observed=True)[outcome].mean().reset_index()
+    rows_p = _compare([part.loc[part[by] == level, outcome].to_numpy(dtype=float) for level in levels], test)
+    means_p = _compare([means.loc[means[by] == level, outcome].to_numpy(dtype=float) for level in levels], test)
+    compared = _listed([str(level) for level in levels]) if names else by
+    print(f"{compared} on the {n:,} rows, {_TESTS[test]}: p {_p(rows_p)}.")
+    nested = len(means) == k
+    on = f"the {len(means):,} {noun} means" if nested else f"the {len(means):,} means of each {noun} in each {'group' if names else f'level of {by}'}"
+    print(f"The same test on {on}: p {_p(means_p)}.")
+    return WholeTextFrame(
+        {"n": [n, len(means)], "test": [_TESTS[test], _TESTS[test]], "p": [_p(rows_p).removeprefix("= "), _p(means_p).removeprefix("= ")]},
+        index=pd.Index(["the rows", f"the {noun} means"], name=outcome),
+    )

@@ -594,6 +594,26 @@ def _variance_parts(values: Any, groups: Any) -> tuple[Any, Any, float, float]:
     return sizes, means, between, within
 
 
+def _icc_numbers(values: Any, groups: Any) -> tuple[float, float, float, float, float, int, int] | None:
+    """The ICC(1) of ``values`` within ``groups``, its 95% interval, the F test of equal means and its p-value, and the counts of groups and rows; None for fewer than two groups, or no group of two rows."""
+    sizes, _, between, within = _variance_parts(values, groups)
+    k, n = len(sizes), int(sizes.sum())
+    if k < 2 or n <= k:
+        return None
+    n0 = (n - float((sizes**2).sum()) / n) / (k - 1)
+    if within == 0:
+        # The rows of each group are alike: all the variance lies between them.
+        return 1.0, 1.0, 1.0, math.inf, 0.0, k, n
+    f = between / within
+    estimate = (between - within) / (between + (n0 - 1) * within)
+    p = _f_sf(f, k - 1, n - k)
+    f_low = f / _f_ppf(0.975, k - 1, n - k)
+    f_high = f * _f_ppf(0.975, n - k, k - 1)
+    low = (f_low - 1) / (f_low + n0 - 1)
+    high = (f_high - 1) / (f_high + n0 - 1)
+    return estimate, low, high, f, p, k, n
+
+
 def icc(data: Any, y: str, group: str):
     """How much of the variance of ``y`` lies between the groups: the intraclass correlation ICC(1), with the result in words.
 
@@ -606,24 +626,11 @@ def icc(data: Any, y: str, group: str):
     """
     frame = _pandas(data)[[y, group]].dropna()
     noun = _noun(group)
-    values = frame[y].astype(float)
-    sizes, _, between, within = _variance_parts(values, frame[group])
-    k, n = len(sizes), int(sizes.sum())
-    if k < 2 or n <= k:
+    found = _icc_numbers(frame[y].astype(float), frame[group])
+    if found is None:
         print(f"A share between {noun}s needs two {noun}s or more, and a {noun} with two rows or more.")
         return WholeTextFrame({"ICC": []})
-    n0 = (n - float((sizes**2).sum()) / n) / (k - 1)
-    if within == 0:
-        # The rows of each group are alike: all the variance lies between them.
-        estimate, f, p, low, high = 1.0, math.inf, 0.0, 1.0, 1.0
-    else:
-        f = between / within
-        estimate = (between - within) / (between + (n0 - 1) * within)
-        p = _f_sf(f, k - 1, n - k)
-        f_low = f / _f_ppf(0.975, k - 1, n - k)
-        f_high = f * _f_ppf(0.975, n - k, k - 1)
-        low = (f_low - 1) / (f_low + n0 - 1)
-        high = (f_high - 1) / (f_high + n0 - 1)
+    estimate, low, high, f, p, k, n = found
     # Two short lines: a card shows printed text as it is, without wrapping it.
     print(f"{_share(max(estimate, 0.0))} of the variance of {y} lies between the {_plural(k, noun)}")
     print(f"(ICC {estimate:.2f}, 95% CI {low:.2f} to {high:.2f}), the rest within them.")

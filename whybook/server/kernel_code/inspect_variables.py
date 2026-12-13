@@ -137,6 +137,116 @@ def _whybook_inspect_variables(args):
     # no date: 100,000 IDs without one then add about 20 ms in place of 200.
     id_sample = 1_000
 
+    # Columns whose values repeat over the rows, as a donor repeats over its
+    # mice and a patient over the weeks of a long table (design iteration
+    # 1.172): how many rows each value holds, the other columns that stay the
+    # same within each value, and those that with it name each row once. The
+    # listing gives counts and column labels, and never a value. A column
+    # counts when its name says that it names a unit, as MouseID and
+    # id.exposure do and household_size does not, or when it holds
+    # categories; the server's rule (questions/units.py) holds the same words.
+    unit_words = {
+        "subject", "subj", "patient", "participant", "person", "individual", "respondent", "donor", "mouse",
+        "animal", "rat", "fetus", "foetus", "embryo", "infant", "child", "baby", "worker", "employee",
+        "student", "pupil", "user", "customer", "client", "household", "family", "litter", "dam", "cage",
+        "sample", "specimen",
+    }
+    unit_labels_words = {"key", "code", "name", "label"}
+    unit_parts = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
+    # The most columns that the listing reads as units in a frame, the most
+    # labels it gives for each, and the largest frame that it reads them in.
+    unit_most = 4
+    unit_labels = 50
+    unit_rows = 200_000
+    unit_cells = 2_000_000
+
+    def unit_named(label):
+        """Whether a column's name says that it names a unit: MouseID, fetus, id.exposure, Sample Name; not household_size."""
+        found = [part.lower() for part in unit_parts.findall(str(label)) if not part.isdigit()]
+        if "id" in found or "ids" in found:
+            return True
+        return bool(found) and all(part in unit_words or part in unit_labels_words for part in found) and any(part in unit_words for part in found)
+
+    def frame_units(native, labels, columns, rows):
+        """The columns of a pandas frame whose values repeat over its rows, with how the other columns go with them; [] for none."""
+        np = installed("numpy")
+        pd = installed("pandas")
+        named, others = [], []
+        for at, column in enumerate(columns):
+            unique = column.get("unique")
+            present = rows - column.get("missing", 0)
+            # A value on two rows or more: at most nine values for every ten rows.
+            if unique is None or unique < 3 or 10 * unique > 9 * present:
+                continue
+            tag = column.get("tag")
+            if unit_named(labels[at]) and tag in ("id", "cat", "ord", "text", "int", "num"):
+                named.append(at)
+            elif tag in ("cat", "ord", "text"):
+                others.append(at)
+        # Of the columns of categories, those of more values first: a unit has more values than the groups it sits in.
+        others.sort(key=lambda at: -columns[at]["unique"])
+        codes = {}
+
+        def codes_of(at):
+            if at not in codes:
+                try:
+                    codes[at] = pd.factorize(native.iloc[:, at], use_na_sentinel=True)[0]
+                except TypeError:  # unhashable values, such as lists
+                    codes[at] = None
+            return codes[at]
+
+        found = []
+        for at in (named + others)[:unit_most]:
+            if columns[at].get("tag") == "num":
+                values = native.iloc[:, at].dropna()
+                # A number names units only when it is whole: MouseID reads as 1.0 in a column with a missing value.
+                if not bool((values % 1 == 0).all()):
+                    continue
+            unit = codes_of(at)
+            if unit is None:
+                continue
+            present = unit >= 0
+            held = unit[present]
+            sizes = np.bincount(held)
+            sizes = sizes[sizes > 0]
+            if len(sizes) < 3 or sizes.max() < 2:
+                continue
+            order = np.argsort(held, kind="stable")
+            same = held[order][1:] == held[order][:-1]
+            fixed, over = [], []
+            for other, column in enumerate(columns):
+                unique = column.get("unique")
+                if other == at or unique is None or unique < 2:
+                    continue
+                if unique <= len(sizes) and len(fixed) < unit_labels:
+                    values = codes_of(other)
+                    if values is not None:
+                        ordered = values[present][order]
+                        if not np.any((ordered[1:] != ordered[:-1]) & same):
+                            fixed.append(str(labels[other]))
+                            continue
+                # A column of levels that repeat too, and with the unit name each row once: the weeks of a patient.
+                if column.get("tag") != "num" and unique >= sizes.max() and 2 * unique <= rows and len(over) < unit_labels:
+                    values = codes_of(other)
+                    if values is not None:
+                        pairs = held.astype(np.int64) * (int(values.max()) + 2) + values[present] + 1
+                        if np.unique(pairs).size == pairs.size:
+                            over.append(str(labels[other]))
+            # A column of categories that no other column stays the same within is a group, as a tissue is, more than a unit.
+            if not fixed and at not in named:
+                continue
+            found.append(
+                {
+                    "column": str(labels[at]),
+                    "units": int(len(sizes)),
+                    "rows": [int(sizes.min()), clean(float(np.median(sizes))), int(sizes.max())],
+                    "missing": int((~present).sum()),
+                    "fixed": fixed,
+                    "over": over,
+                }
+            )
+        return found
+
     def id_is_date(text, digits):
         try:
             if digits == 8:
@@ -526,6 +636,12 @@ def _whybook_inspect_variables(args):
                 found = id_date(id_texts(values) or [], 10)
                 if found:
                     columns[at]["id_code"] = found[2]
+        repeats = []
+        if is_pandas and detailed and rows <= unit_rows and rows * len(labels) <= unit_cells:
+            try:
+                repeats = frame_units(native, labels, columns, rows)
+            except Exception:
+                repeats = []
         groups, grouped_by, selection = frame_metadata(value, labels)
         entry = {
             "name": name,
@@ -543,6 +659,8 @@ def _whybook_inspect_variables(args):
             entry["selection"] = selection
         if index_code:
             entry["id_code"] = index_code
+        if repeats:
+            entry["repeats"] = repeats
         return entry
 
     def describe_model(name, value):

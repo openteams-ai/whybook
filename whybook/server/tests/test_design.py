@@ -1,4 +1,4 @@
-"""The helpers of whybook/design.py, which answer the batch rule, the order rule, the rule of a date code and the survey rule (design iterations 1.163, 1.164, 1.170 and 1.171).
+"""The helpers of whybook/design.py, which answer the batch rule, the order rule, the rule of a date code, the survey rule and the rule of repeated units (design iterations 1.163, 1.164, 1.170, 1.171 and 1.172).
 
 ``confounded`` names the levels of a batch that hold one group only, and
 those that hold every group, as the ENCODE comparison of human and mouse
@@ -8,7 +8,9 @@ table of Rackaityte et al. needs: after sample 80, 1616L. ``code_in_ids``
 finds a date inside sample IDs and says which groups share no code, as
 PanSeer needs: no pre-diagnosis sample shares a code with a healthy sample.
 ``weighted`` refits a model with the weights and the clusters of a survey,
-as the BRFSS runs of data-to-paper need.
+as the BRFSS runs of data-to-paper need. ``unit_repeats`` says how the rows
+repeat a unit and compares the groups on the means of each unit, as the
+mice of 8 donors need.
 """
 
 import json
@@ -408,3 +410,135 @@ def test_a_model_fitted_on_other_rows_raises_an_error_that_names_one():
     model = smf.logit("y ~ x", data=df).fit(disp=0)
     with pytest.raises(ValueError, match="rows of the model are not in the frame"):
         whybook.weighted(df.iloc[:100], "_LLCPWT", model=model)
+
+
+def donor_mice(seed=3):
+    """8 donors, 5 with ASD and 3 without, 10 to 20 mice each, and marbles buried with a level of each donor's own."""
+    rng = np.random.default_rng(seed)
+    rows = []
+    for donor in range(8):
+        diagnosis = "ASD" if donor < 5 else "NT"
+        level = rng.normal(0, 1.5) + (1.0 if diagnosis == "ASD" else 0.0)
+        for _ in range(int(rng.integers(10, 21))):
+            rows.append({"Donor": f"D{donor + 1}", "ASD_diagnosis": diagnosis, "Gender": rng.choice(["M", "F"]), "MB_buried": 8 + level + rng.normal(0, 2)})
+    return pd.DataFrame(rows)
+
+
+def joined_workers(seed=4):
+    """300 workers with 1 to 6 intervals each, and the worker's own count of symptoms on every interval, as a join gives it."""
+    rng = np.random.default_rng(seed)
+    rows = []
+    for worker in range(300):
+        group = bool(rng.random() < 0.4)
+        symptoms = int(rng.poisson(3 + (1 if group else 0)))
+        age = int(rng.integers(20, 65))
+        for interval in range(int(rng.integers(1, 7))):
+            rows.append({"ID": worker, "group_N": group, "age": age, "contact": float(rng.random() < 0.5), "symptom_number": symptoms, "interval": interval})
+    return pd.DataFrame(rows)
+
+
+def test_unit_repeats_compares_the_diagnoses_on_the_mice_and_on_the_means_of_each_donor(capsys):
+    table = whybook.unit_repeats(donor_mice(), "Donor", "MB_buried", by="ASD_diagnosis")
+    assert lines(capsys) == [
+        "125 rows of 8 Donors: 10 to 20 rows each, median 17.",
+        "Each Donor has one ASD_diagnosis: ASD holds 5 Donors and NT holds 3.",
+        "Within each level of ASD_diagnosis, 44% of the variance of MB_buried lies between the Donors (ICC 0.44, 95% CI 0.22 to 0.78).",
+        "So the 125 rows count as about 16 independent rows (design effect 7.7).",
+        "ASD_diagnosis on the 125 rows, Welch's t test: p < 0.001.",
+        "The same test on the 8 Donor means: p = 0.16.",
+    ]
+    assert table["n"].tolist() == [125, 8]
+
+
+def test_unit_repeats_takes_the_test_of_the_notebook(capsys):
+    whybook.unit_repeats(donor_mice(), "Donor", "MB_buried", by="ASD_diagnosis", test="t")
+    assert lines(capsys)[-2:] == ["ASD_diagnosis on the 125 rows, Student's t test: p < 0.001.", "The same test on the 8 Donor means: p = 0.12."]
+
+
+def test_unit_repeats_says_that_an_outcome_copied_on_every_row_of_a_worker_lies_between_the_workers(capsys):
+    table = whybook.unit_repeats(joined_workers(), "ID", "symptom_number")
+    assert lines(capsys) == [
+        "1,027 rows of 300 IDs: 1 to 6 rows each, median 3.",
+        "symptom_number is the same in every row of an ID: all of its variance lies between the IDs.",
+        "So the 1,027 rows count as about 243 independent rows (design effect 4.2).",
+    ]
+    assert table.loc["symptom_number", "independent rows"] == 243
+
+
+def test_unit_repeats_refits_a_model_on_the_means_of_each_unit(capsys):
+    import statsmodels.formula.api as smf
+
+    frame = joined_workers()
+    table = whybook.unit_repeats(frame, "ID", model=smf.ols("symptom_number ~ group_N + age + contact", data=frame).fit())
+    assert lines(capsys)[1:] == [
+        "Each ID has one group_N and age.",
+        "symptom_number is the same in every row of an ID: all of its variance lies between the IDs.",
+        "So the 1,027 rows count as about 243 independent rows (design effect 4.2).",
+        "No term crosses p = 0.05 or changes sign on the 300 ID means.",
+        "group_N[T.True]: 0.9924 (p < 0.001) on the rows, and 0.8901 (p < 0.001) on the means.",
+        "contact: -0.07541 (p = 0.52) on the rows, and -0.2714 (p = 0.44) on the means.",
+        "age: -0.0007083 (p = 0.87) on the rows, and -0.0006208 (p = 0.94) on the means.",
+    ]
+    assert list(table.index) == ["Intercept", "group_N[T.True]", "age", "contact"]
+
+
+@pytest.mark.parametrize(
+    "terms, said",
+    [
+        ("group_N + age + sex + site", "All 4 columns of the model's terms stay the same within each ID, such as group_N, age and sex."),
+        ("group_N + age + sex + site + contact", "4 of the 5 columns of the model's terms stay the same within each ID, such as group_N, age and sex."),
+    ],
+)
+def test_unit_repeats_counts_the_columns_of_the_model_that_stay_the_same_within_each_unit(capsys, terms, said):
+    import statsmodels.formula.api as smf
+
+    frame = joined_workers().assign(sex=lambda rows: rows["ID"] % 2 == 0, site=lambda rows: rows["ID"] % 3)
+    whybook.unit_repeats(frame, "ID", model=smf.ols(f"symptom_number ~ {terms}", data=frame).fit())
+    assert lines(capsys)[1] == said
+
+
+def test_unit_repeats_counts_the_terms_that_only_the_table_holds(capsys):
+    import statsmodels.formula.api as smf
+
+    rng = np.random.default_rng(19)
+    workers = pd.DataFrame({"ID": range(60), **{f"x{i}": rng.normal(size=60) for i in range(1, 6)}})
+    workers["y"] = 0.25 * workers[[f"x{i}" for i in range(1, 6)]].sum(axis=1) + rng.normal(size=60)
+    frame = workers.loc[workers.index.repeat(6)].reset_index(drop=True)
+    whybook.unit_repeats(frame, "ID", model=smf.ols("y ~ x1 + x2 + x3 + x4 + x5", data=frame).fit())
+    printed = lines(capsys)
+    assert printed[4] == "5 of 5 terms cross p = 0.05 or change sign on the 60 ID means:"
+    assert printed[5:] == [
+        "x1: 0.2099 (p = 0.0021) on the rows, and 0.2099 (p = 0.23) on the means.",
+        "x2: 0.2169 (p < 0.001) on the rows, and 0.2169 (p = 0.12) on the means.",
+        "x3: 0.3145 (p < 0.001) on the rows, and 0.3145 (p = 0.092) on the means.",
+        "And 2 more, in the table.",
+    ]
+
+
+def test_unit_repeats_leaves_a_term_of_text_that_varies_within_the_donors_out_of_the_refit(capsys):
+    import statsmodels.formula.api as smf
+
+    frame = donor_mice()
+    table = whybook.unit_repeats(frame, "Donor", model=smf.ols("MB_buried ~ ASD_diagnosis + Gender", data=frame).fit())
+    assert "Gender varies within the Donors, and the model of their means leaves it out." in lines(capsys)
+    assert list(table.index) == ["Intercept", "ASD_diagnosis[T.NT]"]
+
+
+def test_unit_repeats_compares_the_groups_of_a_mapping_of_frames(capsys):
+    frame = donor_mice()
+    whybook.unit_repeats({"ASD": frame[frame["ASD_diagnosis"] == "ASD"], "NT": frame[frame["ASD_diagnosis"] == "NT"]}, "Donor", "MB_buried", test="mannwhitneyu")
+    printed = lines(capsys)
+    assert printed[1] == "Each Donor has one group: ASD holds 5 Donors and NT holds 3."
+    assert printed[-2:] == ["ASD and NT on the 125 rows, the Mann-Whitney U test: p < 0.001.", "The same test on the 8 Donor means: p = 0.14."]
+
+
+def test_unit_repeats_says_that_a_long_table_has_a_row_of_each_patient_per_week(capsys):
+    weeks = pd.DataFrame({"patient_id": [patient for patient in range(40) for _ in range(6)], "week": list(range(6)) * 40})
+    weeks["pain"] = weeks["patient_id"] % 7 + weeks["week"] * 0.5
+    whybook.unit_repeats(weeks, "patient_id", "pain")
+    assert lines(capsys)[:2] == ["240 rows of 40 patients, 6 each.", "Each patient has one row per week: a long table of measures over week."]
+
+
+def test_unit_repeats_of_units_of_one_row_each_says_that_no_row_repeats_one(capsys):
+    whybook.unit_repeats(pd.DataFrame({"person": range(10), "y": range(10)}), "person", "y")
+    assert lines(capsys) == ["10 rows of 10 persons: no person has two rows, so no row repeats one."]
