@@ -1,47 +1,38 @@
 # User guide
 
-Whybook is a view of a Jupyter notebook in JupyterLab. The analyst drags a variable onto a cell, selects part of a plot, or types a question, and Whybook offers the questions that the analysis could ask next. Questions from templates need no AI model. For a question that needs one, an agent adds and runs the cells of the answer. The notebook stays an ordinary `.ipynb` file.
+Whybook is a view of a Jupyter notebook in JupyterLab. The analyst drags a variable onto a cell or selects part of a plot, and Whybook offers the questions that the analysis could ask next. The analyst can also type a question. Questions from templates need no AI model. For a question that needs one, an agent adds and runs the cells of the answer. The notebook stays an ordinary `.ipynb` file.
 
+Whybook is in alpha: its features, settings and notebook metadata can change between releases without deprecation.
+
+- [Quick start](quickstart.md): install Whybook, open the demo and ask the first questions.
+- [Frequently asked questions](faq.md): when Whybook calls a model, where an answer goes and how to take it back, and what the sandboxed kernel can reach.
 - [Security and privacy](security.md): what leaves the machine, the providers of the models, and how Whybook keeps keys and passwords out of prompts.
 - [Configuration for administrators](deployment.md): the server's settings for a laptop, a team server, data that must stay on the machine, and models that run only in your network.
 
-## Install
+## The parts of the screen
 
-Whybook needs Python 3.11 or later, and JupyterLab 4.6.7 or a later 4.x release.
+![Whybook in JupyterLab after Run all on the demo, with five numbered parts. 1: the left sidebar with Variables, Contents and Questions. 2: the Databases tab of the left sidebar. 3: the right sidebar with Exploration and Cell details. 4: AI in the notebook's toolbar, and "AI: no model connected" in the status bar. 5: the views Code, Bench and Map, and the modes Wonder, Do and Report, in the toolbar.](img/screen-parts.png)
 
-```bash
-pip install "whybook[kernel,demo,models]"
-jupyter lab
-```
+The panels of Whybook, numbered as in the picture:
 
-The extra `local` adds small AI models that run in the Jupyter server, and `speech` adds spoken questions. When a kernel runs in another environment, install `whybook[kernel]` there too.
+| # | Panel | Place | Content |
+|--|--|--|--|
+| 1 | Variables, Contents and Questions | Left sidebar | The variables of the kernel, the columns of the selected variable, and how to ask by dragging or by clicking |
+| 2 | Databases | Left sidebar | The tables of SQLite files, and of the database servers that an administrator adds |
+| 3 | Exploration and Cell details | Right sidebar | Exploration lists the questions asked so far and "Worth asking next"; Cell details shows the question of the selected cell, who wrote its code, its data, and its chips under Decisions |
+| 4 | AI models | AI in the toolbar, or the status bar item that starts with "AI:" | The connected model, the model of each task, and what leaves the machine |
 
-## Open a notebook in Whybook
+The toolbar (5) switches between three views of the notebook: Code, Bench and Map. The modes Wonder, Do and Report change which questions rank first. The tooltip of each choice describes it.
 
-Right-click a notebook in the file browser and choose Open With, then Whybook. With a notebook open in JupyterLab's notebook editor, "Open Notebook in Whybook" in the command palette does the same. A new notebook starts from the Whybook section of the Launcher.
+## Words that Whybook uses
 
-To try Whybook on the demo, write it into a folder and open its notebook:
-
-```bash
-python -m whybook.demo pain_diary
-jupyter lab pain_diary/pain_diary_cohort.ipynb
-```
-
-## Connect a model
-
-The item of the status bar that starts with "AI:" opens the AI models panel. Connect a model there in one of these ways:
-
-- OpenRouter, after a sign-in.
-- Your ChatGPT plan, after a sign-in with ChatGPT.
-- A Hugging Face access token.
-- An API key of Anthropic, OpenAI, Google or Mistral AI.
-- A model server on this machine, such as Ollama.
-
-When the first notebook opens, the screen "Three ways to use models" asks how the models may read the data, and [Security and privacy](security.md) describes each way.
-
-## Settings
-
-The AI models panel holds the settings that decide what leaves the machine: "Keep data on this machine", "Zero data retention (OpenRouter)", "Allow Safety Retention (OpenRouter)", the review guard, and the model of each task. Every setting is also in JupyterLab's Settings Editor, under Whybook. An administrator can lock some of them for every user, as [Configuration for administrators](deployment.md) describes.
+| Word | Meaning |
+|--|--|
+| Template | Code that Whybook writes for a question, with no call to a model. Whybook runs it immediately after you pick the question. |
+| needs AI | The mark of an offered question that only a model can answer. |
+| Chip | A value on a cell that can change its result, such as `MIN_DAYS 14`, or `inner join` for a merge that keeps the default of pandas. A chip in the warning colour holds a default that nobody chose, and a chip with the AI tag holds a value that a model chose. A plain chip holds a value that you chose, in your own code or through a template that you picked. |
+| Branch | A cell beside another cell, such as [5b] beside [5], that answers a question without a change to [5]. In a kernel with subshells, such as ipykernel 7, it runs at the same time as other cells. |
+| Strip | The line under a cell that an answer changed. It shows what the answer did, such as "Added [6] after [5]", and has Undo. |
 
 ## Get help
 

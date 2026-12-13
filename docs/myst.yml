@@ -9,6 +9,8 @@ project:
     - _build/**
   toc:
     - file: index.md
+    - file: quickstart.md
+    - file: faq.md
     - file: security.md
     - file: deployment.md
 site:
