@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .. import codegen, privacy
-from . import reshape, values
+from . import batches, reshape, sample_order, values
 from .marks import as_code, as_data, plain
 from .models import Candidate, Context, InvalidRequest, Placement
 from .rankers import score_candidate
@@ -1276,6 +1276,9 @@ def next_steps(cells: list[CellInfo], context: Context, groups: dict[str, list[d
             for column, tag in columns.items():
                 if column in (outcome, context.unit) or tag in ("id", "text", "other") or column in context.used:
                     continue
+                # An ID such as MouseID numbers the rows and measures nothing: the order rule asks about it, if anything does.
+                if sample_order.is_id_name(column):
+                    continue
                 measure = reshape.stub_of(column, stubs)
                 long = measure is not None and (frame in made_long or any(measure in held for held in context.frames.values()))
                 if column in measures or (measure and (measures or measure == outcome or long)):
@@ -1337,6 +1340,38 @@ def next_steps(cells: list[CellInfo], context: Context, groups: dict[str, list[d
                     uses={"outcome": outcome, "unit": context.unit},
                 )
             )
+    # A column named as a batch beside the groups that the cells compare (design iteration 1.163).
+    for pair in batches.pairs(cells, context):
+        text = batches.text(pair.batch, pair.group)
+        steps.append(
+            Candidate(
+                id=question_id(text),
+                text=text,
+                type="quality",
+                origin="template",
+                variables=(),
+                prior=0.8,
+                reasons=[batches.reason(pair)],
+                placement=Placement("new", cells[-1].id if cells else None, "new cell at the end"),
+                code=batches.code(pair.frame, pair.batch, pair.group, batches.unit_of(pair.frame, pair.batch, pair.group, context)),
+            )
+        )
+    # A table of samples with many measures, whose order can hold a batch (design iteration 1.164).
+    table = sample_order.pick(cells, context)
+    if table is not None:
+        steps.append(
+            Candidate(
+                id=question_id(sample_order.TEXT),
+                text=sample_order.TEXT,
+                type="quality",
+                origin="template",
+                variables=(),
+                prior=0.7,
+                reasons=[sample_order.reason(table, context)],
+                placement=Placement("new", cells[-1].id if cells else None, "new cell at the end"),
+                code=sample_order.code(table),
+            )
+        )
     exposure = group_column(context)
     if outcome and exposure and context.type_share("causal") < 0.15:
         text = f"What could confound {as_data(exposure)} and {as_data(outcome)}?"

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from .. import codegen
-from . import missing, reshape, starts, templates
+from . import batches, missing, reshape, starts, templates
 from .marks import as_code, as_data, plain
 from .cells import CellInfo, Decision, group_column, primary_frame, question_id, site_column, sweep_code, sweep_list, sweep_names, unit_noun
 from .models import Candidate, Context, InvalidRequest, Placement, Selection, Variable
@@ -745,6 +745,17 @@ def _rows_per_unit(unit: str, frame: str, home: Placement, *parts: str) -> Candi
     return _option(text, "descriptive", 0.5, home, code, "A count per unit, the fewest first", *parts)
 
 
+def _batch_option(batch: Variable, groups: Variable, home: Placement, context: Context) -> Candidate:
+    """"Is lane confounded with species?", for a column named as a batch and a column of groups of one frame (design iteration 1.163)."""
+    text = batches.text(batch.label, groups.label)
+    assert batch.parent is not None
+    unit = batches.unit_of(batch.parent, batch.label, groups.label, context)
+    code = batches.code(batch.parent, batch.label, groups.label, unit)
+    option = _option(text, "quality", 0.85, home, code, f"Counts of each {groups.label} in each {batch.label}", batch.name, groups.name)
+    option.template = batches.TEMPLATE
+    return option
+
+
 def _pair_options(request: DropRequest, a: Variable, b: Variable, home: Placement) -> tuple[list[Candidate], str | None]:
     context = request.context
     options = []
@@ -752,6 +763,9 @@ def _pair_options(request: DropRequest, a: Variable, b: Variable, home: Placemen
     # Catalogue templates that an option below answers with code.
     answered: set[str] = set()
     if a.kind in COLUMN_KINDS and b.kind in COLUMN_KINDS:
+        confounding = batches.dropped(a, b, context)
+        if confounding is not None:
+            options.append(_batch_option(*confounding, home, context))
         base = a.parent
         polars = a.library == "polars"
         # The unit counts when the frame of the columns holds it: a table of
@@ -1024,6 +1038,8 @@ def drop_options(request: DropRequest) -> dict[str, Any]:
         # The learned ranker orders the types; the rules keep their order within a type.
         # Drops onto a cell keep the rules' order: the notebooks gave no such drops to learn from.
         options = learned_order(options, kind_group(involved), context, len(request.cells))
+    # A batch dropped onto the groups that it may confound asks that first (design iteration 1.163).
+    options.sort(key=lambda option: option.template != batches.TEMPLATE)
     if request.branch:
         for option in options:
             if option.placement and option.placement.kind in ("new", "edit"):

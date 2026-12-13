@@ -203,6 +203,26 @@ class AskedQuestion:
         return cls(*values)
 
 
+@dataclass(frozen=True)
+class ColumnStats:
+    """What the kernel's listing gives of a column beside its tag: how many values it holds, and its lowest and highest number."""
+
+    unique: int | None = None
+    minimum: str | int | float | None = None
+    maximum: str | int | float | None = None
+
+    @classmethod
+    def from_json(cls, data: Any) -> ColumnStats:
+        if not isinstance(data, dict):
+            return cls()
+        unique = data.get("unique")
+        return cls(
+            unique=unique if isinstance(unique, int) and not isinstance(unique, bool) else None,
+            minimum=_scalar(data.get("min")),
+            maximum=_scalar(data.get("max")),
+        )
+
+
 def _strings(data: dict[str, Any], key: str) -> list[str]:
     values = data.get(key) or []
     if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
@@ -241,6 +261,14 @@ class Context:
     # language the templates do not write (languages.py), their questions go
     # without code, and a model writes the cell in that language.
     language: str = "python"
+    # The count of values and the range of each column, by frame and label,
+    # for the frames that the view sends them for: those of 400 columns or
+    # fewer. The rules read them; no prompt to a model holds them.
+    stats: dict[str, dict[str, ColumnStats]] = field(default_factory=dict)
+
+    def levels(self, frame: str, column: str) -> int | None:
+        """How many values a column of ``frame`` holds, as the listing counts them; None where the view sent no count."""
+        return self.stats.get(frame, {}).get(column, ColumnStats()).unique
 
     @property
     def templates(self) -> bool:
@@ -297,6 +325,7 @@ class Context:
         templates = languages.language(language).templates
         columns = {}
         rows = {}
+        stats = {}
         for name, frame in frames.items():
             # The templates write a frame by its name as it is, and a frame that a notebook keeps can have any text for its name.
             if templates and not codegen.is_name(name):
@@ -309,6 +338,9 @@ class Context:
             columns[str(name)] = {codegen.column_label(str(c), keys.get(c)): str(t) for c, t in listed.items() if c != "rows" or "columns" in frame}
             if isinstance(frame.get("rows"), int):
                 rows[str(name)] = frame["rows"]
+            counted = frame.get("stats") if "columns" in frame else None
+            if isinstance(counted, dict):
+                stats[str(name)] = {str(label): ColumnStats.from_json(entry) for label, entry in counted.items() if str(label) in columns[str(name)]}
         # The keys of the columns of each label, None for a key that is the label.
         found: dict[str, set[str | None]] = {}
         for labels in columns.values():
@@ -341,6 +373,7 @@ class Context:
             outcomes=tuple(column_of(text) for text in dict.fromkeys(outcomes)),
             units=tuple(column_of(text) for text in dict.fromkeys(units)),
             language=language,
+            stats=stats,
         )
 
 

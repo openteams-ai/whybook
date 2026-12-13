@@ -223,6 +223,7 @@ import type { ITableAsk } from './tableask';
 import { TableNotes } from './tablenotes';
 import { codeModel, writtenBy } from './writtenby';
 import { countAsked } from './asked';
+import { columnStats } from './columnstats';
 import { personOf } from './person';
 import {
   attributed,
@@ -2813,12 +2814,16 @@ export class EpiModel implements IDisposable {
         const keys = variable.columns
           .filter(column => column.key !== undefined)
           .map(column => [column.label, column.key]);
+        // The count of values and the range of each column, which the rules
+        // of a batch and of the order of the samples read (./columnstats.ts).
+        const stats = columnStats(variable.columns);
         frames[variable.name] = {
           rows: variable.rows,
           columns: Object.fromEntries(
             variable.columns.map(column => [column.label, column.tag])
           ),
-          ...(keys.length ? { keys: Object.fromEntries(keys) } : {})
+          ...(keys.length ? { keys: Object.fromEntries(keys) } : {}),
+          ...(stats ? { stats } : {})
         };
       }
     }
