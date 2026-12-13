@@ -434,11 +434,13 @@ export async function outputCopy(
         ? value
         : '';
   const plot = plotOf(output);
-  let png = base64Png(data['image/png']);
   const svg = node?.querySelector('svg.jp-Epi-plot') as SVGSVGElement | null;
-  if (!png && plot && svg) {
-    png = await svgToPng(svg, node?.querySelector('.jp-Epi-fullplot-title'));
-  }
+  // A plot copies as Whybook draws it: its image/png is for other tools.
+  let png =
+    plot && svg
+      ? await svgToPng(svg, node?.querySelector('.jp-Epi-fullplot-title'))
+      : null;
+  png ??= base64Png(data['image/png']);
   return {
     text: printed
       ? printed.lines.join('\n')

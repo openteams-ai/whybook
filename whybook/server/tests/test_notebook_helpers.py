@@ -1,5 +1,6 @@
-"""The notebook helpers (whybook/plots.py, whybook/explore.py): what their payloads and tables hold."""
+"""The notebook helpers (whybook/plots.py, whybook/_picture.py, whybook/explore.py): what their payloads, pictures and tables hold."""
 
+import base64
 import builtins
 import datetime
 import json
@@ -9,7 +10,7 @@ import pandas as pd
 import pytest
 
 import whybook
-from whybook import _display, explore, plots
+from whybook import _display, _picture, explore, plots
 
 
 @pytest.fixture
@@ -253,6 +254,77 @@ def test_the_t_quantiles_without_scipy_match_scipy(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", without_scipy)
     for df, quantile in exact.items():
         assert plots._t975(df) == pytest.approx(quantile, abs=1e-5), df
+
+
+# The picture of a plot, for the tools that do not draw its payload.
+
+
+def picture_size(bundle):
+    """The width and height of the PNG picture of a bundle, from its header."""
+    data = base64.b64decode(bundle["image/png"])
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+
+
+def diary():
+    days = pd.date_range("2024-01-01", periods=20, freq="D")
+    return pd.DataFrame(
+        {
+            "day": np.tile(days, 3),
+            "week": np.tile(np.arange(20) // 7, 3),
+            "pain": np.arange(60) % 7 + 0.5,
+            "arm": np.repeat(["A", "B", "A"], 20),
+            "patient": np.repeat(["P1", "P2", "P3"], 20),
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "draw",
+    [
+        lambda frame: plots.ribbon(frame, "week", "pain", by="arm", units="patient"),
+        lambda frame: plots.ribbon(frame, "day", "pain"),
+        lambda frame: plots.scatter(frame, "day", "pain", by="arm"),
+        lambda frame: plots.hist(frame, "day", bins=5),
+        lambda frame: plots.bars(frame, "arm", "pain", unit="patient"),
+        lambda frame: plots.bars(frame.assign(arm=frame["arm"] + " (treatment)"), "arm"),
+    ],
+    ids=["ribbon by group with units", "ribbon over days", "scatter of days", "histogram of days", "bars of means", "bars across"],
+)
+def test_a_plot_carries_a_picture_of_640_by_360_pixels(shown, draw):
+    pytest.importorskip("matplotlib")
+    draw(diary())
+    assert picture_size(shown[-1]) == (640, 360)
+
+
+def test_a_plot_without_matplotlib_carries_its_payload_and_its_line_of_text(shown, monkeypatch):
+    real_import = builtins.__import__
+
+    def without_matplotlib(name, *args, **kwargs):
+        if name.startswith("matplotlib"):
+            raise ImportError(name)
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", without_matplotlib)
+    plots.ribbon(diary(), "week", "pain")
+    assert set(shown[-1]) == {_display.PLOT_MIME, "text/plain"}
+
+
+def test_a_plot_that_cannot_be_drawn_as_a_picture_still_shows(shown, monkeypatch):
+    def broken(axes, payload):
+        raise ValueError("no picture")
+
+    monkeypatch.setattr(_picture, "_draw", broken)
+    plots.bars(diary(), "arm")
+    assert set(shown[-1]) == {_display.PLOT_MIME, "text/plain"}
+
+
+def test_the_picture_leaves_no_figure_for_the_inline_backend_to_show(shown):
+    pyplot = pytest.importorskip("matplotlib.pyplot")
+    before = pyplot.get_fignums()
+    plots.hist(diary(), "pain")
+    assert "image/png" in shown[-1]
+    assert pyplot.get_fignums() == before
 
 
 def test_screen_leaves_out_a_row_with_a_missing_adjustment_and_says_so(capsys):

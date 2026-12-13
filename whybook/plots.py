@@ -3,7 +3,8 @@
 Each function displays one ``application/vnd.whybook.plot+json`` bundle. The
 payload holds the aggregated points, how many rows sit behind each point, and
 the name of the source frame, so the view can turn a region of the plot into a
-row selection. Other frontends show the ``text/plain`` fallback.
+row selection. Other frontends show the PNG picture of ``_picture.py`` when
+the kernel has matplotlib, and the ``text/plain`` line otherwise.
 
 Numbers go at full precision: the view rounds each where it shows it. A column
 of dates goes as the milliseconds since 1970 of each date's time on the
@@ -21,6 +22,7 @@ from typing import Any
 import numpy as np
 
 from ._display import PLOT_MIME, name_of, show
+from ._picture import png
 
 
 def _pandas(data: Any):
@@ -110,7 +112,11 @@ def _payload(kind: str, data: Any, x: str, y: str | None, by: str | None, title:
 
 def _show(payload: dict[str, Any]) -> None:
     summary = f"<whybook {payload['kind']}: {payload['title']}>"
-    show({PLOT_MIME: payload, "text/plain": summary})
+    bundle = {PLOT_MIME: payload, "text/plain": summary}
+    picture = png(payload)
+    if picture:
+        bundle["image/png"] = picture
+    show(bundle)
 
 
 # The 97.5% quantiles of Student's t for 1 to 30 degrees of freedom, as

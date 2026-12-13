@@ -4567,6 +4567,14 @@ test('sizes plots by the level of detail, brushes a box on a scatter plot, copie
     (await navigator.clipboard.read()).flatMap(item => [...item.types])
   );
   expect(types).toContain('image/png');
+  // The copy is the plot as Whybook draws it, at twice its size, and not
+  // the picture of 640 by 360 pixels that the output holds for other tools.
+  const copiedWidth = await page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read();
+    const picture = await createImageBitmap(await item.getType('image/png'));
+    return picture.width;
+  });
+  expect(copiedWidth).toBe(Math.round((await width()) * 2));
 
   // A thumbnail opens the cell's details, which name the cell. Their first
   // link, named after the view in front, shows the cell there and flashes it.

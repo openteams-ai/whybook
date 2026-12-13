@@ -31,7 +31,7 @@ Yes. The Code view shows the code of every cell in an editor. "Open Whybook as N
 
 ## What does a colleague without Whybook see?
 
-The colleague sees the same cells and outputs, except the plots of the `whybook` helpers. Each of these plots shows as one line of text, such as `<whybook ribbon: pain_score by week>`. Cells that Whybook writes often call these helpers, so the colleague needs `pip install whybook` in the kernel's environment to run them. Whybook keeps its state in the notebook's metadata, and marks there each cell that it wrote from a template or a model.
+The colleague sees the same cells and outputs. A plot of the `whybook` helpers shows as a picture when the kernel that ran its cell had matplotlib installed. Without matplotlib, the plot shows as one line of text, such as `<whybook ribbon: pain_score by week>`. Cells that Whybook writes often call these helpers, so the colleague needs `pip install whybook` in the kernel's environment to run them. Whybook keeps its state in the notebook's metadata, and marks there each cell that it wrote from a template or a model.
 
 ## Which plots can I select a part of?
 
