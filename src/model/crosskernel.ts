@@ -44,6 +44,18 @@ export interface IKernelChoice {
  */
 const SANDBOX = new Set(['kernel-sandbox', 'whybook-sandbox']);
 
+/**
+ * What the command of a sandboxed copy starts with after a Python, since
+ * kernel-sandbox 0.3.0; the copied kernel's own command follows it.
+ */
+const GUARD = ['-m', 'kernel_sandbox.guard', '--'];
+
+/** The program that a kernelspec's command starts, after kernel-sandbox's guard. */
+function programOf(argv: readonly string[]): string | undefined {
+  const guarded = GUARD.every((part, index) => argv[index + 1] === part);
+  return guarded ? argv[GUARD.length + 1] : argv[0];
+}
+
 /** The language's name in the view's messages: python gives Python. */
 export function languageLabel(language: string): string {
   const known = languageOf(language)?.label;
@@ -73,7 +85,7 @@ export function kernelChoices(
       language: spec.language ?? '',
       label: languageLabel(spec.language ?? ''),
       sandboxed: typeof provisioner === 'string' && SANDBOX.has(provisioner),
-      program: argv[0] ?? spec.name
+      program: programOf(argv) ?? spec.name
     });
   }
   return choices;

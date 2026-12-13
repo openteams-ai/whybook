@@ -33,8 +33,9 @@ dependencies = [
     "jupyter_server>=2.13.0,<3",
     # A tree file browser: files are dragged from it into the view.
     "jupyterlab-unfold>=0.3.4",
-    # The provisioner of the kernel "Python 3 (sandboxed)"; 0.2.0 runs it on Windows 11.
-    "kernel-sandbox>=0.2.0",
+    # The provisioner of the kernel "Python 3 (sandboxed)". Its argv starts with
+    # the guard, kernel_sandbox.guard, which 0.3.0 added.
+    "kernel-sandbox>=0.3.0",
     # Summarises data frames in the kernel, for the columns in the Variables
     # panel. It has no dependencies of its own.
     "narwhals>=2",

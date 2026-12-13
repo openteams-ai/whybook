@@ -11,6 +11,7 @@
 ### Changed
 
 - The sandbox of the sandboxed kernels is now a standalone package, [kernel-sandbox](https://github.com/krassowski/kernel-sandbox), which Whybook installs. `python -m kernel_sandbox <kernel name>` makes a sandboxed copy of a kernel, in place of `python -m whybook.sandbox`. The copies that earlier versions made keep working.
+- Whybook needs kernel-sandbox 0.3.0 or later. That release keeps a sandboxed kernel from changing the cache of other folders' kernels, or the Jupyter server's environment where it lies inside the notebook's folder: [its changelog](https://github.com/krassowski/kernel-sandbox/blob/main/CHANGELOG.md#030) lists every fix.
 
 ## 0.9.0
 

@@ -36,6 +36,8 @@ const XR = [
   '{connection_file}'
 ];
 const SANDBOX = { kernel_provisioner: { provisioner_name: 'kernel-sandbox' } };
+/** What `python -m kernel_sandbox` 0.3.0 puts before the command of a copy. */
+const GUARD = ['/opt/jupyter/bin/python', '-m', 'kernel_sandbox.guard', '--'];
 
 /** The kernelspecs of this machine, as /api/kernelspecs lists them. */
 const SPECS: Record<string, IKernelSpecLike> = {
@@ -117,6 +119,13 @@ describe('kernelChoices', () => {
     });
     expect(choice.sandboxed).toBe(true);
   });
+
+  it('reads the program of a sandboxed copy after its guard', () => {
+    const [choice] = kernelChoices({
+      'r-sandboxed': { ...SPECS['r-sandboxed'], argv: [...GUARD, ...XR] }
+    });
+    expect(choice.program).toBe(XR[0]);
+  });
 });
 
 describe('crossQuestions', () => {
@@ -141,6 +150,16 @@ describe('crossQuestions', () => {
         question => question.kernel.name
       )
     ).toEqual(['r-sandboxed', 'sas-licence-needed']);
+  });
+
+  it('does not offer an R notebook the sandboxed copy of its own kernel', () => {
+    const guarded = kernelChoices({
+      ...SPECS,
+      'r-sandboxed': { ...SPECS['r-sandboxed'], argv: [...GUARD, ...XR] }
+    });
+    expect(
+      crossQuestions('xr', guarded).map(question => question.kernel.name)
+    ).toEqual(['python3', 'sas-licence-needed']);
   });
 
   it('offers Python and R to a SAS notebook', () => {

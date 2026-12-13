@@ -9,10 +9,12 @@ from __future__ import annotations
 import importlib.util
 import json
 import struct
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
-from kernel_sandbox import kernelspec
+from kernel_sandbox import guard, kernelspec
 
 REPO = Path(__file__).resolve().parents[3]
 KERNEL = REPO / "jupyter-config" / "kernels" / "python3-sandboxed"
@@ -27,12 +29,28 @@ def pyproject() -> dict:
 def test_the_kernelspec_names_the_provisioner_and_interrupts_by_message():
     spec = json.loads((KERNEL / "kernel.json").read_text())
     assert spec["display_name"] == "Python 3 (sandboxed)"
-    # jupyter_client replaces "python" with the Jupyter server's interpreter.
-    assert spec["argv"] == ["python", "-m", "ipykernel_launcher", "-f", "{connection_file}"]
+    # The provisioner removes the guard, then jupyter_client replaces "python"
+    # with the Jupyter server's interpreter.
+    assert kernelspec.unguarded(spec["argv"]) == ["python", "-m", "ipykernel_launcher", "-f", "{connection_file}"]
     # The provisioner passes a signal into the sandbox too; the shipped spec
     # keeps message interrupts, and a copy keeps the original's mode.
     assert spec["interrupt_mode"] == "message"
     assert spec["metadata"]["kernel_provisioner"] == {"provisioner_name": "kernel-sandbox"}
+
+
+def test_a_client_that_ignores_kernel_provisioners_gets_an_error_in_place_of_the_kernel(tmp_path):
+    spec = json.loads((KERNEL / "kernel.json").read_text())
+    # The command as jupyter_client formats it, with no provisioner to remove the guard.
+    argv = [sys.executable, *spec["argv"][1:]]
+    argv = [part.replace("{connection_file}", str(tmp_path / "kernel.json")) for part in argv]
+    process = subprocess.Popen(argv, cwd=tmp_path, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    try:
+        process.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        process.kill()
+    error = process.communicate()[1]
+    assert process.returncode == 1
+    assert guard.MESSAGE in error
 
 
 def test_pyproject_installs_the_kernelspec():
