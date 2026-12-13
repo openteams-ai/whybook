@@ -134,3 +134,21 @@ def test_a_frame_with_every_column_of_a_cells_input_replaces_it_in_a_branch():
     summary = {"id": "c5", "label": "[5]", "source": "table = summarise(weekly)", "defs": ["table"], "uses": ["weekly", "summarise"]}
     [swap] = [o for o in options(frame("visits"), {"cell": summary}, [summary]) if plain(o["text"]) == "Use visits as the input to [5]"]
     assert "table_visits = summarise(visits)" in swap["code"]
+
+
+def test_two_categories_answer_whether_one_is_nested_in_the_other_with_no_model(capsys):
+    found = {o["template"]: o for o in options(column("arm", "categorical"), {"item": column("site", "categorical")})}
+    nesting = found["nesting"]
+    assert plain(nesting["text"]) == "Is arm nested within site, or are they crossed?"
+    assert nesting["code"].splitlines()[-1] == 'whybook.nesting(visits, "arm", "site")'
+    run(nesting["code"])
+    assert capsys.readouterr().out == "arm and site are crossed: each level of arm has all 3 levels of site.\n"
+
+
+def test_two_categories_answer_whether_all_their_combinations_are_observed_with_no_model(capsys):
+    found = {o["template"]: o for o in options(column("arm", "categorical"), {"item": column("site", "categorical")})}
+    combinations = found["empty_cells"]
+    assert plain(combinations["text"]) == "Are all combinations of arm and site observed?"
+    assert combinations["code"].splitlines()[-1] == 'whybook.combinations(visits, "arm", "site")'
+    run(combinations["code"])
+    assert capsys.readouterr().out == "Every one of the 6 combinations of arm and site holds rows: 10 rows each.\n"

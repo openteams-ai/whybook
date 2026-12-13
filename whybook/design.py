@@ -9,9 +9,11 @@ samples. A date inside the sample IDs, such as 180513 of TSH-PL180513004,
 asks whether it is confounded with the groups. A model fitted without the
 weights of a survey asks whether the weights change it. Rows that repeat the
 same unit, such as the mice of one donor, ask how alike they are and what a
-comparison of the means of each unit gives. Each helper prints its result in
-a few short lines and returns a pandas DataFrame, as the helpers of
-explore.py do.
+comparison of the means of each unit gives. Two columns dropped onto each
+other ask whether one is nested within the other or they are crossed, and
+whether all their combinations are observed (design iteration 1.173). Each
+helper prints its result in a few short lines and returns a pandas
+DataFrame, as the helpers of explore.py do.
 """
 
 from __future__ import annotations
@@ -1012,3 +1014,110 @@ def unit_repeats(data: Any, unit: str, outcome: str | None = None, by: str | Non
         {"n": [n, len(means)], "test": [_TESTS[test], _TESTS[test]], "p": [_p(rows_p).removeprefix("= "), _p(means_p).removeprefix("= ")]},
         index=pd.Index(["the rows", f"the {noun} means"], name=outcome),
     )
+
+
+# Whether two columns are crossed or nested, and which of their combinations
+# hold rows (design iteration 1.173): the answers of two questions that a
+# column dropped onto another offers.
+
+
+def _pair(data: Any, a: str, b: str) -> pd.DataFrame:
+    """The table of the counts of each combination of the levels of ``a``, by row, and ``b``, by column."""
+    part = _pandas(data)[[a, b]].dropna()
+    return pd.crosstab(_observed(part[a]), _observed(part[b]))
+
+
+def nesting(data: Any, a: str, b: str):
+    """Whether ``a`` is nested within ``b``, crossed with it, or neither: for each level of ``a``, how many levels of ``b`` it meets.
+
+    ``a`` is nested in ``b`` when each level of ``a`` meets one level of
+    ``b``, as each mouse sits in one donor; the two are crossed when each
+    level of ``a`` meets every level of ``b``, as each donor gives both
+    treatments. The table has a row per level of ``a`` with its rows and the
+    count of the levels of ``b`` that it meets, and that level when it meets
+    one. The lines name the result, and a mixed result with its counts.
+    """
+    counts = _pair(data, a, b)
+    if counts.empty:
+        print(f"No row has both {a} and {b}.")
+        return WholeTextFrame({"rows": []})
+    held = counts.to_numpy() > 0
+    met, holding = held.sum(axis=1), held.sum(axis=0)
+    levels, groups = len(counts.index), len(counts.columns)
+    table = WholeTextFrame(
+        {
+            "rows": counts.sum(axis=1).to_numpy(),
+            f"levels of {b}": met,
+            b: [_level_text(counts.columns[int(np.argmax(row))]) if row.sum() == 1 else "" for row in held],
+        },
+        index=counts.index,
+    )
+    table.index.name = a
+    if levels < 2 or groups < 2:
+        lone, many = (a, b) if levels < 2 else (b, a)
+        print(f"Every row has one level of {lone}: {a} and {b} can be neither nested nor crossed.")
+        return table
+    if (met == 1).all():
+        print(f"Each of the {levels:,} levels of {a} sits in one level of {b}: {a} is nested in {b}.")
+        if groups <= 4:
+            pieces = [f"{_level_text(level)} holds {count:,}" for level, count in zip(counts.columns, holding)]
+            print(f"{_listed(pieces)} levels of {a}.")
+        else:
+            print(f"Each level of {b} holds {holding.min():,} to {holding.max():,} levels of {a}.")
+        return table
+    if (met == groups).all():
+        each = f"both {_level_text(counts.columns[0])} and {_level_text(counts.columns[1])}" if groups == 2 else f"all {groups} levels of {b}"
+        print(f"{a} and {b} are crossed: each level of {a} has {each}.")
+        return table
+    if (holding == 1).all():
+        print(f"{a} is not nested in {b}: each of the {groups:,} levels of {b} sits in one level of {a}, so {b} is nested in {a}.")
+        return table
+    one, every = int((met == 1).sum()), int((met == groups).sum())
+    between = met[(met > 1) & (met < groups)]
+    verbs = {count: "meets" if count == 1 else "meet" for count in (one, every, len(between))}
+    parts = []
+    if one:
+        parts.append(f"{one:,} {verbs[one]} one level of {b}")
+    if every:
+        parts.append(f"{every:,} {verbs[every]} {'both' if groups == 2 else f'all {groups}'}")
+    if len(between):
+        spread = f"{between.min()}" if between.min() == between.max() else f"{between.min()} to {between.max()}"
+        parts.append(f"{len(between):,} {verbs[len(between)]} {spread}")
+    print(f"{a} is neither nested in {b} nor crossed with it: of the {levels:,} levels of {a}, {_listed(parts)}.")
+    return table
+
+
+def combinations(data: Any, a: str, b: str):
+    """Which combinations of the levels of ``a`` and ``b`` hold rows: the cross table, and the combinations that hold none.
+
+    The table has a row per level of ``a`` and a column per level of ``b``
+    with the count of rows of each combination, and the rows of each level of
+    ``a``. The lines count the combinations that hold no row, and name up to
+    three of them, or say that every combination holds rows and how many.
+    """
+    counts = _pair(data, a, b)
+    if counts.empty:
+        print(f"No row has both {a} and {b}.")
+        return WholeTextFrame({"rows": []})
+    names = [_level_text(level) for level in counts.columns]
+    table = WholeTextFrame(counts.to_numpy(), index=counts.index, columns=names)
+    table["rows"] = counts.sum(axis=1).to_numpy()
+    table.index.name = a
+    total = counts.size
+    empty = [(_level_text(level), names[at]) for level, row in zip(counts.index, counts.to_numpy()) for at in np.flatnonzero(row == 0)]
+    if not empty:
+        low, high = int(counts.to_numpy().min()), int(counts.to_numpy().max())
+        rows = f"{low:,} rows each" if low == high else f"{low:,} to {high:,} rows each"
+        print(f"Every one of the {total:,} combinations of {a} and {b} holds rows: {rows}.")
+        return table
+    verb = "holds" if len(empty) == 1 else "hold"
+    line = f"{len(empty):,} of {total:,} combinations of {a} and {b} {verb} no row"
+    if len(empty) <= 3:
+        line += ": " + _listed([f"{first} with {second}" for first, second in empty])
+    print(line + ".")
+    held = counts.to_numpy() > 0
+    if (held.sum(axis=1) == 1).all():
+        print(f"Each level of {a} meets one level of {b}: the empty combinations are those of a nesting.")
+    elif (held.sum(axis=0) == 1).all():
+        print(f"Each level of {b} meets one level of {a}: the empty combinations are those of a nesting.")
+    return table

@@ -1,8 +1,9 @@
 /**
  * The batch rule, the order rule, the order of the chips, the rule of a date
- * code inside sample IDs, the survey rule and the rule of repeated units
- * (design iterations 1.163 to 1.165 and 1.170 to 1.172), from published
- * analyses that the owner opened in Whybook with no model.
+ * code inside sample IDs, the survey rule, the rule of repeated units and
+ * the answer of crossed or nested (design iterations 1.163 to 1.165 and
+ * 1.170 to 1.173), from published analyses that the owner opened in Whybook
+ * with no model.
  *
  * - A column named as a batch, such as the lane of a sequencer, beside the
  *   species that a cell compares asks "Is lane confounded with species?",
@@ -21,6 +22,8 @@
  * - Mice of 8 donors, each donor with one diagnosis, modelled row by row,
  *   ask whether the rows repeat the same donor (design iteration 1.172),
  *   and the answer fits the model again on the means of each donor.
+ * - The donor dropped onto the diagnosis answers whether the donor is
+ *   nested within the diagnosis with no model (design iteration 1.173).
  *
  * No model is called: the server has no model connected, and the fixture
  * aborts each request to a model's route.
@@ -394,5 +397,30 @@ test('answers whether the rows of mice repeat the same donor with the model on t
   });
   await expect(card).toContainText(
     'ASD_diagnosis[T.NT]: 1.998 (p < 0.001) on the rows, and 1.998 (p = 0.16) on the means.'
+  );
+});
+
+test('answers whether the donor is nested within the diagnosis when the donor is dropped onto it', async ({
+  page,
+  tmpPath
+}) => {
+  const file = `${tmpPath}/nesting.ipynb`;
+  await newNotebook(page, file, DONORS);
+  await openAndRun(page, file);
+  const frame = page.locator('.jp-Epi-variable[data-variable="mice"]');
+  await expect(frame).toBeVisible({ timeout: 60000 });
+  await frame.click();
+  await expect(column(page, 'Donor')).toBeVisible();
+  await drag(page, column(page, 'Donor'), column(page, 'ASD_diagnosis'));
+  const text = 'Is Donor nested within ASD_diagnosis, or are they crossed?';
+  await page
+    .locator('.jp-Epi-popover .jp-Epi-option', { hasText: text })
+    .click();
+  const card = page.locator('.jp-Epi-bench .jp-Epi-cell', {
+    has: page.locator('.jp-Epi-title', { hasText: text })
+  });
+  await expect(card).toContainText(
+    'Each of the 8 levels of Donor sits in one level of ASD_diagnosis: Donor is nested in ASD_diagnosis.',
+    { timeout: 60000 }
   );
 });

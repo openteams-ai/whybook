@@ -10,7 +10,8 @@ PanSeer needs: no pre-diagnosis sample shares a code with a healthy sample.
 ``weighted`` refits a model with the weights and the clusters of a survey,
 as the BRFSS runs of data-to-paper need. ``unit_repeats`` says how the rows
 repeat a unit and compares the groups on the means of each unit, as the
-mice of 8 donors need.
+mice of 8 donors need. ``nesting`` and ``combinations`` answer whether two
+columns are nested or crossed, and which of their combinations hold rows.
 """
 
 import json
@@ -542,3 +543,66 @@ def test_unit_repeats_says_that_a_long_table_has_a_row_of_each_patient_per_week(
 def test_unit_repeats_of_units_of_one_row_each_says_that_no_row_repeats_one(capsys):
     whybook.unit_repeats(pd.DataFrame({"person": range(10), "y": range(10)}), "person", "y")
     assert lines(capsys) == ["10 rows of 10 persons: no person has two rows, so no row repeats one."]
+
+
+def test_nesting_says_that_each_mouse_sits_in_one_donor(capsys):
+    mice = pd.DataFrame({"MouseID": [f"M{i}" for i in range(75)], "Donor": [f"D{i % 8}" for i in range(75)]})
+    table = whybook.nesting(mice, "MouseID", "Donor")
+    assert lines(capsys) == [
+        "Each of the 75 levels of MouseID sits in one level of Donor: MouseID is nested in Donor.",
+        "Each level of Donor holds 9 to 10 levels of MouseID.",
+    ]
+    assert table["levels of Donor"].eq(1).all()
+    assert table.loc["M9", "Donor"] == "D1"
+
+
+def test_nesting_names_the_donors_that_each_diagnosis_holds(capsys):
+    donors = pd.DataFrame({"Donor": [f"D{i}" for i in range(8) for _ in range(3)], "ASD_diagnosis": ["ASD"] * 15 + ["NT"] * 9})
+    whybook.nesting(donors, "Donor", "ASD_diagnosis")
+    assert lines(capsys) == [
+        "Each of the 8 levels of Donor sits in one level of ASD_diagnosis: Donor is nested in ASD_diagnosis.",
+        "ASD holds 5 and NT holds 3 levels of Donor.",
+    ]
+
+
+def test_nesting_says_which_column_is_nested_in_which(capsys):
+    donors = pd.DataFrame({"Donor": [f"D{i}" for i in range(8) for _ in range(3)], "ASD_diagnosis": ["ASD"] * 15 + ["NT"] * 9})
+    whybook.nesting(donors, "ASD_diagnosis", "Donor")
+    assert lines(capsys) == [
+        "ASD_diagnosis is not nested in Donor: each of the 8 levels of Donor sits in one level of ASD_diagnosis, so Donor is nested in ASD_diagnosis."
+    ]
+
+
+def test_nesting_says_that_donor_and_treatment_are_crossed(capsys):
+    given = pd.DataFrame({"Donor": [f"D{i}" for i in range(8) for _ in range(4)], "treatment": ["a", "b"] * 16})
+    whybook.nesting(given, "Donor", "treatment")
+    assert lines(capsys) == ["Donor and treatment are crossed: each level of Donor has both a and b."]
+
+
+def test_nesting_counts_the_levels_of_a_mixed_result(capsys):
+    given = pd.DataFrame({"Donor": ["D1"] * 4 + ["D2"] * 4 + ["D3"] * 2, "treatment": ["a", "b", "a", "b", "a", "a", "a", "a", "b", "b"]})
+    whybook.nesting(given, "Donor", "treatment")
+    assert lines(capsys) == ["Donor is neither nested in treatment nor crossed with it: of the 3 levels of Donor, 2 meet one level of treatment and 1 meets both."]
+
+
+def test_combinations_names_the_combinations_that_hold_no_row(capsys):
+    given = pd.DataFrame({"Donor": ["D1"] * 4 + ["D2"] * 4 + ["D3"] * 2, "treatment": ["a", "b", "a", "b", "a", "a", "a", "a", "b", "b"]})
+    table = whybook.combinations(given, "Donor", "treatment")
+    assert lines(capsys) == ["2 of 6 combinations of Donor and treatment hold no row: D2 with b and D3 with a."]
+    assert table.loc["D1"].tolist() == [2, 2, 4]
+    assert list(table.columns) == ["a", "b", "rows"]
+
+
+def test_combinations_says_that_every_combination_holds_rows(capsys):
+    given = pd.DataFrame({"Donor": [f"D{i}" for i in range(8) for _ in range(4)], "treatment": ["a", "b"] * 16})
+    whybook.combinations(given, "Donor", "treatment")
+    assert lines(capsys) == ["Every one of the 16 combinations of Donor and treatment holds rows: 2 rows each."]
+
+
+def test_combinations_says_that_the_empty_combinations_are_those_of_a_nesting(capsys):
+    donors = pd.DataFrame({"Donor": [f"D{i}" for i in range(8) for _ in range(3)], "ASD_diagnosis": ["ASD"] * 15 + ["NT"] * 9})
+    whybook.combinations(donors, "Donor", "ASD_diagnosis")
+    assert lines(capsys) == [
+        "8 of 16 combinations of Donor and ASD_diagnosis hold no row.",
+        "Each level of Donor meets one level of ASD_diagnosis: the empty combinations are those of a nesting.",
+    ]

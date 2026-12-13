@@ -913,16 +913,41 @@ def _pair_options(request: DropRequest, a: Variable, b: Variable, home: Placemen
             )
         options.append(_option(f"Which columns of {as_data(frame.name)} are related to {as_data(column.label)}?", "association", 0.6, home, code, "Wide screen · catalogue of hits", a.name, b.name))
     # The general question catalogue adds questions that need an AI model to answer,
-    # except the ones an option above already answers offline.
+    # except the ones an option above already answers offline, and those
+    # that a helper of whybook answers (design iteration 1.173).
     selection = Selection(a, b)
     known = {plain(option.text) for option in options}
     covered = {"association", "confounding", "join_keys", "related_columns", "predict_from_frame", *answered}
     for candidate in templates.generate(selection, context):
         if plain(candidate.text) not in known and candidate.template not in covered:
             candidate.placement = home
-            candidate.effect = "AI writes the cell"
+            answer = _design_answer(candidate, a, b, context)
+            if answer is not None:
+                candidate.code, candidate.effect = answer
+            else:
+                candidate.effect = "AI writes the cell"
             options.append(candidate)
     return options, note
+
+
+# The templates of two categories that a helper of whybook/design.py
+# answers with no model, with what the answer shows (design iteration 1.173).
+DESIGN_HELPERS = {
+    "nesting": ("nesting", "For each level of {a}, the levels of {b} it meets"),
+    "empty_cells": ("combinations", "The cross table, and the combinations with no row"),
+}
+
+
+def _design_answer(candidate: Candidate, a: Variable, b: Variable, context: Context) -> tuple[str, str] | None:
+    """The code of "Is a nested within b, or are they crossed?" and of "Are all combinations of a and b observed?", and its effect; None for another template."""
+    helper = DESIGN_HELPERS.get(candidate.template or "")
+    if helper is None or a.parent is None or b.parent is None:
+        return None
+    plan = _plan_for(a, [b.label], context, a.label, "and", b.label)
+    if plan is None:
+        return None
+    call = f"whybook.{helper[0]}({plan.name}, {codegen.literal(a.label)}, {codegen.literal(b.label)})"
+    return _helper_code(candidate.text, plan, call, a.library), helper[1].format(a=a.label, b=b.label)
 
 
 def _summary_lines(item: Variable) -> list[str]:
