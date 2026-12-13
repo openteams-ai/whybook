@@ -687,6 +687,22 @@ export function reviewFindings(
     }
     return -1;
   };
+  // The cell that fits a model: `m = model().fit(X, y)` or `m.fit(X, y)`. A
+  // later cell can make a name of its own with the same text, as a loop of
+  // a comprehension does.
+  const fitterOf = (name: string): number => {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const fits = new RegExp(
+      `(^|[^\\w.])${escaped}\\s*=[^=\\n][^\\n]*\\.fit\\s*\\(|(^|[^\\w.])${escaped}\\.fit\\s*\\(`,
+      'm'
+    );
+    for (let index = cells.length - 1; index >= 0; index--) {
+      if (fits.test(cells[index].source)) {
+        return index;
+      }
+    }
+    return makerOf(name, false);
+  };
   for (const variable of variables) {
     if (variable.kind === 'model') {
       // A model fitted at the top of a cell: one fitted in a loop is a step.
@@ -715,7 +731,7 @@ export function reviewFindings(
       variable.type ?? ''
     );
     if (sklearn) {
-      const at = makerOf(variable.name, false);
+      const at = fitterOf(variable.name);
       if (at >= 0) {
         findings.push({
           id: `interval:${variable.name}`,

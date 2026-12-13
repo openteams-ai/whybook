@@ -334,6 +334,37 @@ describe('The review that code can find', () => {
     ]);
   });
 
+  it('names the cell that fits a model of scikit-learn, not a later cell whose loop makes a name of the same text', () => {
+    // In the glioblastoma notebook, [11] fits m in a loop, and the
+    // comprehension of [12] loops over modules as m.
+    const fit = cell(
+      'fit',
+      11,
+      'for k in groups:\n    mu, sd = zfit(X[k]); m = model().fit((X[k] - mu) / sd, y[k])',
+      { defs: ['k', 'mu', 'sd', 'm'] }
+    );
+    const modules = cell(
+      'modules',
+      12,
+      "mod = {f'{m}|{lab}': module_stats(d, gs) for m, gs in MODS.items() for lab, d in pairs}",
+      { defs: ['mod', 'm'] }
+    );
+    expect(
+      reviewFindings(
+        [fit, modules],
+        [
+          {
+            name: 'm',
+            kind: 'other',
+            type: 'sklearn.linear_model._logistic.LogisticRegression'
+          }
+        ]
+      ).map(finding => finding.text)
+    ).toEqual([
+      "[11] fits m with scikit-learn's LogisticRegression, which gives no interval for its estimates."
+    ]);
+  });
+
   it('names many tests with no correction, and a test in a loop', () => {
     const tests = [
       cell('a', 1, 'stats.ttest_ind(a, b)\nstats.mannwhitneyu(a, b)'),
