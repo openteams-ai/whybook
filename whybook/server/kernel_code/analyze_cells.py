@@ -166,6 +166,26 @@ def _whybook_analyze_cells(args):
     }
     # The iteration limit of a fit: scikit-learn's max_iter, statsmodels' and scipy's maxiter.
     iteration_limits = {"max_iter", "maxiter", "max_iterations"}
+    # The values that show after the other chips of their cell, by the
+    # function's name (design iteration 1.165). The layout of a figure and the
+    # options that silence warnings may help in another analysis; the item
+    # that pop takes, the start that startswith looks for, the order of
+    # lowess's result and the checks of squareform name what a call works on
+    # or format its output, and change no number that the analyst reads. They
+    # come last before the cap of max_decisions, so that they give way to the
+    # others. The view holds the same lists (LAST_PARAMS in
+    # src/model/decisions.ts), for the analyses that notebooks kept before.
+    last_params = {
+        "subplots": {"nrows", "ncols", "sharex", "sharey", "squeeze"},
+        "subplot": {"nrows", "ncols", "index"},
+        "errstate": {"all", "divide", "over", "under", "invalid"},
+        "seterr": {"all", "divide", "over", "under", "invalid"},
+        "pop": {"item"},
+        "startswith": {"pat"},
+        "endswith": {"pat"},
+        "lowess": {"return_sorted"},
+        "squareform": {"checks"},
+    }
     # Calls whose arguments are not analysis choices.
     skipped_functions = {"progress", "print", "display", "range", "len", "enumerate", "zip", "format", "round"}
     # The parameters of a drawing function that shape the drawing and not a
@@ -1122,7 +1142,9 @@ def _whybook_analyze_cells(args):
                 value, text = found
                 if isinstance(value, str) and (value in known_names or any(value in cols for cols in frames.values())):
                     continue
-                add({"name": name, "value": text, "provenance": "literal", "param": name, "function": function_name}, call)
+                # A class by its own name, as the cell calls it: errstate, not errstate.__init__.
+                owner = qualname.rsplit(".", 2)[-2] if function_name == "__init__" and qualname and "." in qualname else None
+                add({"name": name, "value": text, "provenance": "literal", "param": name, "function": owner or function_name}, call)
         for node in tree.body:
             if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
                 name = node.targets[0].id
@@ -1139,7 +1161,7 @@ def _whybook_analyze_cells(args):
                         continue
                 add({"name": name, "value": found[1], "provenance": "literal", "param": None, "function": None})
         order = {"defaulted": 0, "library_default": 1, "literal": 2}
-        decisions.sort(key=lambda d: order[d["provenance"]])
+        decisions.sort(key=lambda d: (d.get("param") in last_params.get(short(d.get("function")), ()), order[d["provenance"]]))
         for decision in decisions:
             if "calls" in decision:
                 decision["calls"].sort(key=lambda call: (call["line"], call["col"]))

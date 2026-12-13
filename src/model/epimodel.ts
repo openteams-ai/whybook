@@ -229,6 +229,7 @@ import {
   callsOf,
   chosenValue,
   decisionKey,
+  inCardOrder,
   withoutDrawing
 } from './decisions';
 import { agentFindings, notAsked } from './modelquestions';
@@ -2159,6 +2160,9 @@ export class EpiModel implements IDisposable {
           )
         );
       }
+      // The layout of a figure and the values that name what a call works
+      // on show after the other chips (design iteration 1.165).
+      reading.made = inCardOrder(reading.made);
     }
     // Only a cell with such a decision reads its outputs.
     const stalled =

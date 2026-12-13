@@ -7,6 +7,7 @@ import {
   chosenValue,
   decisionChips,
   decisionKey,
+  inCardOrder,
   libraryOf,
   sameValue,
   sourceNote,
@@ -591,5 +592,110 @@ describe('where a default comes from', () => {
       'dropna = True',
       'parameter dropna of DataFrame.groupby, line 3'
     ]);
+  });
+});
+
+/**
+ * The chips of the three published analyses that the owner opened in
+ * Whybook (design iteration 1.165), in the order that the kernel listed
+ * them before it put the layout of a figure, the options that silence
+ * warnings and the values that name what a call works on after the others.
+ */
+describe('the order of the chips of a card', () => {
+  const value = (
+    name: string,
+    text: string,
+    fn: string | null,
+    provenance: IDecision['provenance'] = 'literal'
+  ): IDecision => ({
+    name,
+    value: text,
+    provenance,
+    param: fn ? name : null,
+    function: fn
+  });
+  const texts = (decisions: IDecision[]) =>
+    decisions.map(decision => `${decision.name} ${decision.value}`);
+
+  it('puts the layout of a figure after a value that changes a result', () => {
+    const kept = [
+      value('nrows', '2', 'subplots'),
+      value('ncols', '1', 'subplots'),
+      value('sharex', 'True', 'subplots'),
+      value('MIN_READS', '100', null)
+    ];
+    expect(texts(inCardOrder(kept))).toEqual([
+      'MIN_READS 100',
+      'nrows 2',
+      'ncols 1',
+      'sharex True'
+    ]);
+  });
+
+  it('puts the order of the result of lowess after the span and the quantile of the GC step of the ENCODE notebook', () => {
+    const kept = [
+      value('trim_m', '0.3', 'tmm_factors', 'defaulted'),
+      value('trim_a', '0.05', 'tmm_factors', 'defaulted'),
+      value('frac', '0.75', 'lowess'),
+      value('return_sorted', 'False', 'lowess'),
+      value('x2', '0', 'maximum'),
+      value('q', '0.75', 'quantile')
+    ];
+    expect(texts(inCardOrder(kept))).toEqual([
+      'trim_m 0.3',
+      'trim_a 0.05',
+      'frac 0.75',
+      'x2 0',
+      'q 0.75',
+      'return_sorted False'
+    ]);
+  });
+
+  it('puts the options that silence warnings last, also where a notebook kept them under __init__', () => {
+    const kept = [
+      value('divide', "'ignore'", '__init__'),
+      value('invalid', "'ignore'", 'errstate'),
+      value('method', "'pearson'", 'DataFrame.corr', 'library_default'),
+      value('tolerance', '0.0001', 'combat', 'defaulted')
+    ];
+    expect(texts(inCardOrder(kept))).toEqual([
+      "method 'pearson'",
+      'tolerance 0.0001',
+      "divide 'ignore'",
+      "invalid 'ignore'"
+    ]);
+  });
+
+  it('puts the checks of squareform after the methods of the clustering', () => {
+    const kept = [
+      value('checks', 'False', 'squareform'),
+      value('method', "'pearson'", 'DataFrame.corr', 'library_default'),
+      value('method', "'complete'", 'linkage')
+    ];
+    expect(texts(inCardOrder(kept))).toEqual([
+      "method 'pearson'",
+      "method 'complete'",
+      'checks False'
+    ]);
+  });
+
+  it('keeps the order of a card whose chips that name what a call works on already come last, as the read of the fetal gut table', () => {
+    const kept = [
+      value('header', "'infer'", 'pandas.read_csv', 'library_default'),
+      value('skiprows', '1', 'read_csv'),
+      value('index_col', '0', 'read_csv'),
+      value('item', "'Taxonomy'", 'pop'),
+      value('pat', "'OTU_'", 'startswith')
+    ];
+    expect(inCardOrder(kept)).toEqual(kept);
+  });
+
+  it('keeps a parameter of another function with the same name in its place', () => {
+    const kept = [
+      value('item', "'a'", 'get'),
+      value('pat', "'x'", 'replace'),
+      value('MIN_DAYS', '14', null)
+    ];
+    expect(inCardOrder(kept)).toEqual(kept);
   });
 });

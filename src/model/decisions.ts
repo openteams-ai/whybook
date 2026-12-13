@@ -725,6 +725,47 @@ export function withoutDrawing(decisions: IDecision[]): IDecision[] {
 }
 
 /**
+ * The values that show after the other chips of their card, by the name of
+ * the function (design iteration 1.165). The layout of a figure and the
+ * options that silence warnings may help in another analysis. The item that
+ * pop takes, the start that startswith looks for, the order of lowess's
+ * result and the checks of squareform name what a call works on or format
+ * its output, and change no number that the analyst reads. The kernel's
+ * analysis holds the same lists (last_params in
+ * whybook/server/kernel_code/analyze_cells.py); a notebook kept before it
+ * named errstate by its `__init__`.
+ */
+const LAST_PARAMS = new Map<string, string[]>([
+  ['subplots', ['nrows', 'ncols', 'sharex', 'sharey', 'squeeze']],
+  ['subplot', ['nrows', 'ncols', 'index']],
+  ['errstate', ['all', 'divide', 'over', 'under', 'invalid']],
+  ['seterr', ['all', 'divide', 'over', 'under', 'invalid']],
+  ['__init__', ['divide', 'over', 'under', 'invalid']],
+  ['pop', ['item']],
+  ['startswith', ['pat']],
+  ['endswith', ['pat']],
+  ['lowess', ['return_sorted']],
+  ['squareform', ['checks']]
+]);
+
+/** Whether a decision shows after the other chips of its card (LAST_PARAMS). */
+export function showsLast(decision: IDecision): boolean {
+  const listed = LAST_PARAMS.get(shortFunction(decision));
+  return !!listed && !!decision.param && listed.includes(decision.param);
+}
+
+/**
+ * The decisions of a card in the order of their chips: those that show last
+ * (LAST_PARAMS) after the others, and each group in the order it came.
+ */
+export function inCardOrder(decisions: IDecision[]): IDecision[] {
+  return [
+    ...decisions.filter(decision => !showsLast(decision)),
+    ...decisions.filter(showsLast)
+  ];
+}
+
+/**
  * Whether a decision found in a cell is the value that the analyst chose:
  * the same parameter or name, and the same value. A branch renames what its
  * cell defines, so `x = 7` in a branch of the cell that defines `x` reads
