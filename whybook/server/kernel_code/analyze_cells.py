@@ -1,8 +1,9 @@
 """Static analysis of notebook cells against the live kernel namespace.
 
-For each cell: the names it defines and uses, the data frame columns it
-touches, its decisions, and the sections of the user's own files it depends
-on. A decision is a value that changes the result:
+For each cell: the names it defines and uses, the names that only a loop
+of it assigns, the data frame columns it touches, its decisions, and the
+sections of the user's own files it depends on. A decision is a value that
+changes the result:
 
 - ``defaulted``: a parameter of the user's own function left at its default,
   such as ``min_days=MIN_DAYS`` in ``prep.drop_sparse``;
@@ -943,6 +944,40 @@ def _whybook_analyze_cells(args):
                 found.append(text)
         return found
 
+    def loop_names(tree):
+        """The names that only a loop of the cell assigns, such as ``i`` of ``for i in range(40)``.
+
+        Each holds what the loop's last pass left, and no setting of the
+        analysis: GPT-6 Luna read the counter of a bootstrap as its number of
+        draws, and the last base of a sweep as the base of the analysis.
+        """
+        inside, outside = set(), set()
+
+        def visit(node, looped):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                (inside if looped else outside).add(node.name)
+                return
+            if isinstance(node, (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+                return
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                (inside if looped else outside).add(node.id)
+            elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                (inside if looped else outside).update((alias.asname or alias.name).split(".")[0] for alias in node.names)
+            # The else of a loop runs once, after its last pass.
+            if isinstance(node, (ast.For, ast.AsyncFor)):
+                passes, once = [node.target, *node.body], [node.iter, *node.orelse]
+            elif isinstance(node, ast.While):
+                passes, once = [node.test, *node.body], node.orelse
+            else:
+                passes, once = [], list(ast.iter_child_nodes(node))
+            for child in passes:
+                visit(child, True)
+            for child in once:
+                visit(child, looped)
+
+        visit(tree, False)
+        return sorted(inside - outside)
+
     def analyze(source):
         tree = parse(source)
         defs, uses, strings = [], [], []
@@ -1167,6 +1202,7 @@ def _whybook_analyze_cells(args):
                 decision["calls"].sort(key=lambda call: (call["line"], call["col"]))
         result = {
             "defs": sorted(set(defs)),
+            "loops": loop_names(tree),
             "uses": sorted({u for u in uses if u in known_names and not hasattr(builtins, u)}),
             "formulas": formulas,
             "columns": touched,

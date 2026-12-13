@@ -63,6 +63,14 @@ RULES |= {
 # p-value is written depends on the field: "< 0.001" in most journals, e notation in
 # genomics, where its size matters against thresholds such as 5e-8.
 RULES |= {"p-values": 'Never round a p-value to 0: write a small one as its field does, such as "< 0.001", or 3.2e-12 in genomics.'}
+# The real answers of GPT-6 Luna: a test of the month pattern on swept, the frame that the
+# last pass of a sweep left at a base of 18 °C (research/model_access/real-answers.md).
+RULES |= {
+    "what a loop left": (
+        'A variable with "loop" was left by a loop of the cell that "loop" names, and holds what the last pass made, such as'
+        " the last value that a sweep tried. It is no setting of the analysis, and no data to analyse."
+    )
+}
 
 
 def words(text):
@@ -91,9 +99,10 @@ def test_the_rules_keep_the_prompt_short():
     # and 6,428 became 6,765 with the codes in a figure and the causal diagram
     # (design iteration 1.108), 6,810 with the rule for a second notebook (1.113),
     # 6,920 with how to write a small p-value, and 6,953 with the number of cells
-    # that most answers take, in place of the limit of 8 cells (1.127), and 6,992 with
-    # the "url_variable" of a table of a database on a server (1.161).
-    assert len(request().system_prompt()) < 7000
+    # that most answers take, in place of the limit of 8 cells (1.127), 6,992 with
+    # the "url_variable" of a table of a database on a server (1.161), and 7,207
+    # with what a loop left (1.168).
+    assert len(request().system_prompt()) < 7250
 
 
 async def test_the_rules_reach_the_model_through_the_claude_agent_sdk(monkeypatch):

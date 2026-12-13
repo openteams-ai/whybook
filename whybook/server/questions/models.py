@@ -95,6 +95,9 @@ class Variable:
     # kernel's listing gives them: a date as "2025-02-10 00:00:00".
     minimum: str | int | float | None = None
     maximum: str | int | float | None = None
+    # The label of the cell whose loop alone assigns the variable, such as
+    # "[5b]" for the i of a bootstrap: it holds what the loop's last pass left.
+    loop: str | None = None
 
     @property
     def missing_fraction(self) -> float:
@@ -141,12 +144,13 @@ class Variable:
             library=_library(data),
             minimum=_scalar(data.get("min")),
             maximum=_scalar(data.get("max")),
+            loop=data["loop"] if isinstance(data.get("loop"), str) and data["loop"] else None,
         )
 
     def to_state(self) -> dict[str, Any]:
         """The summary sent to a ranking or generating model."""
         state: dict[str, Any] = {"name": self.label, "kind": self.kind}
-        for key in ("parent", "tag", "rows", "missing", "unique", "n_columns", "value"):
+        for key in ("parent", "tag", "rows", "missing", "unique", "n_columns", "value", "loop"):
             value = getattr(self, key)
             if value is not None:
                 state[key] = value

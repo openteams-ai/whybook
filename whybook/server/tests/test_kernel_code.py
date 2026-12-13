@@ -248,6 +248,27 @@ def test_definitions_uses_and_columns(demo):
     assert weekly["columns"]["diary"] == ["pain_score", "patient_id", "week"]
 
 
+def test_a_cell_lists_the_names_that_only_a_loop_assigns(demo):
+    # Each holds what the last pass left: GPT-6 Luna read i, the counter of the bootstrap, as its number of draws.
+    assert demo.analysis["ordinal"].get("loops") == ["fit", "i", "sample"]
+    source = "\n".join(
+        [
+            "total = 0",
+            "for i, x in enumerate(values):",
+            "    step = x * 2",
+            "    total += step",
+            "squares = [y * y for y in values]",
+            "while total > 10:",
+            "    total -= 1",
+            "    rest = total",
+            "else:",
+            "    done = True",
+        ]
+    )
+    analysis = demo.kernel("analyze_cells", {"cells": [{"id": "loops", "source": source}]})["cells"]["loops"]
+    assert analysis.get("loops") == ["i", "rest", "step", "x"]
+
+
 def test_a_frame_built_from_its_columns_and_shown_names_no_column(demo):
     # The keys that build a frame, and head(), which shows all of it, analyse
     # nothing: the Exploration panel counts a column once a cell uses it.

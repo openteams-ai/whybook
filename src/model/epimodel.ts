@@ -2751,6 +2751,18 @@ export class EpiModel implements IDisposable {
     );
   }
 
+  /**
+   * The label of the cell whose loop alone assigns this name, such as `i`
+   * of a bootstrap: the variable holds what the loop's last pass left.
+   */
+  private _loopLabel(
+    name: string,
+    definitions: Map<string, IEpiCell>
+  ): string | undefined {
+    const cell = definitions.get(name);
+    return cell?.analysis?.loops?.includes(name) ? cell.label : undefined;
+  }
+
   // What the server needs.
 
   itemJSON(item: IItem):
@@ -2759,7 +2771,7 @@ export class EpiModel implements IDisposable {
       })
     | Pick<IItem, 'kind' | 'name' | 'label' | 'connection' | 'schema' | 'table'>
     | IColumn
-    | Omit<IVariable, 'columns' | 'groups' | 'terms'>
+    | (Omit<IVariable, 'columns' | 'groups' | 'terms'> & { loop?: string })
     | null {
     if (item.kind === 'table' && item.connection) {
       return {
@@ -2789,7 +2801,8 @@ export class EpiModel implements IDisposable {
       return null;
     }
     const { columns, groups, terms, ...rest } = variable;
-    return rest;
+    const loop = this._loopLabel(variable.name, this.definitions());
+    return loop ? { ...rest, loop } : rest;
   }
 
   /** A file's path from the notebook's folder, where the kernel runs: the path its code reads. */
@@ -6465,6 +6478,7 @@ export class EpiModel implements IDisposable {
         }
       }
     }
+    const definitions = this.definitions();
     return {
       question: { text: option.text, type: option.type },
       // The model writes the cell in the kernel's language.
@@ -6504,6 +6518,9 @@ export class EpiModel implements IDisposable {
         .filter(variable => !later?.has(variable.name))
         .map(variable => ({
           ...variable,
+          // A loop's variable holds what its last pass made (design
+          // iteration 1.168).
+          loop: this._loopLabel(variable.name, definitions),
           columns: variable.columns?.slice(0, 30),
           groups: variable.groups?.map(group => ({
             label: group.label,

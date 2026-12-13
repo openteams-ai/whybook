@@ -201,6 +201,12 @@ export interface IAttachment {
 
 export interface ICellAnalysis {
   defs: string[];
+  /**
+   * The names that only a loop of the cell assigns, such as `i` of
+   * `for i in range(40)`: each holds what the loop's last pass left. An
+   * analysis that a notebook kept from an older version has none.
+   */
+  loops?: string[];
   uses: string[];
   formulas: string[];
   columns: Record<string, string[]>;

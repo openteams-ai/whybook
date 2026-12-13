@@ -46,6 +46,9 @@ the cell, and reads the code only to check it.
 
 Rules for the code:
 - Use only the variables in "variables" and the packages in "packages".
+- A variable with "loop" was left by a loop of the cell that "loop" names, and holds what the
+  last pass made, such as the last value that a sweep tried. It is no setting of the analysis,
+  and no data to analyse.
 - Write the code in the library of the data frames it uses: a variable's "type" names it{frames}.
   Do not convert a frame to another library.
 - A file or a database table in "selected" is not in the kernel yet: load it first, with the

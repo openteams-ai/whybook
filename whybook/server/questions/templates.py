@@ -88,9 +88,10 @@ def _column_of(a: Variable, b: Variable | None) -> bool:
     return b is not None and a.parent == b.name
 
 
-def _has_value(a: Variable, b: Variable | None) -> bool:
-    # A key or a token comes without its value, and is no modelling choice.
-    return a.value is not None
+def _chosen(a: Variable, b: Variable | None) -> bool:
+    # A key or a token comes without its value, and a loop's variable holds
+    # what its last pass left: neither is a modelling choice.
+    return a.value is not None and a.loop is None
 
 
 TEMPLATES: tuple[Template, ...] = (
@@ -112,7 +113,7 @@ TEMPLATES: tuple[Template, ...] = (
     Template("frame_missing", "Which columns of {a} have missing values?", "quality", ("dataframe",), 0.60),
     Template("duplicates", "Does {a} contain duplicated rows?", "quality", ("dataframe",), 0.45),
     Template("row_key", "Which columns identify a row of {a}?", "descriptive", ("dataframe",), 0.40),
-    Template("constant_choice", "Why is {a} set to {value}, and do the results depend on it?", "model", ("constant",), 0.60, _has_value),
+    Template("constant_choice", "Why is {a} set to {value}, and do the results depend on it?", "model", ("constant",), 0.60, _chosen),
     # Two variables.
     Template("association", "Is {a} associated with {b}?", "association", ("numeric", "numeric"), 0.75),
     Template("linearity", "Is the relation between {a} and {b} linear?", "model", ("numeric", "numeric"), 0.45),

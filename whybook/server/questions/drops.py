@@ -520,6 +520,19 @@ def _constant_onto_cell(constant: Variable, cell: CellInfo, context: Context) ->
     return options
 
 
+def _loop_note(constant: Variable) -> str | None:
+    """Why a constant that a loop assigns, such as the i of a bootstrap, gets no question about its value.
+
+    GPT-6 Luna answered "What changes if i changes?" with a bootstrap of i
+    draws, and "Why is base set to 18.0?" with an analyst's choice, where
+    18.0 was the last base of a sweep (design iteration 1.168).
+    """
+    if constant.kind != "constant" or not constant.loop:
+        return None
+    value = f", {constant.value}," if constant.value else ""
+    return f"{constant.label} comes from the loop in {constant.loop}: its value{value} is what the last pass left, not a setting."
+
+
 def _loop_over(cell: CellInfo, decision: Decision, values: list[str]) -> str | None:
     """A branch that re-runs the cell once for each value of a constant it uses.
 
@@ -559,7 +572,7 @@ def _onto_cell(request: DropRequest) -> tuple[list[Candidate], str | None]:
     if source.kind in FRAME_KINDS:
         return _frame_onto_cell(source, cell, context), None
     if source.kind == "constant":
-        return _constant_onto_cell(source, cell, context), None
+        return ([] if source.loop else _constant_onto_cell(source, cell, context)), _loop_note(source)
     if source.kind == "model":
         after = Placement("new", cell.id, f"new cell after {cell.label}")
         return [
@@ -983,7 +996,7 @@ def _self_options(request: DropRequest, item: Variable, home: Placement) -> list
                 by_group = f"whybook.by_group({plan.name}, {codegen.literal(item.label)}, {codegen.literal(site)})"
                 code = "\n".join([codegen.comment(f"Is {item.label} measured consistently across {site}s?"), *imports, "import whybook", ""] + plan.lines + [by_group])
                 options.append(_option(f"Is {as_data(item.label)} measured consistently across {site}s?", "quality", 0.55, home, code, "Summary per level · ~3 s", item.name))
-    elif item.kind == "constant":
+    elif item.kind == "constant" and not item.loop:
         options.append(_option(f"Where does {as_code(item.label)} come from, and what uses it?", "model", 0.6, preview, None, "Shown in Contents", item.name))
     known = {plain(option.text) for option in options}
     # The summary of a column of dates gives its first and last dates and its longest gap.
@@ -1020,6 +1033,7 @@ def drop_options(request: DropRequest) -> dict[str, Any]:
         home = next((p for p in placements if p.kind != "preview"), placements[0])
         if self_drop:
             options = _self_options(request, source, home)
+            note = _loop_note(source)
             title = f"{source.label} (itself)"
         else:
             options, note = _pair_options(request, source, target, placements[0])

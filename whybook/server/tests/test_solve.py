@@ -169,6 +169,12 @@ def test_a_cell_is_told_not_to_delete_what_the_notebook_made():
     assert "Never delete a module or a name that the notebook made: later cells use them." in prompt
 
 
+def test_a_cell_is_told_what_a_loop_left():
+    # GPT-6 Luna wrote a branch with i, the counter of a bootstrap, as its number of draws.
+    prompt = " ".join(SYSTEM_PROMPT.split())
+    assert 'A variable with "loop" was left by a loop of the cell that "loop" names, and holds what the last pass made' in prompt
+
+
 def test_the_summary_says_what_the_cell_computes_and_never_what_the_output_will_show():
     # The model writes the summary before the cell runs. Asked for what the output shows, 15 of
     # 34 summaries on the pain diary claimed a curve that the data do not show, such as "Lowess

@@ -413,6 +413,9 @@ Rules for the analysis:
 
 Rules for the code:
 - Use only the variables in "variables" and the packages in "packages".
+- A variable with "loop" was left by a loop of the cell that "loop" names, and holds what the
+  last pass made, such as the last value that a sweep tried. It is no setting of the analysis,
+  and no data to analyse.
 - Write the code in the library of the data frames it uses: a variable's "type" names it.
 - Do not change existing variables: work on copies. Give the frame or the value that answers
   the question a plain name that says what it holds, such as diary_long. Start the name of a

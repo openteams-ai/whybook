@@ -94,3 +94,58 @@ describe('the variables of an answer of one cell', () => {
     ]);
   });
 });
+
+describe('a variable that only a loop assigns', () => {
+  // GPT-6 Luna read i, the counter of a bootstrap, as its number of draws.
+  function bootstrap() {
+    const { model } = fakeModel([
+      { id: 'load', source: 'diary = load()' },
+      { id: 'boot', source: 'for i in range(40):\n    fit = refit(diary, i)' }
+    ]);
+    model.bridge.analysis = (id: string, source: string) =>
+      id === 'boot'
+        ? { ...analysisOf(source), defs: ['fit', 'i'], loops: ['fit', 'i'] }
+        : analysisOf(source);
+    const boot = model.codeCells().find((cell: any) => cell.id === 'boot');
+    return { model, label: boot.label as string };
+  }
+
+  it('names the cell of its loop in what the model reads', () => {
+    const { model, label } = bootstrap();
+    model.bridge.snapshot = {
+      variables: [
+        frame('diary'),
+        { name: 'i', label: 'i', kind: 'constant', value: '39' }
+      ],
+      packages: {}
+    };
+    const body = model._solveBody(
+      { id: 'q', text: 'Is the trend linear?', type: 'model' },
+      { kind: 'new', cell: 'boot', label: '' },
+      null,
+      null
+    );
+    expect(
+      body.variables.map((variable: IVariable & { loop?: string }) => [
+        variable.name,
+        variable.loop
+      ])
+    ).toEqual([
+      ['diary', undefined],
+      ['i', label]
+    ]);
+  });
+
+  it('names the cell of its loop in the item of a drop', () => {
+    const { model, label } = bootstrap();
+    model.variable = (name: string): IVariable => ({
+      name,
+      label: name,
+      kind: 'constant',
+      value: '39'
+    });
+    expect(model.itemJSON({ kind: 'variable', name: 'i', label: 'i' })).toEqual(
+      { name: 'i', label: 'i', kind: 'constant', value: '39', loop: label }
+    );
+  });
+});

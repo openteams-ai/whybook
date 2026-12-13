@@ -1,6 +1,7 @@
 import pytest
 
 from whybook.server.questions import templates
+from whybook.server.questions.drops import DropRequest, drop_options
 from whybook.server.questions.models import AskedQuestion, Candidate, Context, Selection, Variable
 from whybook.server.questions.rankers import model_state, score_candidate
 from whybook.server.questions.marks import plain
@@ -67,6 +68,25 @@ def test_requirements_filter_templates():
 
 def test_constant():
     assert texts(Selection(ALPHA, ALPHA)) == {"Why is alpha set to 0.05, and do the results depend on it?"}
+
+
+# GPT-6 Luna read i, the counter of the bootstrap in [5b], as a number of draws, and the 18.0
+# that a sweep left in base as the analyst's choice (research/model_access/real-answers.md).
+LOOP_I = {"name": "i", "label": "i", "kind": "constant", "value": "39", "loop": "[5b]"}
+RIBBON_CELL = {"id": "c5", "label": "[5]", "source": 'whybook.ribbon(weekly, x="week", y="pain_score", n_boot=1000)', "uses": ["weekly"]}
+LOOP_NOTE = "i comes from the loop in [5b]: its value, 39, is what the last pass left, not a setting."
+
+
+def test_a_loop_variable_dropped_onto_itself_gets_a_note_in_place_of_questions_about_its_value():
+    result = drop_options(DropRequest.from_json({"source": LOOP_I, "target": {"item": LOOP_I}, "cells": [RIBBON_CELL], "context": {}}))
+    assert [option["text"] for option in result["options"]] == []
+    assert result["note"] == LOOP_NOTE
+
+
+def test_a_loop_variable_dropped_onto_a_cell_gets_a_note_in_place_of_questions_about_its_value():
+    result = drop_options(DropRequest.from_json({"source": LOOP_I, "target": {"cell": RIBBON_CELL}, "cells": [RIBBON_CELL], "context": {}}))
+    assert [option["text"] for option in result["options"]] == []
+    assert result["note"] == LOOP_NOTE
 
 
 def test_selection_from_json_rejects_unknown_kind():
