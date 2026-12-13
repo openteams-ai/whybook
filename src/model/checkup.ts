@@ -573,16 +573,74 @@ const RANDOM_CALLS =
 const SEEDED = /\b(random_state|seed|rng)\s*=|default_rng\s*\(\s*[^\s)]/;
 
 /**
+ * A cell's code without its comments and the text of its strings, so that
+ * `# bootstrap (patients)` reads as no call. A string keeps its quotes.
+ */
+function codeOf(source: string): string {
+  let code = '';
+  for (let index = 0; index < source.length; index++) {
+    const char = source[index];
+    if (char === '#') {
+      const end = source.indexOf('\n', index);
+      index = end < 0 ? source.length : end - 1;
+    } else if (char === '"' || char === "'") {
+      const quote = source.startsWith(char.repeat(3), index)
+        ? char.repeat(3)
+        : char;
+      let next = index + quote.length;
+      while (
+        next < source.length &&
+        !source.startsWith(quote, next) &&
+        (quote.length === 3 || source[next] !== '\n')
+      ) {
+        next += source[next] === '\\' ? 2 : 1;
+      }
+      code += quote + quote;
+      index = next + quote.length - 1;
+    } else {
+      code += char;
+    }
+  }
+  return code;
+}
+
+/** The functions that the cells define: a call of one draws nothing of its own, as its body is read where it is. */
+export function definedFunctions(sources: string[]): Set<string> {
+  const names = new Set<string>();
+  for (const source of sources) {
+    for (const match of source.matchAll(/^\s*def\s+([A-Za-z_]\w*)\s*\(/gm)) {
+      names.add(match[1]);
+    }
+  }
+  return names;
+}
+
+/**
  * Whether a cell draws random numbers with no seed: a call that samples,
  * with no seed in its arguments, `default_rng()` with none, or numpy's
- * global generator while no cell up to this one seeds it.
+ * global generator while no cell up to this one seeds it. A comment or a
+ * string is no call, and neither are the definition and the calls of a
+ * function that the notebook defines (`own`), whose body the rule reads in
+ * its own cell: `def bootstrap(y, seed=SEED)` seeds its draws by default.
  */
-export function unseeded(source: string, seededBefore: boolean): boolean {
-  for (const match of source.matchAll(RANDOM_CALLS)) {
-    const open = (match.index ?? 0) + match[0].length - 1;
-    const args = callArguments(source, open);
+export function unseeded(
+  source: string,
+  seededBefore: boolean,
+  own: ReadonlySet<string> = new Set()
+): boolean {
+  const code = codeOf(source);
+  for (const match of code.matchAll(RANDOM_CALLS)) {
+    const at = match.index ?? 0;
+    if (
+      /\bdef\s+$/.test(code.slice(Math.max(0, at - 8), at)) ||
+      (match[1] && own.has(match[1]))
+    ) {
+      continue;
+    }
+    const open = at + match[0].length - 1;
+    const args = callArguments(code, open);
     if (match[2]) {
-      if (!seededBefore && !/\bnp\.random\.seed\s*\(/.test(source)) {
+      if (!seededBefore && !/\bnp\.random\.seed\s*\(/.test(code)) {
         return true;
       }
       continue;
@@ -726,9 +784,10 @@ export function reviewFindings(
     )
   );
   // Random draws with no seed.
+  const own = definedFunctions(cells.map(cell => cell.source));
   let seeded = false;
   for (const cell of cells) {
-    if (unseeded(cell.source, seeded)) {
+    if (unseeded(cell.source, seeded, own)) {
       findings.push({
         id: `seed:${cell.id}`,
         text: `${nameOf(cell)} draws random numbers with no seed: another run gives other numbers.`,

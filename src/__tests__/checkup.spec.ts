@@ -422,6 +422,29 @@ describe('The review that code can find', () => {
       '[3] draws random numbers with no seed: another run gives other numbers.'
     ]);
   });
+
+  it('reads no draw in a comment, nor in the definition and the calls of a function of the notebook', () => {
+    // The glioblastoma notebook seeds its generator in [1], and [9] has a
+    // comment "bootstrap (patients, within cohort)"; survshap-breast's
+    // bootstrap takes its seed from its default.
+    const findings = reviewFindings(
+      [
+        cell('a', 1, 'rng = np.random.default_rng(20261014)'),
+        cell(
+          'b',
+          9,
+          '# ------ bootstrap (patients, within cohort)\nfor _ in range(2000):\n    ia = rng.integers(0, 10, 10)'
+        ),
+        cell(
+          'c',
+          10,
+          'def bootstrap(y, B=N_BOOT, seed=SEED):\n    rng = np.random.RandomState(seed)\n    return [rng.randint(0, len(y), len(y)) for _ in range(B)]\n\nboot = bootstrap(y)'
+        )
+      ],
+      []
+    );
+    expect(findings).toEqual([]);
+  });
 });
 
 describe('What have I forgotten?', () => {
