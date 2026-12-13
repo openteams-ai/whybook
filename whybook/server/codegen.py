@@ -676,6 +676,31 @@ def deleted_names(source: str) -> set[str]:
     }
 
 
+def kept_names(source: str) -> set[str] | None:
+    """The names that a cell leaves in the namespace: what it assigns, imports or defines at its own level, less what its top level deletes.
+
+    None for code that does not parse.
+    """
+    tree = _parse(source)
+    if tree is None:
+        return None
+    found: set[str] = set()
+    pending: list[ast.AST] = list(tree.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            found.add(node.name)
+            continue
+        if isinstance(node, (ast.Lambda, *_COMPREHENSIONS)):
+            continue
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            found.update((alias.asname or alias.name).split(".")[0] for alias in node.names if alias.name != "*")
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            found.add(node.id)
+        pending.extend(ast.iter_child_nodes(node))
+    return found - deleted_names(source)
+
+
 # Model formulas: the terms of the right side, and the column each factor
 # reads, for the template that crosses a model's exposure with a column
 # (design iteration 1.94).

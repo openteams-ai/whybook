@@ -154,6 +154,21 @@ def test_a_branch_is_told_to_keep_its_names_apart_from_the_notebook_and_other_br
     assert "another branch" not in new
 
 
+def test_an_edit_is_told_to_keep_the_names_of_its_cell():
+    # Told to work on copies, GPT-6 Luna renamed an edited cell's weekly to _weekly and deleted it.
+    question = {"text": "Is the trajectory in [4] what [5] estimates?", "type": "model"}
+    cell = {"label": "[4]", "source": "weekly = diary.groupby('week', as_index=False)['pain_score'].mean()"}
+    edit = " ".join(json.loads(SolveRequest.from_json({"question": question, "placement": "edit", "cell": cell}).prompt())["task"].split())
+    assert 'Assign every name that the cell assigns or imports under the same name, even when "variables" lists it' in edit
+    assert "the rules on copies and on new variables are for what you add" in edit
+
+
+def test_a_cell_is_told_not_to_delete_what_the_notebook_made():
+    # GPT-6 Luna ended an edit with del switch_data_copy, fit_copy, pd, smf.
+    prompt = " ".join(SYSTEM_PROMPT.split())
+    assert "Never delete a module or a name that the notebook made: later cells use them." in prompt
+
+
 def test_the_summary_says_what_the_cell_computes_and_never_what_the_output_will_show():
     # The model writes the summary before the cell runs. Asked for what the output shows, 15 of
     # 34 summaries on the pain diary claimed a curve that the data do not show, such as "Lowess
@@ -227,6 +242,41 @@ async def test_code_that_still_does_not_parse_reaches_the_analyst_after_two_call
     assert len(prompts) == 2
     assert found[-1]["cell"]["code"] == "x = (1,"
     assert found[-1]["cost_usd"] == pytest.approx(0.02)
+
+
+def edit_request(source):
+    question = {"text": "Is the trajectory in [4] what [5] estimates?", "type": "model"}
+    defined = ["diary", "weekly", "whybook"]
+    return SolveRequest.from_json({"question": question, "placement": "edit", "cell": {"label": "[4]", "source": source}, "defined": defined})
+
+
+async def test_an_edit_that_no_longer_assigns_a_name_of_its_cell_goes_back_to_the_model_once(monkeypatch):
+    # GPT-6 Luna renamed weekly to _weekly and deleted it, with its own helper _ax.
+    source = "import whybook\nweekly = diary.groupby('week', as_index=False)['pain_score'].mean()\nwhybook.ribbon(weekly)"
+    renamed = "import whybook\n_weekly = diary.groupby('week', as_index=False)['pain_score'].mean()\n_ax = whybook.ribbon(_weekly)\ndel _weekly, _ax"
+    kept = "import whybook\nweekly = diary.groupby('week', as_index=False)['pain_score'].mean()\n_ax = whybook.ribbon(weekly)\ndel _ax"
+    prompts = replying(monkeypatch, [{"summary": "s", "code": renamed}, {"summary": "s", "code": kept}])
+    found = [event async for event in solve(edit_request(source), Whybook())]
+    assert len(prompts) == 2
+    assert prompts[1]["previous_attempt"] == {
+        "code": renamed,
+        "error": 'The code no longer assigns weekly, which the cell in "cell" assigns and later cells may read: assign them under the same names.',
+    }
+    assert found[-1]["cell"]["code"] == kept
+
+
+async def test_code_that_deletes_a_name_of_the_notebook_goes_back_to_the_model_once(monkeypatch):
+    # GPT-6 Luna ended an edit with del switch_data_copy, fit_copy, pd, smf. Another cell's
+    # helper, such as _rows, is no loss.
+    question = {"text": "Add base_temp_c as a covariate", "type": "model"}
+    request = SolveRequest.from_json({"question": question, "placement": "new", "defined": ["pd", "smf", "peak_monthly", "_rows"]})
+    deleting = "import pandas as pd\n_rows = peak_monthly.copy()\nshare = _rows['peak_share'].mean()\ndel _rows, pd\nshare"
+    kept = "import pandas as pd\n_rows = peak_monthly.copy()\nshare = _rows['peak_share'].mean()\ndel _rows\nshare"
+    prompts = replying(monkeypatch, [{"summary": "s", "code": deleting}, {"summary": "s", "code": kept}])
+    found = [event async for event in solve(request, Whybook())]
+    assert len(prompts) == 2
+    assert prompts[1]["previous_attempt"]["error"] == "The code deletes pd, which the notebook defines and later cells may read: do not delete them."
+    assert found[-1]["cell"]["code"] == kept
 
 
 def test_ipython_lines_and_cell_magics_are_no_syntax_error():

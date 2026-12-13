@@ -7,7 +7,9 @@ guess, and 15 of 34 such summaries claimed a curve that the data do not show
 (research/model_access/demo-model.md). The frontend inserts the cell, runs
 it in the user's kernel, and keeps the question and the assumptions in the
 cell metadata. Python code that does not parse goes back to the model once,
-as ``previous_attempt`` with Python's error, before the analyst sees it.
+as ``previous_attempt`` with Python's error, before the analyst sees it. So
+does code that takes a name from the cells after it: an edit that no longer
+assigns a name of its cell, or a ``del`` of a name that the notebook defines.
 """
 
 from __future__ import annotations
@@ -52,7 +54,8 @@ Rules for the code:
 - Do not change existing variables. Work on copies.
 - Keep the kernel namespace clean: the analyst sees every variable the cell leaves behind.
   Leave at most one new variable, named after what it holds, and delete the other
-  intermediate values at the end of the cell{remove}.
+  intermediate values at the end of the cell{remove}. Never delete a module or a name
+  that the notebook made: later cells use them.
 - Load every module or package the cell uses at its top{load}, even when an earlier cell
   does, so the cell also runs in a notebook that never did.
 - Keep the cell short: at most 30 lines, and no functions or classes unless the question needs them.
@@ -112,7 +115,13 @@ def system_prompt(name: str | None = None) -> str:
 SYSTEM_PROMPT = system_prompt("python")
 
 PLACEMENT_PROMPTS = {
-    "edit": "Rewrite the cell in \"cell\" so that it also does what the question asks. Return the full new source of the cell. Keep what the cell already does.",
+    # Told to work on copies, GPT-6 Luna renamed an edited cell's weekly to _weekly and deleted it,
+    # and the cells that read weekly stopped (design iteration 1.166).
+    "edit": (
+        "Rewrite the cell in \"cell\" so that it also does what the question asks. Return the full new source of the cell. "
+        "Keep what the cell already does. Assign every name that the cell assigns or imports under the same name, "
+        "even when \"variables\" lists it, since later cells read it: the rules on copies and on new variables are for what you add."
+    ),
     # A branch runs in a subshell, at the same time as the original and other branches, in the same namespace.
     "branch": (
         "Write a branch of the cell in \"cell\": the same analysis with the change the question asks for. "
@@ -492,9 +501,9 @@ async def solve(request: SolveRequest, config: Whybook) -> AsyncIterator[claude.
             if event["type"] == "result":
                 event["cell"] = complete_cell(event.pop("output"), request.defined, request.language)
                 code = event["cell"].get("code")
-                error = syntax_error(code) if python and round == 0 and isinstance(code, str) else None
+                error = (syntax_error(code) or taken_names(code, request)) if python and round == 0 and isinstance(code, str) else None
                 if error:
-                    # One more call, with the code and Python's error: the model fixes what it wrote.
+                    # One more call, with the code and what is wrong with it: the model fixes what it wrote.
                     broken = {"code": code, "error": error}
                     spent = event.get("cost_usd")
                     break
@@ -529,12 +538,46 @@ def syntax_error(code: str) -> str | None:
     """
     if code.lstrip().startswith("%%"):
         return None
-    lines = ["" if line.lstrip().startswith(("%", "!")) else line for line in code.splitlines()]
     try:
-        ast.parse("\n".join(lines))
+        ast.parse(_python_lines(code))
     except SyntaxError as error:
         return f"SyntaxError: {error.msg} (line {error.lineno})"
     return None
+
+
+def _python_lines(code: str) -> str:
+    """The code with IPython's ``%`` and ``!`` lines left blank, so that Python parses it at the same line numbers."""
+    return "\n".join("" if line.lstrip().startswith(("%", "!")) else line for line in code.splitlines())
+
+
+def taken_names(code: str, request: SolveRequest) -> str | None:
+    """What Python code takes from the cells after it, in words for the model; None when it takes nothing.
+
+    An edit has to leave every name that its cell left, and no cell deletes a
+    name that the notebook defines: GPT-6 Luna ended an edit with
+    ``del switch_data_copy, fit_copy, pd, smf`` (design iteration 1.166).
+    """
+    if code.lstrip().startswith("%%"):
+        return None
+    after = codegen.kept_names(_python_lines(code))
+    if after is None:
+        return None
+    before: set[str] = set()
+    deleted_before: set[str] = set()
+    if request.placement == "edit" and request.cell and request.cell["kind"] == "code":
+        original = _python_lines(request.cell["source"])
+        before = codegen.kept_names(original) or set()
+        deleted_before = codegen.deleted_names(original)
+    # A name that starts with an underscore is a helper of one cell.
+    lost = sorted(name for name in before - after if not name.startswith("_"))
+    deleted = codegen.deleted_names(_python_lines(code)) - deleted_before - set(lost)
+    taken = sorted(name for name in deleted & request.defined if not name.startswith("_"))
+    problems = []
+    if lost:
+        problems.append(f"The code no longer assigns {', '.join(lost)}, which the cell in \"cell\" assigns and later cells may read: assign them under the same names.")
+    if taken:
+        problems.append(f"The code deletes {', '.join(taken)}, which the notebook defines and later cells may read: do not delete them.")
+    return " ".join(problems) or None
 
 
 def complete_cell(cell: dict[str, Any], defined: frozenset[str] = frozenset(), language: str = "python") -> dict[str, Any]:
