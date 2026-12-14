@@ -11,7 +11,9 @@ The Brazil fires notebook (research/paper_reproductions/case-fires-brazil.md)
 checks its panel ``d`` against the sources in loops of [2], which leave
 ``sub``, ``match`` and ``q`` with the panel's columns. Worth asking next
 listed "How does post2021_cobertura_metodologia relate to hosp?" once for
-each frame.
+each frame. Asked, the question fitted ``match``, which has no row, and
+failed with "ValueError: zero-size array to reduction operation maximum
+which has no identity", where [5] models ``d``.
 """
 
 from whybook.server.questions.cells import CellInfo, next_steps
@@ -92,3 +94,82 @@ def test_a_frame_with_the_unit_offers_its_columns_and_a_table_of_results_does_no
 def test_a_column_that_several_frames_hold_gives_one_question():
     texts = [plain(step.text) for step in next_steps(FIRES_CELLS, Context.from_json(FIRES), {}, set())]
     assert texts.count("How does post2021_cobertura_metodologia relate to hosp?") == 1
+
+
+def relate(cells, context, column):
+    """The question of how ``column`` relates to the outcome, from Worth asking next."""
+    text = f"How does {column} relate to {context['outcome']}?"
+    [step] = [step for step in next_steps(cells, Context.from_json(context), {}, set()) if plain(step.text) == text]
+    return step
+
+
+def test_the_answer_fits_the_frame_that_the_analysis_models():
+    code = relate(FIRES_CELLS, FIRES, "post2021_cobertura_metodologia").code
+    assert 'smf.ols("hosp ~ post2021_cobertura_metodologia", data=d).fit()' in code
+
+
+def test_the_answer_fits_the_data_of_the_model_before_a_smaller_frame():
+    cells = [CellInfo("c3", "[3]", 'fit = smf.ols("y ~ x", data=panel).fit()', defs=("fit",), uses=("panel", "smf"), formulas=("y ~ x",))]
+    context = {
+        "frames": {"panel": {"rows": 300, "columns": {"y": "num", "x": "num", "z": "num"}}, "means": {"rows": 30, "columns": {"y": "num", "z": "num"}}},
+        "outcome": "y",
+        "used": ["x"],
+    }
+    assert 'smf.ols("y ~ z", data=panel).fit()' in relate(cells, context, "z").code
+
+
+def test_a_column_that_the_data_of_the_model_cannot_join_goes_on_the_frame_it_comes_from():
+    # The CXCL13 case: the Cox model reads d_os, outcome columns of df with no key, and the patients' table joins onto df.
+    cells = [
+        CellInfo(
+            "c9",
+            "[9]",
+            "d_os = df.dropna(subset=cols)[cols]\nfit = smf.phreg('OS_time60 ~ CXCL13_group + Sex', d_os, status=d_os.OS_event60.values).fit()",
+            defs=("d_os", "fit"),
+            uses=("cols", "df", "smf"),
+            formulas=("OS_time60 ~ CXCL13_group + Sex",),
+        )
+    ]
+    held = {"OS_time60": "num", "OS_event60": "int", "CXCL13_group": "cat", "Sex": "cat"}
+    context = {
+        "frames": {
+            "df": {"rows": 411, "columns": {"Patient_ID": "id", **held}},
+            "pat": {"rows": 411, "columns": {"Patient_ID": "id", "Buffa_Hypoxia_Score": "num"}},
+            "d_os": {"rows": 404, "columns": held},
+        },
+        "outcome": "OS_time60",
+        "used": ["OS_event60", "CXCL13_group", "Sex"],
+    }
+    steps = {plain(step.text): step.code for step in next_steps(cells, Context.from_json(context), {}, set())}
+    assert "_buffa_hypoxia_score_vs_os_time60_data = df\n" in (steps.get("How does Buffa_Hypoxia_Score relate to OS_time60?") or "")
+
+
+def test_without_a_model_the_answer_fits_the_smallest_frame_with_rows():
+    context = {
+        "frames": {"visits": {"rows": 120, "columns": {"y": "num", "x": "num"}}, "left": {"rows": 0, "columns": {"y": "num", "x": "num"}}},
+        "outcome": "y",
+    }
+    assert 'smf.ols("y ~ x", data=visits).fit()' in relate([], context, "x").code
+
+
+def test_a_column_of_a_frame_with_no_rows_alone_gets_no_question():
+    context = {
+        "frames": {"visits": {"rows": 120, "columns": {"y": "num", "x": "num"}}, "left": {"rows": 0, "columns": {"y": "num", "x": "num", "z": "num"}}},
+        "outcome": "y",
+    }
+    texts = {plain(step.text) for step in next_steps([], Context.from_json(context), {}, set())}
+    assert "How does z relate to y?" not in texts
+
+
+def test_a_column_that_the_fitted_frame_lacks_joins_from_a_frame_with_rows():
+    context = {
+        "frames": {
+            "left": {"rows": 0, "columns": {"id": "id", "bmi": "num"}},
+            "visits": {"rows": 400, "columns": {"id": "id", "y": "num"}},
+            "people": {"rows": 40, "columns": {"id": "id", "bmi": "num"}},
+        },
+        "outcome": "y",
+        "unit": "id",
+    }
+    code = relate([], context, "bmi").code
+    assert '.merge(people.groupby("id", as_index=False, observed=True)["bmi"].mean(), on="id", how="left")' in code

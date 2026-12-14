@@ -26,7 +26,8 @@
  *   nested within the diagnosis with no model (design iteration 1.173).
  * - A panel of states over years, whose loops leave frames with its columns,
  *   one of them with no row, as in the Brazil fires notebook, asks once how
- *   a column that no cell uses relates to the outcome.
+ *   a column that no cell uses relates to the outcome, and the answer fits
+ *   the frame that the loop of models reads.
  *
  * No model is called: the server has no model connected, and the fixture
  * aborts each request to a model's route.
@@ -454,4 +455,16 @@ test('offers once how a column relates to the outcome when several frames hold t
     page.locator('.jp-Epi-variable[data-variable="sub"]')
   ).toBeVisible({ timeout: 60000 });
   await expect(nextSteps(page).filter({ hasText: text })).toHaveCount(1);
+});
+
+test('answers how a column relates to the outcome with a fit on the frame that the models read', async ({
+  page,
+  tmpPath
+}) => {
+  const file = `${tmpPath}/panel.ipynb`;
+  await newNotebook(page, file, PANEL);
+  await openAndRun(page, file);
+  const card = await askNext(page, 'How does post2021 relate to hosp?');
+  // Only a fit with rows has coefficients: a fit on match stops with a ValueError.
+  await expect(card).toContainText('Intercept', { timeout: 60000 });
 });

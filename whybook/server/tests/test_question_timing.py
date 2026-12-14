@@ -51,6 +51,12 @@ def test_the_pain_diary_has_its_time_its_baseline_and_what_follows():
     }
 
 
+def test_a_frame_with_no_rows_is_not_the_frame_of_the_units():
+    # A loop whose last pass matches no row leaves the diary's columns and no row.
+    timed = claude_questions.timing(Context.from_json({"unit": "patient_id", "frames": {**PAIN, "left": {"rows": 0, "columns": DIARY}}}))
+    assert timed["per_unit"] == ["treatment_arm", "site", "age", "bmi", "parity", "stage"]
+
+
 def test_a_date_in_the_frame_of_the_units_is_one_value_per_unit():
     # The day a home switched tariff is no time of a row: nothing would cause it otherwise.
     timed = claude_questions.timing(Context.from_json({"units": ["home_id"], "frames": ENERGY}))

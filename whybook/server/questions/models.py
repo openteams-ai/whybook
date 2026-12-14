@@ -398,8 +398,12 @@ class Context:
         return None
 
     def unit_frame(self) -> str | None:
-        """The frame with one row per unit: the smallest frame that has the unit column."""
-        candidates = [name for name, columns in self.frames.items() if self.unit and self.unit in columns]
+        """The frame with one row per unit: the smallest frame that has the unit column, and rows.
+
+        A frame with no rows, such as one that a loop leaves when its last pass
+        matches no row, is no table of the units.
+        """
+        candidates = [name for name, columns in self.frames.items() if self.unit and self.unit in columns and self.frame_rows.get(name) != 0]
         if not candidates:
             return None
         return min(candidates, key=lambda name: self.frame_rows.get(name, 10**12))

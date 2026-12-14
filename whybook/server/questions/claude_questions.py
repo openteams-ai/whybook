@@ -297,7 +297,8 @@ def timing(context: Context) -> dict[str, list[str]]:
     frames, rows = context.frames, context.frame_rows
     units = [unit for unit in dict.fromkeys((context.unit, *context.units)) if unit]
     for unit in units:
-        holders = [name for name, columns in frames.items() if unit in columns and isinstance(rows.get(name), int)]
+        # A frame with no rows, such as one that a loop leaves, is no frame of the units.
+        holders = [name for name, columns in frames.items() if unit in columns and isinstance(rows.get(name), int) and rows[name] > 0]
         if len(holders) < 2:
             continue
         smallest = min(holders, key=lambda name: rows[name])

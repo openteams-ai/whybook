@@ -231,18 +231,56 @@ def primary_frame(cell: CellInfo, context: Context) -> str | None:
     return (defined or used or [None])[0]
 
 
-def outcome_frame(context: Context) -> str | None:
-    """The smallest frame with both the outcome and the unit, which averages cheapest per unit."""
+def response_holds(formula: str, outcome: str) -> bool:
+    """Whether the left side of a formula names the outcome: pain_score in "np.log(pain_score) ~ arm"."""
+    left = formula.split("~", 1)[0]
+    return re.search(rf"(?<![\w]){re.escape(outcome)}(?![\w])", left) is not None
+
+
+def modelled_frames(cells: list[CellInfo], context: Context) -> list[str]:
+    """The frames that the cells model the outcome on, the oldest cell first.
+
+    A cell with a formula of the outcome models the frame that its model call
+    names as its data, else each frame that it reads and does not make. The
+    loop of [5] in the Brazil fires notebook fits each formula on ``sub``, a
+    name that the loop sets to ``d`` and to subsets of it, so the frame that
+    the cell reads is ``d``.
+    """
+    found: list[str] = []
+    for cell in cells:
+        if not context.outcome or not any(response_holds(formula, context.outcome) for formula in cell.formulas):
+            continue
+        call = cell.model
+        if call is not None and call.data in context.frames:
+            found.append(call.data)
+        found += [name for name in cell.uses if name in context.frames and name not in cell.defs]
+    return list(dict.fromkeys(found))
+
+
+def outcome_frames(context: Context, cells: list[CellInfo] | None = None) -> list[str]:
+    """The frames with the outcome and the unit that the templates fit and average, best first.
+
+    The frames that the analysis models come first (``modelled_frames``),
+    then the others from the smallest, which averages cheapest per unit. A
+    frame with no rows is none of them: the loop of [2] in the Brazil fires
+    notebook leaves ``match`` with the panel's columns and no row, and a
+    model fitted on it failed with a ValueError.
+    """
     if not context.outcome:
-        return None
+        return []
     candidates = [
         name
         for name, columns in context.frames.items()
-        if context.outcome in columns and (not context.unit or context.unit in columns)
+        if context.outcome in columns and (not context.unit or context.unit in columns) and context.frame_rows.get(name) != 0
     ]
-    if not candidates:
-        return None
-    return min(candidates, key=lambda name: context.frame_rows.get(name, 10**12))
+    modelled = [name for name in modelled_frames(cells or [], context) if name in candidates]
+    others = sorted((name for name in candidates if name not in modelled), key=lambda name: context.frame_rows.get(name, 10**12))
+    return modelled + others
+
+
+def outcome_frame(context: Context, cells: list[CellInfo] | None = None) -> str | None:
+    """The best of ``outcome_frames``: the frame of the outcome that the templates fit and average."""
+    return next(iter(outcome_frames(context, cells)), None)
 
 
 def site_column(context: Context, frame: str | None) -> str | None:
@@ -1231,7 +1269,8 @@ def next_steps(cells: list[CellInfo], context: Context, groups: dict[str, list[d
                 )
             )
     outcome = context.outcome
-    source = outcome_frame(context)
+    sources = outcome_frames(context, cells)
+    source = next(iter(sources), None)
     # A measure in numbered columns, such as pain_1 to pain_7, is one measure
     # on seven days: the reshape to one row per day comes first, unless a
     # frame holds the measures as columns already or a cell made a long
@@ -1263,16 +1302,20 @@ def next_steps(cells: list[CellInfo], context: Context, groups: dict[str, list[d
     # question about the read comes first, and none about them.
     misread = misread_frames(cells, context)
     if outcome:
-        # The text names no frame: a column that several frames hold gets one question.
+        # The text names no frame: a column that several frames hold gets one
+        # question, which goes with the frame that its answer fits when that
+        # frame holds the column.
         related: set[str] = set()
-        for frame, columns in context.frames.items():
-            if len(columns) > 60 or frame in misread:
+        for frame in sorted(context.frames, key=lambda name: name != source):
+            columns = context.frames[frame]
+            # A frame with no rows has no value to relate.
+            if len(columns) > 60 or frame in misread or context.frame_rows.get(frame) == 0:
                 continue
-            # A frame that holds neither the outcome nor a key of the outcome's
-            # frame has no row that matches a row of the data: a table of a
-            # model's estimates, whose rows are terms or ways to compute a
-            # variance. None of its columns goes against the outcome.
-            if source and outcome not in columns and not codegen.join_keys(context.frames[source], columns, context.unit):
+            # A frame that holds neither the outcome nor a key of a frame of
+            # the outcome has no row that matches a row of the data: a table
+            # of a model's estimates, whose rows are terms or ways to compute
+            # a variance. None of its columns goes against the outcome.
+            if sources and outcome not in columns and not any(codegen.join_keys(context.frames[name], columns, context.unit) for name in sources):
                 continue
             stubs = numbered.get(frame, {})
             for column, tag in columns.items():
@@ -1287,10 +1330,6 @@ def next_steps(cells: list[CellInfo], context: Context, groups: dict[str, list[d
                     continue
                 related.add(column)
                 text = f"How does {as_data(column)} relate to {as_data(outcome)}?"
-                code = None
-                if source:
-                    plan = _association_plan(source, column, frame, context)
-                    code = plan
                 steps.append(
                     Candidate(
                         id=question_id(text),
@@ -1301,7 +1340,7 @@ def next_steps(cells: list[CellInfo], context: Context, groups: dict[str, list[d
                         prior=0.5,
                         reasons=[f"{column} not explored yet"],
                         placement=Placement("new", cells[-1].id if cells else None, "new cell at the end"),
-                        code=code,
+                        code=_association_plan(sources, column, frame, context),
                         uses={"outcome": outcome},
                     )
                 )
@@ -1452,11 +1491,22 @@ def next_steps(cells: list[CellInfo], context: Context, groups: dict[str, list[d
     return first + rest
 
 
-def _association_plan(source: str, column: str, frame: str, context: Context) -> str | None:
-    """Code for "How does column relate to the outcome?" at the level of ``source``."""
+def _association_plan(sources: list[str], column: str, frame: str, context: Context) -> str | None:
+    """Code for "How does column relate to the outcome?" on the first of ``sources`` that holds the column or joins it from ``frame``.
+
+    The analysis of the CXCL13 case models ``d_os``, which keeps 6 columns
+    and no key, so a column of the patients' table joins onto ``df``, the
+    frame that ``d_os`` comes from.
+    """
     result = codegen.identifier(f"{column}_vs_{context.outcome}")
-    # Each column's step joins its own frame, such as _bmi_vs_pain_score_data.
-    plan = codegen.plan_data(source, [column], context.frames, context.unit, target=codegen.temporary(result, "data"))
+    # A frame with no rows has no value to join.
+    frames = {frame: context.frames[frame], **{name: columns for name, columns in context.frames.items() if context.frame_rows.get(name) != 0}}
+    plan = None
+    for source in sources:
+        # Each column's step joins its own frame, such as _bmi_vs_pain_score_data.
+        plan = codegen.plan_data(source, [column], frames, context.unit, target=codegen.temporary(result, "data"))
+        if plan is not None:
+            break
     if plan is None:
         return None
     lines = [codegen.comment(f"How does {column} relate to {context.outcome}?"), "import statsmodels.formula.api as smf", ""]

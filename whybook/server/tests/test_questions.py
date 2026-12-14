@@ -107,6 +107,12 @@ def test_context_reads_frames_with_rows():
     assert context.unit_frame() == "small"
 
 
+def test_the_frame_of_the_units_has_rows():
+    # A loop whose last pass matches no row leaves a frame with the columns and no row.
+    frames = {"big": {"rows": 900, "columns": {"id": "id"}}, "small": {"rows": 30, "columns": {"id": "id", "arm": "cat"}}, "left": {"rows": 0, "columns": {"id": "id", "arm": "cat"}}}
+    assert Context.from_json({"unit": "id", "frames": frames}).unit_frame() == "small"
+
+
 def scored(selection, context):
     """The template questions of a selection, scored by the rules and in their order."""
     candidates = templates.generate(selection)

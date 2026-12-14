@@ -173,6 +173,15 @@ def test_a_column_named_date_gets_the_profile_by_weekday_and_month(shown, capsys
     assert "\nMean kwh_import by month: highest in January (29.88), lowest in July (10.12).\n" in capsys.readouterr().out
 
 
+def test_a_column_of_dates_gets_its_profile_beside_a_frame_with_no_rows():
+    # A loop whose last pass matches no row leaves the readings' columns and no row: no table of the homes.
+    frames = {**FRAMES, "readings": {"rows": 730, "columns": {"home_id": "id", "date": "date", "kwh_import": "num"}}}
+    frames["left"] = {"rows": 0, "columns": frames["readings"]["columns"]}
+    date = {"name": "readings['date']", "label": "date", "kind": "datetime", "parent": "readings", "tag": "date", "rows": 730}
+    use = {"name": "readings['kwh_import']", "label": "kwh_import", "kind": "numeric", "parent": "readings", "tag": "num", "rows": 730}
+    assert "How does kwh_import vary by weekday and by month?" in texts(date, use, {**CONTEXT, "frames": frames, "unit": "home_id"})
+
+
 # 3. A number over a time index: a line per unit and the mean with its band (pain 3).
 
 

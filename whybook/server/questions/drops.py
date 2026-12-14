@@ -17,7 +17,7 @@ from typing import Any, Callable
 from .. import codegen
 from . import batches, missing, reshape, starts, templates
 from .marks import as_code, as_data, plain
-from .cells import CellInfo, Decision, group_column, primary_frame, question_id, site_column, sweep_code, sweep_list, sweep_names, unit_noun
+from .cells import CellInfo, Decision, group_column, primary_frame, question_id, response_holds, site_column, sweep_code, sweep_list, sweep_names, unit_noun
 from .models import Candidate, Context, InvalidRequest, Placement, Selection, Variable
 from .rankers import kind_group, learned_order, score_candidate
 
@@ -282,19 +282,13 @@ def _crossed_branch(
     return code
 
 
-def _response_holds(formula: str, outcome: str) -> bool:
-    """Whether the left side of a formula names the outcome: pain_score in "np.log(pain_score) ~ arm"."""
-    left = formula.split("~", 1)[0]
-    return re.search(rf"(?<![\w]){re.escape(outcome)}(?![\w])", left) is not None
-
-
 def _model_cell(cells: tuple[CellInfo, ...], cell: CellInfo, outcome: str, column: Variable) -> CellInfo | None:
     """The cell nearest above ``cell``, else below it, that fits a formula model of the outcome without the column."""
     index = next((i for i, other in enumerate(cells) if other.id == cell.id), len(cells))
     order = list(reversed(cells[:index])) + list(cells[index + 1 :])
     for other in order:
         model = other.model
-        if model is not None and _response_holds(model.formula, outcome) and column.label not in model.formula:
+        if model is not None and response_holds(model.formula, outcome) and column.label not in model.formula:
             return other
     return None
 
