@@ -1,17 +1,39 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
 
 ### New
 
+- When a column is named as a batch, such as `lane`, `plate` or `run`, "Worth asking next" asks whether it is confounded with the groups that the notebook compares.
+- When sample IDs hold a date, such as `180513` in `TSH-PL180513004`, "Worth asking next" asks whether the date code is confounded with the groups.
+- For a table of samples, "Worth asking next" asks whether the main variation follows the order of the samples, to find a batch that no column names.
+- "Worth asking next" asks whether the rows of a test or a model repeat the same donor, patient or sample. The answer repeats the analysis on one row per unit.
+- "Worth asking next" asks whether a model changes with the survey weights of its data, when the model was fitted without them.
+- The questions "Is … nested within …, or are they crossed?" and "Are all combinations of … and … observed?" no longer need AI.
 - A plot of the `whybook` helpers holds a picture of itself when matplotlib is in the kernel's environment. GitHub, nbviewer, VS Code and JupyterLab without Whybook then show the plot, where they showed a line of text. Whybook still draws the plot itself.
-- The sandboxed kernel can run under Landlock on Linux, in containers where bubblewrap cannot start, such as on mybinder.org. Administrators turn it on with `c.SandboxProvisioner.linux_sandbox = "landlock"`. Landlock confines the kernel less than bubblewrap: the [README of kernel-sandbox](https://github.com/krassowski/kernel-sandbox#containers-where-bubblewrap-cannot-run) lists what it lets through.
 - The sandboxed kernel runs on Windows 11, in a process security environment of Windows, without WSL2. It needs the Windows update of September 2026 or a later one. On Windows the kernel can reach servers on the computer's loopback (127.0.0.1), such as a local model server.
+- The sandboxed kernel can run under Landlock on Linux, in containers where bubblewrap cannot start, such as on mybinder.org. Administrators turn it on with `c.SandboxProvisioner.linux_sandbox = "landlock"`. Landlock confines the kernel less than bubblewrap: the [README of kernel-sandbox](https://github.com/krassowski/kernel-sandbox#containers-where-bubblewrap-cannot-run) lists what it lets through.
+- The docs have a quick start and a page of frequently asked questions.
 
 ### Changed
 
 - The sandbox of the sandboxed kernels is now a standalone package, [kernel-sandbox](https://github.com/krassowski/kernel-sandbox), which Whybook installs. `python -m kernel_sandbox <kernel name>` makes a sandboxed copy of a kernel, in place of `python -m whybook.sandbox`. The copies that earlier versions made keep working.
 - Whybook needs kernel-sandbox 0.3.0 or later. That release keeps a sandboxed kernel from changing the cache of other folders' kernels, or the Jupyter server's environment where it lies inside the notebook's folder: [its changelog](https://github.com/krassowski/kernel-sandbox/blob/main/CHANGELOG.md#030) lists every fix.
+- "What would a reviewer ask?" also considers whether the data come from a survey with a sampling design.
+- Whybook asks an agent to test a difference of an effect between groups in the notebook's own model, with its random effects. It also asks the agent to report a single such test with p between 0.01 and 0.05 as weak evidence.
+- The chips of a figure's layout, such as `nrows` and `sharex`, show after the other chips of their cell.
+
+### Fixed
+
+- An edit from a model goes back to the model when the edit deletes or renames a variable of its cell. Such an edit made later cells fail.
+- The model that writes an edit or a branch is no longer given the variables that only later cells make. Code that used them failed when the notebook ran from the top.
+- A variable that only a loop sets, such as `i`, no longer gets questions like "What changes if i changes?". A note names the loop that left its value.
+- The check-up no longer reports "draws random numbers with no seed" for a comment, or for a function of the notebook that seeds its draws.
+- The check-up's line about a fitted model no longer names a later cell that reuses the model's name.
+- A card no longer takes a comment line of dashes or equal signs, such as `# ------`, as its title.
+- When the levels have an order, such as years, the answer of a cross table runs from the first level to the last. A fall then no longer reads as a rise.
+- "Worth asking next" no longer lists a question several times, once for each data frame that holds its column.
+- The answer to "How does … relate to …?" no longer fails on a data frame with no rows.
 
 ## 0.9.0
 
