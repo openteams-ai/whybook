@@ -1,9 +1,9 @@
 /**
  * The batch rule, the order rule, the order of the chips, the rule of a date
- * code inside sample IDs, the survey rule, the rule of repeated units and
- * the answer of crossed or nested (design iterations 1.163 to 1.165 and
- * 1.170 to 1.173), from published analyses that the owner opened in Whybook
- * with no model.
+ * code inside sample IDs, the survey rule, the rule of repeated units, the
+ * answer of crossed or nested and the question of how a column relates to
+ * the outcome (design iterations 1.163 to 1.165, 1.170 to 1.173 and 1.176),
+ * from published analyses that the owner opened in Whybook with no model.
  *
  * - A column named as a batch, such as the lane of a sequencer, beside the
  *   species that a cell compares asks "Is lane confounded with species?",
@@ -24,6 +24,9 @@
  *   and the answer fits the model again on the means of each donor.
  * - The donor dropped onto the diagnosis answers whether the donor is
  *   nested within the diagnosis with no model (design iteration 1.173).
+ * - A panel of states over years, whose loops leave frames with its columns,
+ *   one of them with no row, as in the Brazil fires notebook, asks once how
+ *   a column that no cell uses relates to the outcome.
  *
  * No model is called: the server has no model connected, and the fixture
  * aborts each request to a model's route.
@@ -71,6 +74,16 @@ const SURVEY = [
 const DONORS = [
   'import numpy as np\nimport pandas as pd\nimport statsmodels.formula.api as smf\n\nrng = np.random.default_rng(14)\ndonors = pd.DataFrame({"Donor": [f"D{i}" for i in range(1, 9)], "ASD_diagnosis": ["ASD"] * 5 + ["NT"] * 3})\nmice = donors.loc[donors.index.repeat(12)].reset_index(drop=True)\nlevel = {donor: rng.normal(0, 1.5) for donor in donors["Donor"]}\nmice["MB_buried"] = 8 + mice["Donor"].map(level) + rng.normal(0, 2, len(mice))\nmice.shape',
   'marbles = smf.ols("MB_buried ~ ASD_diagnosis", data=mice).fit()\nmarbles.params'
+];
+
+/**
+ * 12 states over 12 years, as in the Brazil fires notebook: a loop over the
+ * states and their total leaves match with the panel's columns and no row,
+ * and a loop of models fits d and a subset of it.
+ */
+const PANEL = [
+  'import numpy as np\nimport pandas as pd\n\nrng = np.random.default_rng(3)\nyears = np.tile(np.arange(2013, 2025), 12)\nd = pd.DataFrame({"state": np.repeat([f"S{i:02d}" for i in range(12)], 12), "year": years, "fires": rng.poisson(300, 144), "hosp": rng.poisson(1000, 144), "post2021": (years >= 2021).astype(int)})\n# The rows of each state, then the total, which matches no state.\nfor row in [*d["state"].unique(), "Total"]:\n    match = d[d["state"] == row]\nlen(match)',
+  'import statsmodels.formula.api as smf\n\nforms = ["hosp ~ fires + C(state)", "hosp ~ fires + C(state) + C(year)"]\nfor label, sub, formula in [(str(i), d, f) for i, f in enumerate(forms)] + [("early", d[d["year"] <= 2019], forms[0])]:\n    fit = smf.ols(formula, sub).fit()\nfit.params["fires"]'
 ];
 
 /** Write a notebook with these code cells. */
@@ -423,4 +436,22 @@ test('answers whether the donor is nested within the diagnosis when the donor is
     'Each of the 8 levels of Donor sits in one level of ASD_diagnosis: Donor is nested in ASD_diagnosis.',
     { timeout: 60000 }
   );
+});
+
+test('offers once how a column relates to the outcome when several frames hold the column', async ({
+  page,
+  tmpPath
+}) => {
+  const file = `${tmpPath}/panel.ipynb`;
+  await newNotebook(page, file, PANEL);
+  await openAndRun(page, file);
+  const text = 'How does post2021 relate to hosp?';
+  await expect(nextSteps(page).filter({ hasText: text }).first()).toBeVisible({
+    timeout: 60000
+  });
+  // The listing holds sub, the last frame of the loop of models, by now.
+  await expect(
+    page.locator('.jp-Epi-variable[data-variable="sub"]')
+  ).toBeVisible({ timeout: 60000 });
+  await expect(nextSteps(page).filter({ hasText: text })).toHaveCount(1);
 });

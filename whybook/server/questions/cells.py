@@ -1263,6 +1263,8 @@ def next_steps(cells: list[CellInfo], context: Context, groups: dict[str, list[d
     # question about the read comes first, and none about them.
     misread = misread_frames(cells, context)
     if outcome:
+        # The text names no frame: a column that several frames hold gets one question.
+        related: set[str] = set()
         for frame, columns in context.frames.items():
             if len(columns) > 60 or frame in misread:
                 continue
@@ -1274,7 +1276,7 @@ def next_steps(cells: list[CellInfo], context: Context, groups: dict[str, list[d
                 continue
             stubs = numbered.get(frame, {})
             for column, tag in columns.items():
-                if column in (outcome, context.unit) or tag in ("id", "text", "other") or column in context.used:
+                if column in related or column in (outcome, context.unit) or tag in ("id", "text", "other") or column in context.used:
                     continue
                 # An ID such as MouseID numbers the rows and measures nothing: the order rule asks about it, if anything does.
                 if sample_order.is_id_name(column):
@@ -1283,6 +1285,7 @@ def next_steps(cells: list[CellInfo], context: Context, groups: dict[str, list[d
                 long = measure is not None and (frame in made_long or any(measure in held for held in context.frames.values()))
                 if column in measures or (measure and (measures or measure == outcome or long)):
                     continue
+                related.add(column)
                 text = f"How does {as_data(column)} relate to {as_data(outcome)}?"
                 code = None
                 if source:
