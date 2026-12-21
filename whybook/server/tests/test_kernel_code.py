@@ -189,6 +189,44 @@ def test_a_merge_on_a_frame_that_only_a_run_gives_makes_no_decision(left_frames,
     assert [d for d in analysis["decisions"] if d["name"] == "how"] == []
 
 
+@pytest.fixture
+def joins(demo):
+    """The plot hooks, which keep the rows of each join, and two frames whose keys repeat on the right."""
+    demo.kernel("plot_hooks", {})
+    demo.run("rows_left = pd.DataFrame({'k': [1, 2, 3, 4]})\nrows_right = pd.DataFrame({'k': [1, 1, 2, 2, 2, 5]})")
+    yield demo
+    demo.kernel("plot_hooks", {"uninstall": True})
+    demo.run("del rows_left, rows_right")
+
+
+# A cell with blank lines before its merge, which IPython's transform drops.
+JOINED = "\n\nrows_joined = rows_left[rows_left['k'] < 4].merge(rows_right, on='k', how='left')"
+
+
+def test_the_join_of_a_merge_says_what_the_last_run_did_to_the_rows(joins):
+    assert joins.shell.run_cell(JOINED, store_history=True).success
+    analysis = joins.kernel("analyze_cells", {"cells": [{"id": "m", "source": JOINED}]})["cells"]["m"]
+    (how,) = [d for d in analysis["decisions"] if d["name"] == "how"]
+    # 3 rows go in: 1 matches two rows, 2 matches three, and 3 none, which a left join keeps.
+    assert how["calls"] == [
+        {
+            "line": 3,
+            "col": 44,
+            "target": "rows_right",
+            "rows": {"left": 3, "right": 6, "out": 6, "times": 1, "unmatched": 1, "repeated": 2, "fewest": 2, "most": 3, "frame": "rows_left"},
+        }
+    ]
+    assert len(joins.shell.user_ns["rows_joined"]) == 6
+
+
+def test_a_merge_changed_since_its_run_says_nothing_of_the_rows(joins):
+    assert joins.shell.run_cell(JOINED, store_history=True).success
+    edited = JOINED.replace("how='left'", "how='inner'")
+    analysis = joins.kernel("analyze_cells", {"cells": [{"id": "m", "source": edited}]})["cells"]["m"]
+    (how,) = [d for d in analysis["decisions"] if d["name"] == "how"]
+    assert "rows" not in how["calls"][0]
+
+
 def test_a_default_of_a_class_is_named_by_the_class(demo):
     # The finance video's dry run showed two chips of one default, "C 1.0 · __init__" from
     # this list and "C 1.0 · LogisticRegression" from a model's pick of the signature, which

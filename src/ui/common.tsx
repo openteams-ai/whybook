@@ -509,7 +509,8 @@ export function pointerOn(
  * iteration 1.86). A value that an agent wrote into code keeps its AI tag.
  * A URL shows its words, with the GitHub mark before those of a GitHub URL,
  * and its branch, tag or commit in the colour of the target (design
- * iteration 1.143).
+ * iteration 1.143). A join that changed the count of rows in the cell's last
+ * run says by how many, in the colour of the target: `left join · +172 rows`.
  */
 export function DecisionChip(props: {
   chip: IChip;
@@ -553,6 +554,7 @@ export function DecisionChip(props: {
       {chip.target && (
         <span className="jp-Epi-chip-target"> · {chip.target}</span>
       )}
+      {chip.rows && <span className="jp-Epi-chip-rows"> · {chip.rows}</span>}
       {/* The chip's tooltip says it: a tag with its own title would show the browser's tooltip too. */}
       {agent && <AITag title="" />}
       {tooltip.node}

@@ -14,6 +14,7 @@ import {
   callChoice,
   callName,
   callsOf,
+  rowsLines,
   sourceNote
 } from '../model/decisions';
 import type {
@@ -1326,6 +1327,26 @@ export function DecisionReason(props: {
 }
 
 /**
+ * What a join did to the rows in its cell's last run, under the reason of
+ * its chip's popover, as the chip's tooltip says it: "218 rows of df_bs
+ * become 390. 155 of them match 2 or 3 rows of diet, so the merge repeats
+ * them." Nothing for a join that kept the count, and for any other chip.
+ */
+export function DecisionRows(props: { ask: IDecisionAsk }): JSX.Element | null {
+  const lines = rowsLines(props.ask.decision);
+  if (lines.length === 0) {
+    return null;
+  }
+  return (
+    <div className="jp-Epi-caption jp-Epi-decision-rows">
+      {lines.map((line, index) => (
+        <div key={index}>{line}</div>
+      ))}
+    </div>
+  );
+}
+
+/**
  * Where the values offered for a constant come from, in one short line: the
  * kind of constant that the rules read, "A count of days: common lengths of
  * time.", "Analysing…" with a bar while a model suggests values, or, with no
@@ -2237,6 +2258,7 @@ export function QuestionsSection(props: { model: EpiModel }): JSX.Element {
             />
           </div>
           {model.ask.kind === 'decision' && <DecisionReason ask={model.ask} />}
+          {model.ask.kind === 'decision' && <DecisionRows ask={model.ask} />}
           <AskContent model={model} />
           <div className="jp-Epi-caption">{runsOn(model.ask)}</div>
         </div>

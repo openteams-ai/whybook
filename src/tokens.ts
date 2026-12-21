@@ -183,13 +183,40 @@ export type Provenance =
  * for `pd.read_csv("homes.csv")`. `function` is the function that the call
  * names, where the calls of one decision are of several functions, as
  * `Series.sum` beside `Series.mean` for skipna True of both; without it, the
- * call is of the decision's function.
+ * call is of the decision's function. `rows` is what a join did to the rows
+ * in the cell's last run, on the calls of its `how`.
  */
 export interface IDecisionCall {
   line: number;
   col: number;
   target?: string | null;
   function?: string | null;
+  rows?: IJoinRows | null;
+}
+
+/**
+ * The rows that one call of a join took and gave in its cell's last run, as
+ * the kernel's plot hooks count them while the cell runs
+ * (whybook/server/kernel_code/plot_hooks.py): the rows of the frame on its
+ * left, of the frame it joins and of the result, and how many times the call
+ * ran, as in a loop. `frame` is the frame on its left, in one word. Where the
+ * count changed and the call ran once, the counts on the join's keys say why:
+ * the rows of the left frame that match no row of the right one, those that
+ * match more than one, with the fewest and the most rows they match, and the
+ * rows of the right frame that match none of the left one, which a right or
+ * an outer join adds.
+ */
+export interface IJoinRows {
+  left: number;
+  right: number;
+  out: number;
+  times: number;
+  frame?: string;
+  unmatched?: number;
+  repeated?: number;
+  fewest?: number;
+  most?: number;
+  added?: number;
 }
 
 export interface IDecision {

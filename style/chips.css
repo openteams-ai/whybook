@@ -19,6 +19,18 @@
 }
 
 /*
+ * What a join did to the rows in the cell's last run: on its chip in the
+ * colour of a chip's target, and in its popover under the reason.
+ */
+.jp-Epi-chip-rows {
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-Epi-decision-rows {
+  overflow-wrap: anywhere;
+}
+
+/*
  * Tooltip, as JupyterLab's own (its colours, fonts and elevation). The view
  * places it under its element, or above it, inside the window, once it knows
  * its size: hidden until then. The pointer passes through it.

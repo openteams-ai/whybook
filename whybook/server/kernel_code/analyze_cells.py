@@ -29,6 +29,13 @@ calls. Each call also names, in one word, the frame that it joins or reads
 column counts UTF-8 bytes from the start of the line, as ``ast`` does, and
 ``codegen.call_site`` on the server finds the call by the same place.
 
+A call of a join's ``how``, such as ``how='left'`` of a merge, also says what
+the join did to the rows in the cell's last run, under ``rows``, as the plot
+hooks keep it (plot_hooks.py): the rows of the frame on its left, of the frame
+it joins and of the result, how many times the call ran, the frame on its left
+in one word (``frame``), and, when the count changed, the rows of the left
+frame that match no row of the other one and those that match several.
+
 A formula is whole: one that the cell builds, as
 ``'y ~ x + ' + ' + '.join(covariates)``, is read with the names it joins,
 or with what the join adds in words, and a piece such as "y ~ x +" is no
@@ -78,6 +85,10 @@ def _whybook_analyze_cells(args):
     kept_signatures = getattr(shell, "_whybook_signatures", None)
     if kept_signatures is None:
         kept_signatures = shell._whybook_signatures = {"functions": {}, "versions": {}}
+    # The rows that the joins of each cell took and gave in its last run, which
+    # the plot hooks record while the cell runs (plot_hooks.py).
+    hooks = getattr(shell, "_whybook_plot_hooks", None)
+    join_runs = hooks.get("joins") if isinstance(hooks, dict) else None
 
     # What a reader's default header does, for the readers below.
     first_row = "the first row names the columns: header=None reads it as data"
@@ -643,6 +654,19 @@ def _whybook_analyze_cells(args):
         except Exception:
             return None
 
+    def unwrapped(func):
+        """A function that the plot hooks wrap, such as pandas' merge (plot_hooks.py), as its library defines it.
+
+        The wrapper is defined in the kernel's code, whose file reads as one
+        of the notebook's folder, so it would read as the analyst's own code.
+        """
+        target = getattr(func, "__func__", func)
+        original = getattr(target, "__wrapped__", None) if getattr(target, "_whybook_plot_hooks", False) is True else None
+        if original is None:
+            return func
+        owner = getattr(func, "__self__", None)
+        return original.__get__(owner, type(owner)) if owner is not None else original
+
     def resolve_call(call):
         """The function a call runs, how many positional slots the receiver fills, and the call's arguments."""
         func_node = call.func
@@ -652,7 +676,7 @@ def _whybook_analyze_cells(args):
         if isinstance(func_node, ast.Attribute) and func_node.attr == "pipe" and positional:
             target = infer(positional[0])
             if target and target[0] == "value" and callable(target[1]):
-                return target[1], 1, positional[1:], keywords
+                return unwrapped(target[1]), 1, positional[1:], keywords
             return None
         target = infer(func_node)
         if target is None:
@@ -660,13 +684,13 @@ def _whybook_analyze_cells(args):
         kind, obj = target
         if kind == "method":
             owner, func = obj
-            return func, 1, positional, keywords
+            return unwrapped(func), 1, positional, keywords
         if not callable(obj):
             return None
         if isinstance(obj, type):
             init = getattr(obj, "__init__", None)
             return init, 1, positional, keywords
-        return obj, 0, positional, keywords
+        return unwrapped(obj), 0, positional, keywords
 
     def default_node(func, param):
         """The AST node of a parameter's default, from the function's source."""
@@ -759,6 +783,37 @@ def _whybook_analyze_cells(args):
         if isinstance(func, ast.Attribute) and func.attr == "pipe" and call.args and isinstance(call.args[0], (ast.Name, ast.Attribute)):
             return name_site(call.args[0])
         return name_site(func)
+
+    def ran_rows(tree, source):
+        """The rows that each join of a cell took and gave in the cell's last run, by the id of its call in ``tree``.
+
+        The plot hooks keep them by the code that ran, the cell's text after
+        IPython's transform, and by where each call ends in that code. The
+        transform drops leading blank lines, and the indent of the first line
+        from every line, so the calls are found on the syntax tree of that
+        code, whose nodes are those of ``tree`` in the same order.
+        """
+        named = (getattr(node.func, "attr", None) or getattr(node.func, "id", None) for node in ast.walk(tree) if isinstance(node, ast.Call))
+        if not join_runs or not any(name in joins for name in named):
+            return {}
+        try:
+            ran = shell.transform_cell(source)
+            entry = join_runs.get("".join(line + "\n" for line in ran.splitlines()))
+            if not entry:
+                return {}
+            ran_tree = ast.parse(ran)
+        except Exception:
+            return {}
+        if ast.dump(ran_tree) != ast.dump(tree):
+            return {}
+        calls = entry.get("calls") or {}
+        found = {}
+        for node, ran_node in zip(ast.walk(tree), ast.walk(ran_tree)):
+            if isinstance(ran_node, ast.Call):
+                rows = calls.get((ran_node.end_lineno, ran_node.end_col_offset))
+                if rows is not None:
+                    found[id(node)] = dict(rows)
+        return found
 
     def shown_calls(tree):
         """The calls of showing_functions whose value the cell only shows, by their ids.
@@ -1171,6 +1226,8 @@ def _whybook_analyze_cells(args):
         # The library functions that the cell calls, by qualified name, with their calls.
         signatures = {}
         shown = shown_calls(tree)
+        # The rows of each join in the cell's last run, by the place of its call.
+        rows_by_node, rows_at = ran_rows(tree, source), {}
 
         def short(function):
             return (function or "").rsplit(".", 1)[-1]
@@ -1240,6 +1297,13 @@ def _whybook_analyze_cells(args):
             except Exception:
                 target = None
             call = {"line": line, "col": col, "target": target}
+            if function_name in joins and id(node) in rows_by_node:
+                # The frame that goes in on the left, in one word, as the target names the other.
+                rows = rows_by_node[id(node)]
+                left = root(bound["left"] if "left" in bound else node.func.value if isinstance(node.func, ast.Attribute) else None)
+                if left and (left in frames or left not in ns):
+                    rows["frame"] = left
+                rows_at[(line, col)] = rows
             user_path = is_user_code(func)
             qualname = qualified(func)
             # A call that unpacks its arguments may pass any parameter.
@@ -1333,6 +1397,12 @@ def _whybook_analyze_cells(args):
                 # A class by its own name, as the cell calls it: errstate, not errstate.__init__.
                 owner = qualname.rsplit(".", 2)[-2] if function_name == "__init__" and qualname and "." in qualname else None
                 add({"name": name, "value": text, "provenance": "literal", "param": name, "function": owner or function_name}, call)
+        # The chip of a join, its how, says what each of its calls did to the rows.
+        for decision in decisions:
+            if decision.get("param") == "how" and short(decision.get("function")) in joins:
+                for call in decision.get("calls", ()):
+                    if (call["line"], call["col"]) in rows_at:
+                        call["rows"] = rows_at[(call["line"], call["col"])]
         for node in tree.body:
             if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
                 name = node.targets[0].id

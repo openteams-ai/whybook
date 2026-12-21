@@ -209,8 +209,11 @@ test('shows the defaults that a model picks from the signatures as chips, with t
   const lookup = page.waitForResponse(/\/whybook\/defaults(\?|$)/);
   await openAndRun(page, file);
   await lookup;
-  // The inner join of the merge is a default of the view's own list.
-  await expect(chips(page)).toHaveText(['inner join'], { timeout: 60000 });
+  // The inner join of the merge is a default of the view's own list. It
+  // drops the row whose key is missing.
+  await expect(chips(page)).toHaveText(['inner join · −1 row'], {
+    timeout: 60000
+  });
   // While the model reads the signatures, one at a time, a bar follows the
   // chips of each cell whose functions wait.
   const bar = page.locator(
@@ -225,7 +228,7 @@ test('shows the defaults that a model picks from the signatures as chips, with t
   // The model's picks, after the view's own chips; merge's how shows once.
   // They carry no AI tag: the model chose to show them, and the popover says so.
   await expect(chips(page)).toHaveText(
-    ['inner join', 'dropna True', 'sort True'],
+    ['inner join · −1 row', 'dropna True', 'sort True'],
     { timeout: 60000 }
   );
   await expect(bar).toHaveCount(0);
@@ -282,10 +285,10 @@ test('shows the defaults that a model picks from the signatures as chips, with t
 
   // Off again: the chips of before, and the answers stay for the page.
   await findDefaults(page, false);
-  await expect(chips(page)).toHaveText(['inner join']);
+  await expect(chips(page)).toHaveText(['inner join · −1 row']);
   await findDefaults(page, true);
   await expect(chips(page)).toHaveText([
-    'inner join',
+    'inner join · −1 row',
     'dropna True',
     'sort True'
   ]);
@@ -325,7 +328,7 @@ test('shows the answers that the server kept without a model, and asks none whil
   const lookup = page.waitForResponse(/\/whybook\/defaults(\?|$)/);
   await openAndRun(page, file);
   await lookup;
-  await expect(chips(page)).toHaveText(['inner join', 'dropna True'], {
+  await expect(chips(page)).toHaveText(['inner join · −1 row', 'dropna True'], {
     timeout: 60000
   });
   // The view asks after the lookup, in the same task: nothing was asked.

@@ -44,6 +44,7 @@ import {
   ContentsSection,
   DecisionHeading,
   DecisionReason,
+  DecisionRows,
   QuestionsSection,
   VariablesSection,
   askMode,
@@ -379,6 +380,7 @@ function Popover(props: {
         <CloseButton label="Close the questions" onClick={close} />
       </div>
       {ask.kind === 'decision' && <DecisionReason ask={ask} />}
+      {ask.kind === 'decision' && <DecisionRows ask={ask} />}
       <AskContent model={model} />
       {ask.kind === 'drop' && (
         <div className="jp-Epi-ask-foot">

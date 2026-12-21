@@ -9,6 +9,7 @@ import {
   decisionKey,
   inCardOrder,
   libraryOf,
+  rowsLines,
   sameValue,
   sourceNote,
   withoutDrawing
@@ -547,6 +548,185 @@ describe('the calls of a chip', () => {
     expect(decisionChips([ribbons])[0].tooltip).toContain(
       'In both calls: the ribbon of february (line 6) and the ribbon (line 7).'
     );
+  });
+});
+
+describe('what a join did to the rows', () => {
+  /** The merge of [6] of the capsule-gut case: the keys repeat in diet, and 218 rows become 390. */
+  const diet: IDecision = {
+    name: 'how',
+    value: "'left'",
+    provenance: 'you',
+    param: 'how',
+    function: 'merge',
+    calls: [
+      {
+        line: 11,
+        col: 52,
+        target: 'diet',
+        rows: {
+          left: 218,
+          right: 343,
+          out: 390,
+          times: 1,
+          frame: 'df_bs',
+          unmatched: 0,
+          repeated: 155,
+          fewest: 2,
+          most: 3
+        }
+      }
+    ]
+  };
+  /** Home energy [4] in a copy whose weather lacks two weeks of one region (design iteration 1.53). */
+  const daily: IDecision = {
+    ...DAILY[1],
+    calls: [
+      {
+        ...DAILY[1].calls![0],
+        rows: {
+          left: 122779,
+          right: 100,
+          out: 122779,
+          times: 1,
+          frame: 'readings'
+        }
+      },
+      {
+        ...DAILY[1].calls![1],
+        rows: {
+          left: 122779,
+          right: 2152,
+          out: 121392,
+          times: 1,
+          frame: 'readings',
+          unmatched: 1387,
+          repeated: 0
+        }
+      }
+    ]
+  };
+
+  it('adds the rows that a merge repeats to its chip, and says why in its tooltip', () => {
+    const [chip] = decisionChips([diet]);
+    expect([chip.text, chip.target, chip.rows]).toEqual([
+      'left join',
+      null,
+      '+172 rows'
+    ]);
+    expect(chip.tooltip.split('\n')).toEqual([
+      "how = 'left'",
+      'parameter how of merge, line 11',
+      '218 rows of df_bs become 390. 155 of them match 2 or 3 rows of diet, so the merge repeats them.'
+    ]);
+    expect(rowsLines(diet)).toEqual([chip.tooltip.split('\n')[2]]);
+  });
+
+  it('subtracts the rows that an inner join drops, and names the join that drops them, as design iteration 1.53 approved', () => {
+    const [chip] = decisionChips([daily]);
+    expect([chip.text, chip.count, chip.rows]).toEqual([
+      'inner join',
+      2,
+      '−1,387 rows'
+    ]);
+    // The merge with homes kept every row, and has no line of its own.
+    expect(rowsLines(daily)).toEqual([
+      "In the merge with weather (line 6), 122,779 rows of readings become 121,392. 1,387 of them (1.1%) match no row of weather, so the merge drops them. how='left' keeps them, with the columns of weather missing."
+    ]);
+  });
+
+  it('leaves out what how="left" keeps where the analyst chose the inner join', () => {
+    const chosen: IDecision = { ...daily, provenance: 'you' };
+    expect(rowsLines(chosen)[0]).toMatch(/so the merge drops them\.$/);
+  });
+
+  it('shows no count for a merge that kept every row', () => {
+    const kept: IDecision = { ...daily, calls: [daily.calls![0]] };
+    const [chip] = decisionChips([kept]);
+    expect(chip.rows).toBeNull();
+    expect(chip.tooltip.split('\n')).toEqual([
+      "how = 'inner'",
+      'parameter how of DataFrame.merge, line 5'
+    ]);
+  });
+
+  it('counts the rows that an outer join adds from the frame it joins', () => {
+    const outer: IDecision = {
+      name: 'how',
+      value: "'outer'",
+      provenance: 'you',
+      param: 'how',
+      function: 'merge',
+      calls: [
+        {
+          line: 1,
+          col: 9,
+          target: 'ids',
+          rows: {
+            left: 3,
+            right: 3,
+            out: 4,
+            times: 1,
+            frame: 'bs',
+            unmatched: 1,
+            repeated: 0,
+            added: 1
+          }
+        }
+      ]
+    };
+    expect(decisionChips([outer])[0].rows).toBe('+1 row');
+    expect(rowsLines(outer)).toEqual([
+      '3 rows of bs become 4. 1 row of ids matches no row of bs, so the merge adds it.'
+    ]);
+  });
+
+  it('gives the rows of a merge in a loop in all', () => {
+    const loop: IDecision = {
+      ...diet,
+      calls: [
+        {
+          ...diet.calls![0],
+          rows: { left: 9, right: 9, out: 6, times: 3, frame: 'bs' }
+        }
+      ]
+    };
+    expect(decisionChips([loop])[0].rows).toBe('−3 rows');
+    expect(rowsLines(loop)).toEqual([
+      'The merge ran 3 times: 9 rows of bs became 6 in all.'
+    ]);
+  });
+
+  it('writes both counts where one merge dropped rows and another added some', () => {
+    const both: IDecision = {
+      ...daily,
+      calls: [
+        {
+          ...daily.calls![0],
+          rows: { left: 10, right: 12, out: 15, times: 1, repeated: 5 }
+        },
+        daily.calls![1]
+      ]
+    };
+    expect(decisionChips([both])[0].rows).toBe('−1,387 +5 rows');
+  });
+
+  it('reads no rows that a notebook keeps in another form, or on a chip that is no join', () => {
+    const odd = {
+      ...diet,
+      calls: [
+        { ...diet.calls![0], rows: { left: '218', right: 343, out: 390 } }
+      ]
+    } as unknown as IDecision;
+    expect(decisionChips([odd])[0].rows).toBeNull();
+    expect(rowsLines(odd)).toEqual([]);
+    const suffixes: IDecision = {
+      ...diet,
+      name: 'suffixes',
+      value: "('', '_diet')",
+      param: 'suffixes'
+    };
+    expect(decisionChips([suffixes])[0].rows).toBeNull();
   });
 });
 
