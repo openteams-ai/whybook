@@ -129,66 +129,6 @@ def test_merge_default_as_a_function_and_as_a_method(demo):
         assert (how["value"], how["provenance"]) == ("'inner'", "library_default")
 
 
-# The frame on the left of a merge, in the forms that the notebooks of the
-# paper reproductions use, each with the join it leaves and the frame it
-# joins. The kernel knows each frame without running the cell's code. The
-# first six are the forms of the merge of [6] of the capsule-gut case, which
-# got no chip on a filtered frame.
-FRAMES_ON_THE_LEFT = {
-    "a name": ("weekly.merge(patients, on='patient_id', how='left')", "'left'", "literal", "patients"),
-    "a mask": ("weekly[weekly['week'] > 4].merge(patients, on='patient_id', how='left')", "'left'", "literal", "patients"),
-    "a mask, with the default join": ("weekly[weekly['week'] > 4].merge(patients, on='patient_id')", "'inner'", "library_default", "patients"),
-    "loc and a mask": ("weekly.loc[weekly['week'] > 4].merge(patients, on='patient_id', how='left')", "'left'", "literal", "patients"),
-    "query": ("weekly.query('week > 4').merge(patients, on='patient_id', how='left')", "'left'", "literal", "patients"),
-    "pd.merge of a mask": ("pd.merge(weekly[weekly['week'] > 4], patients, on='patient_id', how='left')", "'left'", "literal", "patients"),
-    "a mask of isin": ("weekly[weekly['treatment_arm'].isin(['A'])].merge(patients, on='patient_id', how='left')", "'left'", "literal", "patients"),
-    "a mask of two conditions": ("weekly[(weekly['week'] > 4) & ~weekly['pain_score'].isna()].merge(patients, on='patient_id', how='left')", "'left'", "literal", "patients"),
-    "a list of columns": ("weekly[['patient_id', 'week']].merge(patients, on='patient_id', how='left')", "'left'", "literal", "patients"),
-    "loc of rows and columns": ("weekly.loc[weekly['week'] > 4, ['patient_id', 'week']].merge(patients, on='patient_id', how='left')", "'left'", "literal", "patients"),
-    "iloc of a slice": ("weekly.iloc[:100].merge(patients, on='patient_id', how='left')", "'left'", "literal", "patients"),
-    "rows numbered again": ("weekly.loc[weekly['week'] > 4].reset_index(drop=True).merge(patients, on='patient_id', how='left')", "'left'", "literal", "patients"),
-    "a frame of its class": ("pd.DataFrame({'patient_id': [1, 2]}).merge(patients, how='left')", "'left'", "literal", "patients"),
-    "a read": ("pd.read_csv('visits.csv').merge(patients, on='patient_id', how='left')", "'left'", "literal", "patients"),
-    "a read of one sheet": ("pd.read_excel('visits.xlsx', sheet_name='2024').merge(patients, on='patient_id', how='left')", "'left'", "literal", "patients"),
-    "a concat of frames": ("pd.concat([weekly, weekly]).merge(patients, on='patient_id', how='left')", "'left'", "literal", "patients"),
-    "get_dummies": ("pd.get_dummies(patients, columns=['stage']).merge(weekly, on='patient_id', how='left')", "'left'", "literal", "weekly"),
-    "a method that gives a frame": ("patients.add_suffix('_p').merge(weekly, left_on='patient_id_p', right_on='patient_id', how='left')", "'left'", "literal", "weekly"),
-    "a column made a frame": ("weekly.pop('week').to_frame().merge(patients, left_index=True, right_index=True, how='left')", "'left'", "literal", "patients"),
-    "a frame that a dict holds": ("by_name['weekly'].merge(patients, on='patient_id', how='left')", "'left'", "literal", "patients"),
-}
-
-# A frame on the left that only the run of the cell's code would give: the
-# merge makes no decision.
-UNKNOWN_ON_THE_LEFT = {
-    "a read of every sheet": "pd.read_excel('visits.xlsx', sheet_name=None).merge(patients, how='left')",
-    "a read in pieces": "pd.read_csv('visits.csv', chunksize=100).merge(patients, how='left')",
-    "a column": "weekly['week'].merge(patients, how='left')",
-    "a function of the notebook": "load_visits().merge(patients, how='left')",
-}
-
-
-@pytest.fixture
-def left_frames(demo):
-    """A dict of frames and a function of the notebook, for the frames on the left of a merge."""
-    demo.run("by_name = {'weekly': weekly}\ndef load_visits():\n    return weekly")
-    yield demo
-    demo.run("del by_name, load_visits")
-
-
-@pytest.mark.parametrize(("source", "value", "provenance", "target"), list(FRAMES_ON_THE_LEFT.values()), ids=list(FRAMES_ON_THE_LEFT))
-def test_a_merge_on_a_frame_that_the_kernel_knows_leaves_its_join(left_frames, source, value, provenance, target):
-    analysis = left_frames.kernel("analyze_cells", {"cells": [{"id": "m", "source": f"_merged = {source}"}]})["cells"]["m"]
-    (how,) = [d for d in analysis["decisions"] if d["name"] == "how"]
-    # A default of the view's list is named with its class, DataFrame.merge.
-    assert (how["value"], how["provenance"], how["function"].split(".")[-1], how["calls"][0]["target"]) == (value, provenance, "merge", target)
-
-
-@pytest.mark.parametrize("source", list(UNKNOWN_ON_THE_LEFT.values()), ids=list(UNKNOWN_ON_THE_LEFT))
-def test_a_merge_on_a_frame_that_only_a_run_gives_makes_no_decision(left_frames, source):
-    analysis = left_frames.kernel("analyze_cells", {"cells": [{"id": "m", "source": f"_merged = {source}"}]})["cells"]["m"]
-    assert [d for d in analysis["decisions"] if d["name"] == "how"] == []
-
-
 def test_a_default_of_a_class_is_named_by_the_class(demo):
     # The finance video's dry run showed two chips of one default, "C 1.0 · __init__" from
     # this list and "C 1.0 · LogisticRegression" from a model's pick of the signature, which

@@ -217,30 +217,9 @@ def _whybook_analyze_cells(args):
     showing_functions = {"head", "tail", "sample", "show", "glimpse", "to_string", "to_markdown", "to_html", "round"}
     # The calls that show their arguments.
     display_functions = {"print", "display"}
-    # The methods of a frame that give a frame, so that a call on their result
-    # is known: df.drop_duplicates().merge(...).
     frame_methods = {
         "pipe", "merge", "assign", "query", "dropna", "fillna", "sort_values", "rename", "drop",
         "reset_index", "set_index", "copy", "astype", "join", "loc", "head", "tail", "sample",
-        "add_prefix", "add_suffix", "drop_duplicates", "filter", "replace", "rename_axis", "sort_index",
-        "reindex", "select_dtypes", "nlargest", "nsmallest", "explode", "melt", "pivot", "pivot_table",
-        "transpose", "where", "mask", "clip", "round", "abs", "ffill", "bfill", "interpolate",
-        "convert_dtypes", "infer_objects", "set_axis", "droplevel", "combine_first", "describe",
-    }
-    # The functions of pandas that give a frame, by their name. A reader gives
-    # a reader of pieces with chunksize or iterator, read_excel gives a dict of
-    # frames for sheet_name=None or a list of sheets, and concat gives a series
-    # when it joins series alone (frame_call).
-    frame_functions = {
-        "read_csv", "read_table", "read_fwf", "read_excel", "read_parquet", "read_feather", "read_orc",
-        "read_stata", "read_sas", "read_spss", "read_sql", "read_sql_query", "read_sql_table", "read_json",
-        "get_dummies", "crosstab", "pivot_table", "melt", "merge", "merge_asof", "merge_ordered",
-        "json_normalize", "wide_to_long", "concat",
-    }
-    # The calls in an index that give a mask of rows: df[df["Set"].isin(["2", "3"])].
-    mask_methods = {
-        "isin", "isna", "isnull", "notna", "notnull", "between", "duplicated", "eq", "ne", "lt", "le",
-        "gt", "ge", "contains", "startswith", "endswith", "match", "fullmatch",
     }
     # Calls that join one frame to another, named by the frame they join.
     joins = {"merge", "join", "merge_asof", "merge_ordered"}
@@ -469,127 +448,11 @@ def _whybook_analyze_cells(args):
                 return text, text
         return None
 
-    def frame_class(found):
-        """The class of the frame that an expression evaluates to, as ``infer`` gives it; None for anything else."""
-        if found is None or found[0] not in ("value", "type"):
-            return None
-        cls = type(found[1]) if found[0] == "value" else found[1]
-        return cls if isinstance(cls, type) and any(base.__name__ == "DataFrame" for base in cls.__mro__) else None
-
-    def library_frame(defined):
-        """The frame class of the library that defines a class or a function: pandas' DataFrame for its Series and for read_csv."""
-        module = getattr(defined, "__module__", None) or ""
-        return frame_class(("type", getattr(sys.modules.get(module.split(".")[0]), "DataFrame", None)))
-
-    def keyword_is(node, name, values):
-        """Whether a call passes ``name`` as one of these constants."""
-        return any(kw.arg == name and isinstance(kw.value, ast.Constant) and kw.value.value in values for kw in node.keywords)
-
-    def frame_call(func, node):
-        """Whether a call of a function of pandas gives a frame, by the function and the arguments that the cell writes."""
-        name = getattr(func, "__name__", "")
-        if (getattr(func, "__module__", None) or "").split(".")[0] != "pandas" or name not in frame_functions:
-            return False
-        if any(kw.arg is None for kw in node.keywords) or any(isinstance(arg, ast.Starred) for arg in node.args):
-            # Unpacked arguments may hold anything.
-            return False
-        keywords = {kw.arg: kw.value for kw in node.keywords}
-        for piece in ("chunksize", "iterator"):
-            if piece in keywords and not keyword_is(node, piece, (None, False)):
-                return False
-        if name == "read_excel":
-            sheet = keywords.get("sheet_name", node.args[1] if len(node.args) > 1 else None)
-            if sheet is not None:
-                found = ("value", sheet.value) if isinstance(sheet, ast.Constant) else infer(sheet)
-                return found is not None and found[0] == "value" and type(found[1]) in (str, int)
-        if name == "read_json" and "typ" in keywords:
-            return keyword_is(node, "typ", ("frame",))
-        if name == "concat":
-            if keyword_is(node, "axis", (1, "columns")):
-                return True
-            objs = keywords.get("objs", node.args[0] if node.args else None)
-            if isinstance(objs, (ast.List, ast.Tuple)):
-                return any(frame_class(infer(item)) for item in objs.elts)
-            found = infer(objs) if objs is not None else None
-            if found is None or found[0] != "value" or type(found[1]) not in (list, tuple, dict):
-                return False
-            items = found[1].values() if isinstance(found[1], dict) else found[1]
-            return any(frame_class(("value", item)) for item in items)
-        return True
-
-    def picks_many(node):
-        """Whether an index picks several rows or columns of a frame, as a list, a slice or a mask do.
-
-        False for one label, such as a column's name, and None when the code
-        does not tell. A name or an attribute is read for what it holds: a list
-        or a mask picks many, a text one.
-        """
-        if isinstance(node, (ast.List, ast.ListComp, ast.Slice, ast.Compare)):
-            return True
-        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.BitAnd, ast.BitOr, ast.BitXor)):
-            return True
-        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and (isinstance(node.left, ast.List) or isinstance(node.right, ast.List)):
-            return True
-        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Invert):
-            return True
-        if isinstance(node, ast.Call):
-            if isinstance(node.func, ast.Attribute) and node.func.attr in mask_methods:
-                return True
-            callee = infer(node.func)
-            return True if callee is not None and callee[0] == "value" and (callee[1] is list or callee[1] is sorted) else None
-        if isinstance(node, ast.Constant):
-            return False
-        if isinstance(node, (ast.Name, ast.Attribute)):
-            found = infer(node)
-            if found is None or found[0] != "value":
-                return None
-            value = found[1]
-            if value is None or isinstance(value, (str, bytes, int, float, tuple)):
-                return False
-            if isinstance(value, (list, set, range)) or getattr(value, "ndim", 0) >= 1:
-                return True
-        return None
-
-    def column_frame(node):
-        """The frame class of a column taken out of a frame by its label or by pop: ``df["x"]``, ``df.pop("x")``."""
-        if isinstance(node, ast.Subscript) and picks_many(node.slice) is False:
-            return frame_class(infer(node.value))
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "pop":
-            return frame_class(infer(node.func.value))
-        return None
-
-    def subscript(node):
-        """What an index gives without running code: a frame for rows or columns of a frame, also by loc and iloc, and a frame that a dict or a list of the namespace holds."""
-        base = node.value
-        if isinstance(base, ast.Attribute) and base.attr in ("loc", "iloc"):
-            cls = frame_class(infer(base.value))
-            key = node.slice
-            parts = key.elts if isinstance(key, ast.Tuple) and len(key.elts) == 2 else [key]
-            return ("type", cls) if cls is not None and all(picks_many(part) for part in parts) else None
-        found = infer(base)
-        cls = frame_class(found)
-        if cls is not None:
-            return ("type", cls) if picks_many(node.slice) else None
-        if found is not None and found[0] == "value" and type(found[1]) in (dict, list, tuple):
-            key = ("value", node.slice.value) if isinstance(node.slice, ast.Constant) else infer(node.slice)
-            if key is not None and key[0] == "value" and type(key[1]) in (str, int):
-                try:
-                    item = found[1][key[1]]
-                except (KeyError, IndexError, TypeError):
-                    return None
-                return ("value", item) if frame_class(("value", item)) else None
-        return None
-
     def infer(node):
         """What an expression evaluates to, without running it.
 
         Returns ("value", object) for names and attributes found in the
         namespace, ("type", class) for calls whose result type is known, or None.
-        A frame is known through an index that picks rows or columns, a call
-        of its class, a function of pandas that gives one, and a method that
-        gives one, also of a column: ``df[mask]``, ``df.loc[mask]``,
-        ``pd.DataFrame({...})``, ``pd.read_csv(...)``, ``df.add_suffix("_x")``
-        and ``df.pop("x").to_frame()``.
         """
         try:
             if isinstance(node, ast.Name):
@@ -606,25 +469,13 @@ def _whybook_analyze_cells(args):
                 if kind == "value":
                     return ("value", getattr(obj, node.attr))
                 return ("method", (obj, getattr(obj, node.attr)))
-            if isinstance(node, ast.Subscript):
-                return subscript(node)
             if isinstance(node, ast.Call):
-                func = node.func
-                if isinstance(func, ast.Attribute) and func.attr in ("to_frame", "reset_index") and not keyword_is(node, "drop", (True,)):
-                    cls = column_frame(func.value)
-                    if cls is not None:
-                        return ("type", cls)
-                callee = infer(func)
+                callee = infer(node.func)
                 if callee is None:
                     return None
                 kind, obj = callee
                 if kind == "value" and getattr(obj, "__name__", "") == "from_formula" and isinstance(getattr(obj, "__self__", None), type):
                     return ("type", obj.__self__)
-                if kind == "value" and isinstance(obj, type) and frame_class(("type", obj)):
-                    return ("type", obj)
-                if kind == "value" and frame_call(obj, node):
-                    cls = library_frame(obj)
-                    return ("type", cls) if cls is not None else None
                 owner = None
                 name = ""
                 if kind == "value" and hasattr(obj, "__self__"):
@@ -635,10 +486,6 @@ def _whybook_analyze_cells(args):
                     return ("type", owner)
                 if owner is not None and owner.__name__ == "DataFrame" and name == "groupby":
                     return None
-                # A series of the namespace made a frame: weights.to_frame(), counts.reset_index().
-                if owner is not None and owner.__name__ == "Series" and name in ("to_frame", "reset_index") and not keyword_is(node, "drop", (True,)):
-                    cls = library_frame(owner)
-                    return ("type", cls) if cls is not None else None
             return None
         except Exception:
             return None
