@@ -2,7 +2,6 @@ import type {
   IDecision,
   IDecisionCall,
   IEpiCellMeta,
-  IJoinRows,
   IOption,
   IUserValue
 } from '../tokens';
@@ -238,181 +237,6 @@ function listed(parts: string[]): string {
     : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
 
-/** Whether a decision is the `how` of a join of pandas: its chip is the join, `inner join`. */
-function isJoin(decision: IDecision): boolean {
-  return JOINS.has(shortFunction(decision)) && decision.param === 'how';
-}
-
-/** A count of rows as the view writes it: 1,387. */
-function count(value: number): string {
-  return value.toLocaleString('en-US');
-}
-
-/** "1 row", "390 rows". */
-function rowsOf(value: number): string {
-  return `${count(value)} ${value === 1 ? 'row' : 'rows'}`;
-}
-
-/**
- * The rows of a call of a join, with every count a whole number; null for a
- * call that has none, or that a notebook keeps in another form.
- */
-export function joinRows(call: IDecisionCall): IJoinRows | null {
-  const rows = call.rows;
-  if (!rows || typeof rows !== 'object') {
-    return null;
-  }
-  const whole = (value: unknown): value is number =>
-    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-  if (!whole(rows.left) || !whole(rows.right) || !whole(rows.out)) {
-    return null;
-  }
-  const found: IJoinRows = {
-    left: rows.left,
-    right: rows.right,
-    out: rows.out,
-    times: whole(rows.times) && rows.times > 0 ? rows.times : 1
-  };
-  if (typeof rows.frame === 'string' && rows.frame) {
-    found.frame = rows.frame;
-  }
-  for (const name of [
-    'unmatched',
-    'repeated',
-    'fewest',
-    'most',
-    'added'
-  ] as const) {
-    if (whole(rows[name])) {
-      found[name] = rows[name];
-    }
-  }
-  return found;
-}
-
-/**
- * What the calls of a join's chip did to the rows in the cell's last run, as
- * the chip writes it after its value: `−1,387 rows` where they dropped rows,
- * `+172 rows` where they added some, and both where one call dropped and
- * another added. Null for any other chip, and where no count changed (design
- * iteration 1.53).
- */
-export function rowsChange(decision: IDecision): string | null {
-  if (!isJoin(decision)) {
-    return null;
-  }
-  let fewer = 0;
-  let more = 0;
-  for (const call of callsOf(decision)) {
-    const rows = joinRows(call);
-    if (rows) {
-      fewer += Math.max(0, rows.left - rows.out);
-      more += Math.max(0, rows.out - rows.left);
-    }
-  }
-  const parts = [
-    ...(fewer ? [`−${count(fewer)}`] : []),
-    ...(more ? [`+${count(more)}`] : [])
-  ];
-  if (parts.length === 0) {
-    return null;
-  }
-  return `${parts.join(' ')} ${fewer + more === 1 ? 'row' : 'rows'}`;
-}
-
-/** The share of a count, to two digits: 1.1%, 26%. */
-function share(part: number, whole: number): string {
-  return `${Number(((100 * part) / whole).toPrecision(2))}%`;
-}
-
-/** How many rows a repeated row matches: "2", "2 or 3", "2 to 12". */
-function matchRange(rows: IJoinRows): string {
-  const fewest = rows.fewest ?? rows.most ?? 2;
-  const most = rows.most ?? fewest;
-  if (most === fewest) {
-    return count(most);
-  }
-  return `${count(fewest)} ${most === fewest + 1 ? 'or' : 'to'} ${count(most)}`;
-}
-
-/**
- * What one call of a join did to the rows: "218 rows of df_bs become 390.
- * 155 of them match 2 or 3 rows of diet, so the merge repeats them." An inner
- * join, and a right one, drops the rows of the left frame that match no row
- * of the other; a right or an outer join adds the rows of the other frame
- * that match none. A join that ran several times, as in a loop, gives its
- * rows in all.
- */
-function rowsSentences(
-  decision: IDecision,
-  call: IDecisionCall,
-  rows: IJoinRows
-): string {
-  const noun = shortFunction(decision) === 'join' ? 'join' : 'merge';
-  const left = rows.frame ? ` of ${rows.frame}` : '';
-  const right = call.target ? ` of ${call.target}` : '';
-  // The verb of a count: "1 row matches", "2 rows match".
-  const verb = (value: number, one: string, many: string) =>
-    value === 1 ? one : many;
-  if (rows.times > 1) {
-    return `The ${noun} ran ${count(rows.times)} times: ${rowsOf(rows.left)}${left} became ${count(rows.out)} in all.`;
-  }
-  const sentences = [
-    `${rowsOf(rows.left)}${left} ${verb(rows.left, 'becomes', 'become')} ${count(rows.out)}.`
-  ];
-  const how = unquote(decision.value);
-  if ((how === 'inner' || how === 'right') && rows.unmatched) {
-    const it = rows.unmatched === 1 ? 'it' : 'them';
-    sentences.push(
-      `${count(rows.unmatched)} of them (${share(rows.unmatched, rows.left)}) ${verb(rows.unmatched, 'matches', 'match')} no row${right}, so the ${noun} drops ${it}.`
-    );
-    if (decision.provenance === 'library_default' && how === 'inner') {
-      sentences.push(
-        `how='left' keeps ${it}, with the columns${right} missing.`
-      );
-    }
-  }
-  if (rows.repeated) {
-    const them = rows.repeated === 1 ? 'it' : 'them';
-    sentences.push(
-      `${count(rows.repeated)} of them ${verb(rows.repeated, 'matches', 'match')} ${matchRange(rows)} rows${right}, so the ${noun} repeats ${them}.`
-    );
-  }
-  if (rows.added) {
-    sentences.push(
-      `${rowsOf(rows.added)}${right} ${verb(rows.added, 'matches', 'match')} no row${left}, so the ${noun} adds ${rows.added === 1 ? 'it' : 'them'}.`
-    );
-  }
-  return sentences.join(' ');
-}
-
-/**
- * What each call of a join's chip did to the rows in the cell's last run, a
- * line for each call whose count changed, named where the chip stands for
- * several calls: "In the merge with weather (line 4), …". The chip's tooltip
- * and its popover show them. None for any other chip.
- */
-export function rowsLines(decision: IDecision): string[] {
-  if (!isJoin(decision)) {
-    return [];
-  }
-  const calls = callsOf(decision);
-  const lines: string[] = [];
-  for (const call of calls) {
-    const rows = joinRows(call);
-    if (!rows || rows.out === rows.left) {
-      continue;
-    }
-    const text = rowsSentences(decision, call, rows);
-    lines.push(
-      calls.length > 1
-        ? `In ${callName(decision, call, false)} (line ${call.line}), ${text.charAt(0).toLowerCase()}${text.slice(1)}`
-        : text
-    );
-  }
-  return lines;
-}
-
 /** One chip of a cell, for the decision it shows. */
 export interface IChip {
   decision: IDecision;
@@ -428,17 +252,10 @@ export interface IChip {
    */
   target: string | null;
   /**
-   * What the calls of a join did to the rows in the cell's last run, after
-   * the chip's words: `−1,387 rows` for `inner join ×2 · −1,387 rows`, and
-   * null where no count changed (`rowsChange`).
-   */
-  rows: string | null;
-  /**
    * The chip's tooltip, one line after another: the value as code and the
    * call it goes into, `how = 'inner'` and `parameter how of DataFrame.merge,
-   * line 4`, and for a join that changed the count of rows, what it did to
-   * them (`rowsLines`). What else is known of the value, such as the library
-   * whose default it is and the reason of a model that flagged it, is in the
+   * line 4`. What else is known of the value, such as the library whose
+   * default it is and the reason of a model that flagged it, is in the
    * popover that a click on the chip opens (design iteration 1.86).
    */
   tooltip: string;
@@ -667,9 +484,7 @@ function folderOnce(
  * same words for calls of different functions each name their functions:
  * `skipna False · mean` and `skipna False · sum`. A URL shows its words
  * (`urlView`), and where calls of one function pass URLs of one folder,
- * only the first chip writes the folder: `url …/thinkplot.py`. A join whose
- * calls changed the count of rows in the cell's last run says by how many:
- * `left join · +172 rows`.
+ * only the first chip writes the folder: `url …/thinkplot.py`.
  */
 export function decisionChips(decisions: IDecision[]): IChip[] {
   const views = folderOnce(decisions, decisions.map(urlOf));
@@ -715,11 +530,7 @@ export function decisionChips(decisions: IDecision[]): IChip[] {
       text,
       count: Math.max(1, calls.length),
       target,
-      rows: rowsChange(decision),
-      tooltip: [
-        ...tooltipLines(decision, calls, target),
-        ...rowsLines(decision)
-      ].join('\n'),
+      tooltip: tooltipLines(decision, calls, target).join('\n'),
       ...(url ? { url } : {})
     };
   });

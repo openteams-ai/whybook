@@ -37,25 +37,6 @@ of the frame it plotted and the columns on x, y and colour, which the view
 reads in place of the axis titles. The hooks of pandas and Plotly Express wait
 for their library: they register after the first cell that imports it.
 
-pandas' joins: ``DataFrame.merge``, ``pd.merge`` and ``DataFrame.join``, called in
-the code of a cell, note the rows that they take and give, which the analysis
-of the cells shows on the chip of the join (analyze_cells.py). They are kept on
-the shell under ``joins``, by the code of the cell as IPython runs it, after
-its transform, and by where each call ends in that code, its last line and
-column: ``{"run": n, "calls": {(line, col): rows}}``, for the last run of the
-cell that joined, as the hook numbers the runs of cells. ``rows`` holds the
-rows of the left frame, of the right one and of the result (``left``,
-``right``, ``out``), and how many times the call ran (``times``). When the
-count changed and the call ran once, it also holds the rows of the left frame
-that match no row of the right one (``unmatched``), those that match more than
-one (``repeated``), with the fewest and the most rows they match (``fewest``,
-``most``), and the rows of the right frame that match none of the left one
-(``added``), which a right or an outer join adds. These are counted on the keys
-of the join, for joins of 2 million rows or fewer in all, and kept only when
-they give the rows of the result. A run of the cell that joins nothing drops
-what an earlier run kept, and so does a join that raises. This hook waits for
-pandas too.
-
 The view's own requests: the view sends this program and its other programs,
 such as the listing of the variables and the analysis of the cells, as silent
 requests to a subshell, which runs them in a thread of its own while a cell
@@ -76,8 +57,6 @@ must not import the whybook package.
 
 
 def _whybook_plot_hooks(args):
-    import itertools
-    import linecache
     import math
     import re
     import sys
@@ -90,9 +69,8 @@ def _whybook_plot_hooks(args):
     result_mime = "application/vnd.whybook.result+json"
     axes_mime = "application/vnd.whybook.axes+json"
     # Version 2 runs no pre_execute and post_execute callbacks for the view's
-    # requests, and version 3 keeps the rows of pandas' joins: a kernel that
-    # has an older version gets the hooks again.
-    version = 3
+    # requests: a kernel that has version 1 gets the hooks again.
+    version = 2
 
     shell = get_ipython()
     state = getattr(shell, "_whybook_plot_hooks", None)
@@ -117,11 +95,6 @@ def _whybook_plot_hooks(args):
             shell.events.unregister("post_run_cell", state["pending"])
         except ValueError:
             pass
-        if state.get("starting") is not None:
-            try:
-                shell.events.unregister("pre_run_cell", state["starting"])
-            except ValueError:
-                pass
         del shell._whybook_plot_hooks
         state = None
     if args.get("uninstall"):
@@ -135,12 +108,10 @@ def _whybook_plot_hooks(args):
     # Axes that pandas plotted, with the frame and the columns: the pandas hook
     # writes them, and the matplotlib hook reads them.
     notes = weakref.WeakKeyDictionary()
-    # The rows of the joins of each cell's code, which the analysis of the cells reads.
-    state = {"version": version, "hooks": {}, "notes": notes, "pending": None, "quiet": None, "starting": None, "joins": {}}
+    state = {"version": version, "hooks": {}, "notes": notes, "pending": None, "quiet": None}
     # Cells in subshells run in threads of their own, and each runs the hooks
     # of newly imported libraries after it.
     lock = threading.Lock()
-    joins_lock = threading.Lock()
 
     def describe_error(error):
         return f"{type(error).__name__}: {error}"
@@ -591,234 +562,6 @@ def _whybook_plot_hooks(args):
 
         return remove
 
-    # pandas' joins.
-
-    # The cells whose joins are kept, the last run last.
-    kept_cells = 200
-    # The joins whose matches are counted, by the rows of both frames: on a
-    # million rows, the matches of two keys take about 0.1 s.
-    counted_rows = 2_000_000
-    # Where each instruction of a cell's code is, by its code object.
-    places = {}
-    # The run of a cell in each thread, as a subshell runs a branch in a thread
-    # of its own. The execution count does not tell runs apart: silent runs
-    # share one, and IPython 9 raises it before the code runs.
-    local = threading.local()
-    runs_started = itertools.count(1)
-
-    def starting(info=None):
-        local.run = next(runs_started)
-
-    def cell_site(frame):
-        """The text of the cell whose code a frame runs, as IPython keeps it, and where the frame's call ends in it; None outside a cell."""
-        code = frame.f_code
-        entry = linecache.cache.get(code.co_filename)
-        # IPython keeps the text of each cell with no time of change, which a file has.
-        if not isinstance(entry, tuple) or len(entry) != 4 or entry[1] is not None or not isinstance(entry[2], list):
-            return None
-        positions = places.get(code)
-        if positions is None:
-            if len(places) >= 64:
-                places.clear()
-            positions = places[code] = list(code.co_positions())
-        index = frame.f_lasti // 2
-        if not 0 <= index < len(positions) or None in (positions[index][1], positions[index][3]):
-            return None
-        return "".join(entry[2]), (positions[index][1], positions[index][3])
-
-    def code_key(source):
-        """The text of a cell as IPython keeps it after its transform: the key of its joins."""
-        return "".join(line + "\n" for line in shell.transform_cell(source).splitlines())
-
-    def join_keys(kind, arguments, left, right):
-        """The keys of each side of a join: a list of labels or arrays, or None for the frame's index."""
-
-        def listed(value):
-            # pandas reads a tuple as a list of keys.
-            return list(value) if isinstance(value, (list, tuple)) else [value]
-
-        if kind == "join":
-            return (None if arguments["on"] is None else listed(arguments["on"])), None
-        if arguments["on"] is not None:
-            return listed(arguments["on"]), listed(arguments["on"])
-        if not any(arguments[name] for name in ("left_index", "right_index")) and arguments["left_on"] is None and arguments["right_on"] is None:
-            common = [label for label in left.columns if label in right.columns]
-            return common, common
-        sides = []
-        for index, on in (("left_index", "left_on"), ("right_index", "right_on")):
-            if arguments[index]:
-                sides.append(None)
-            elif arguments[on] is not None:
-                sides.append(listed(arguments[on]))
-            else:
-                raise ValueError(f"the join has no {on}")
-        return tuple(sides)
-
-    def key_arrays(frame, keys):
-        """The values of the keys of a join in a frame, an array each: a column, a level of the index, or an array given; the levels of the index for ``keys`` None."""
-        if keys is None:
-            return [frame.index.get_level_values(level).array for level in range(frame.index.nlevels)]
-        arrays = []
-        for key in keys:
-            if getattr(key, "ndim", 0) == 1:
-                if len(key) != len(frame):
-                    raise ValueError("a key array is not as long as its frame")
-                arrays.append(sys.modules["pandas"].array(key))
-            elif key in frame.columns:
-                column = frame[key]
-                if getattr(column, "ndim", 0) != 1:
-                    raise ValueError(f"{key!r} names several columns")
-                arrays.append(column.array)
-            elif key in frame.index.names:
-                arrays.append(frame.index.get_level_values(key).array)
-            else:
-                raise ValueError(f"{key!r} is no key of the frame")
-        return arrays
-
-    def join_matches(kind, arguments, left, right, out):
-        """How many rows of the left frame of a join match no row of the right one, and how many match several; None unless the counts give the rows of the result.
-
-        A right or an outer join adds the rows of the right frame that match
-        none of the left one (``added``). The counts come from the keys alone:
-        each key of both frames is coded as one number, as pandas does to join
-        them, and the rows of each frame are counted by code.
-        """
-        pandas = sys.modules["pandas"]
-        numpy = sys.modules["numpy"]
-        how = arguments["how"]
-        if how not in ("inner", "left", "right", "outer"):
-            return None
-        if isinstance(right, pandas.Series):
-            right = right.to_frame()
-        left_spec, right_spec = join_keys(kind, arguments, left, right)
-        left_keys, right_keys = key_arrays(left, left_spec), key_arrays(right, right_spec)
-        if not left_keys or len(left_keys) != len(right_keys):
-            return None
-        codes = None
-        for left_key, right_key in zip(left_keys, right_keys):
-            values = pandas.concat([pandas.Series(left_key), pandas.Series(right_key)], ignore_index=True)
-            # pandas joins a missing key to a missing key, so a missing key has a code too.
-            key_codes, uniques = pandas.factorize(values, use_na_sentinel=False)
-            codes = key_codes if codes is None else pandas.factorize(codes.astype("int64") * len(uniques) + key_codes)[0]
-        groups = int(codes.max()) + 1 if len(codes) else 0
-        left_codes, right_codes = codes[: len(left)], codes[len(left) :]
-        found = numpy.bincount(right_codes, minlength=groups)[left_codes]
-        added = 0
-        if how in ("right", "outer"):
-            added = int((numpy.bincount(left_codes, minlength=groups)[right_codes] == 0).sum())
-        kept = found.sum() if how in ("inner", "right") else found.clip(min=1).sum()
-        if int(kept) + added != out:
-            return None
-        repeated = found > 1
-        result = {"unmatched": int((found == 0).sum()), "repeated": int(repeated.sum())}
-        if result["repeated"]:
-            result["fewest"] = int(found[repeated].min())
-            result["most"] = int(found.max())
-        if added:
-            result["added"] = added
-        return result
-
-    def note_join(kind, frame, signature, args, kwargs, result):
-        """Keep the rows that a join that a cell calls took and gave, by the cell's code and the place of the call."""
-        site = cell_site(frame)
-        if site is None:
-            return
-        pandas = sys.modules["pandas"]
-        bound = signature.bind(*args, **kwargs)
-        bound.apply_defaults()
-        arguments = bound.arguments
-        left = arguments["left"] if kind == "function" else arguments["self"]
-        right = arguments["other"] if kind == "join" else arguments["right"]
-        sides = (pandas.DataFrame, pandas.Series)
-        if not isinstance(left, sides) or not isinstance(right, sides) or not isinstance(result, pandas.DataFrame):
-            # A join of a list of frames.
-            return
-        text, place = site
-        rows = {"left": len(left), "right": len(right), "out": len(result), "times": 1}
-        run = getattr(local, "run", None)
-        with joins_lock:
-            runs = state["joins"]
-            entry = runs.pop(text, None)
-            if entry is None or entry["run"] != run:
-                entry = {"run": run, "calls": {}}
-            runs[text] = entry
-            while len(runs) > kept_cells:
-                del runs[next(iter(runs))]
-            kept = entry["calls"].get(place)
-        if kept is None and rows["out"] != rows["left"] and rows["left"] + rows["right"] <= counted_rows:
-            try:
-                rows.update(join_matches(kind, arguments, left, right, rows["out"]) or {})
-            except Exception:
-                # A key that the counts cannot read: the rows that went in and came out stay.
-                pass
-        if kept is not None:
-            # A join in a loop: the rows of all its calls, and no counts of its keys.
-            rows = {name: kept[name] + rows[name] for name in ("left", "right", "out", "times")}
-        with joins_lock:
-            entry["calls"][place] = rows
-
-    def forget_joins(result):
-        """After a cell ran: drop what an earlier run of its code kept, when this run joined nothing."""
-        runs = state["joins"]
-        info = getattr(result, "info", None)
-        if not runs or info is None or info.silent:
-            return
-        text = code_key(info.raw_cell)
-        with joins_lock:
-            entry = runs.get(text)
-            if entry is not None and entry["run"] != getattr(local, "run", None):
-                del runs[text]
-
-    def install_joins():
-        pandas = sys.modules.get("pandas")
-        frame = getattr(pandas, "DataFrame", None)
-        if frame is None or not callable(vars(pandas).get("merge")):
-            # pandas is not imported yet: the hook registers after a later cell.
-            return None
-        if not hasattr(cell_site.__code__, "co_positions"):
-            raise RuntimeError("this Python, older than 3.11, keeps no columns of its instructions")
-        import functools
-        import inspect
-
-        wrapped_places = [(frame, "merge", "method"), (frame, "join", "join"), (pandas, "merge", "function")]
-        originals = {}
-        for owner, name, kind in wrapped_places:
-            original = vars(owner).get(name)
-            if not callable(original):
-                raise RuntimeError(f"pandas has no {name} of its own")
-            if getattr(original, "_whybook_plot_hooks", False):
-                raise RuntimeError(f"pandas' {name} is already wrapped")
-            originals[kind] = original
-        signatures = {kind: inspect.signature(original) for kind, original in originals.items()}
-
-        def wrap(kind):
-            original = originals[kind]
-
-            @functools.wraps(original)
-            def joined(*positional, **keywords):
-                result = original(*positional, **keywords)
-                try:
-                    note_join(kind, sys._getframe(1), signatures[kind], positional, keywords, result)
-                except Exception as error:
-                    fail("joins", error)
-                return result
-
-            joined._whybook_plot_hooks = True
-            return joined
-
-        wrapped = {kind: wrap(kind) for kind in originals}
-        for owner, name, kind in wrapped_places:
-            setattr(owner, name, wrapped[kind])
-
-        def remove():
-            for owner, name, kind in wrapped_places:
-                if vars(owner).get(name) is wrapped[kind]:
-                    setattr(owner, name, originals[kind])
-            with joins_lock:
-                state["joins"].clear()
-
-        return remove
-
     # ninejs.
 
     def plotted_frame(ax, frames):
@@ -911,22 +654,17 @@ def _whybook_plot_hooks(args):
 
         return remove
 
-    installers = {"matplotlib": install_matplotlib, "pandas": install_pandas, "plotly": install_plotly, "ninejs": install_ninejs, "joins": install_joins}
+    installers = {"matplotlib": install_matplotlib, "pandas": install_pandas, "plotly": install_plotly, "ninejs": install_ninejs}
 
     def pending(result=None):
-        # After each cell: the hooks of libraries imported since, and the joins that the cell's run kept.
+        # After each cell: the hooks of libraries imported since.
         try:
             for name, install in installers.items():
                 register(name, install)
         except Exception:
             pass
-        try:
-            forget_joins(result)
-        except Exception:
-            pass
 
     state["pending"] = pending
-    state["starting"] = starting
     try:
         state["quiet"] = keep_quiet()
     except Exception:
@@ -934,5 +672,4 @@ def _whybook_plot_hooks(args):
     shell._whybook_plot_hooks = state
     pending()
     shell.events.register("post_run_cell", pending)
-    shell.events.register("pre_run_cell", starting)
     display({result_mime: report(state["hooks"])}, raw=True)

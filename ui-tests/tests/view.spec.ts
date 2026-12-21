@@ -2786,9 +2786,9 @@ test('shows one chip for two merges that leave how, and tries a value in one mer
   await page.locator('.jp-Epi-runall').click();
   const cell = page.locator('.jp-Epi-cell[data-cell-id="cell-1"]');
   // One chip stands for both merges, short, in the colour of a value that
-  // nobody chose, with the rows they drop; its tooltip names the merges.
+  // nobody chose; its tooltip names the merges.
   const chip = cell.locator('.jp-Epi-chip', { hasText: 'inner join' });
-  await expect(chip).toHaveText('inner join ×2 · −2 rows', { timeout: 60000 });
+  await expect(chip).toHaveText('inner join ×2', { timeout: 60000 });
   await expect(chip).toHaveClass(/jp-mod-open/);
   expect(await tooltipLines(page, chip)).toContain(
     'In both merges: the merge with patients (line 1) and the merge with labs (line 1).'
@@ -2839,11 +2839,10 @@ test('shows one chip for two merges that leave how, and tries a value in one mer
     'data_if_left = visits.merge(patients, on="patient_id").merge(labs, on="patient_id", how="left")'
   );
   // The calls now leave different values: a chip for each, named by the
-  // frame it joins. The left join is the analyst's choice: a plain chip,
-  // with no count, since it keeps the rows.
+  // frame it joins. The left join is the analyst's choice: a plain chip.
   const chips = branch.locator('.jp-Epi-chip');
   await expect(chips).toHaveText(
-    ['inner join · patients · −1 row', 'left join · labs'],
+    ['inner join · patients', 'left join · labs'],
     {
       timeout: 60000
     }

@@ -472,30 +472,25 @@ def test_a_hook_waits_for_its_library_and_registers_after_a_cell(shell, monkeypa
 
 
 def test_installing_again_changes_nothing_and_uninstalling_removes_everything(shell):
-    import pandas as pd
     from matplotlib.figure import Figure
     from pandas.plotting._core import PlotAccessor
 
     chart_types = pytest.importorskip("plotly.express._chart_types")
     shipped = PlotAccessor.__call__
     shipped_px = chart_types.make_figure
-    shipped_joins = (pd.DataFrame.merge, pd.DataFrame.join, pd.merge)
     formatters = dict(shell.display_formatter.formatters)
     pytest.importorskip("ninejs")
     from ninejs.main import interactive
 
     first = hooks(shell)
-    assert {name: hook["state"] for name, hook in first.items()} == {"matplotlib": "on", "pandas": "on", "plotly": "on", "ninejs": "on", "joins": "on"}
+    assert {name: hook["state"] for name, hook in first.items()} == {"matplotlib": "on", "pandas": "on", "plotly": "on", "ninejs": "on"}
     wrapped = PlotAccessor.__call__
     assert wrapped is not shipped
     assert chart_types.make_figure is not shipped_px
-    wrapped_joins = (pd.DataFrame.merge, pd.DataFrame.join, pd.merge)
-    assert all(wrapper is not shipped for wrapper, shipped in zip(wrapped_joins, shipped_joins))
     # The guard that runs no pre_execute and post_execute callbacks for the view's requests.
     guard = vars(shell.events)["trigger"]
     assert hooks(shell) == first
     assert PlotAccessor.__call__ is wrapped
-    assert (pd.DataFrame.merge, pd.DataFrame.join, pd.merge) == wrapped_joins
     assert vars(shell.events)["trigger"] is guard
     assert list(shell.display_formatter.formatters) == [*formatters, AXES_MIME]
     assert hooks(shell, {"uninstall": True}) == {}
@@ -503,7 +498,6 @@ def test_installing_again_changes_nothing_and_uninstalling_removes_everything(sh
     assert shell.display_formatter.formatters == formatters
     assert PlotAccessor.__call__ is shipped
     assert chart_types.make_figure is shipped_px
-    assert (pd.DataFrame.merge, pd.DataFrame.join, pd.merge) == shipped_joins
     bundles = shell.display_formatter.mimebundle_formatter
     assert interactive not in bundles.type_printers
     assert ("ninejs.main", "interactive") not in bundles.deferred_printers
@@ -638,126 +632,3 @@ def test_a_ninejs_chart_of_a_frame_the_view_cannot_tell_names_no_columns(shell):
     (axes,) = data[AXES_MIME]["axes"]
     assert (axes["frame"], axes["x"]["column"], axes["y"]["column"]) == (None, None, None)
 
-
-
-# pandas' joins: the rows that each join of a cell takes and gives.
-
-# Two frames whose keys repeat on the right: 1 matches two rows, 2 matches three, 3 and 4 none.
-JOIN_FRAMES = "import pandas as pd\nhooks_left = pd.DataFrame({'k': [1, 2, 3, 4]})\nhooks_right = pd.DataFrame({'k': [1, 1, 2, 2, 2, 5], 'v': range(6)})"
-
-
-def cell(shell, code):
-    """Run code as a cell that the analyst runs, which counts in the history."""
-    result = shell.run_cell(code, store_history=True)
-    assert result.success, result.error_in_exec
-
-
-def kept_joins(shell, code):
-    """The rows that the hook keeps of the joins of a cell's code, by where each call ends; None for a cell with none kept."""
-    entry = shell._whybook_plot_hooks["joins"].get("".join(line + "\n" for line in shell.transform_cell(code).splitlines()))
-    return entry["calls"] if entry is not None else None
-
-
-@pytest.fixture
-def joins(shell):
-    cell(shell, JOIN_FRAMES)
-    assert hooks(shell)["joins"]["state"] == "on"
-    return shell
-
-
-def test_a_left_join_counts_the_rows_of_the_left_frame_that_it_repeats(joins):
-    code = "hooks_joined = hooks_left[hooks_left['k'] < 4].merge(hooks_right, on='k', how='left')"
-    cell(joins, code)
-    # The call ends where the line ends; 3 of the 4 rows go in.
-    assert kept_joins(joins, code) == {
-        (1, len(code)): {"left": 3, "right": 6, "out": 6, "times": 1, "unmatched": 1, "repeated": 2, "fewest": 2, "most": 3}
-    }
-
-
-def test_an_inner_join_counts_the_rows_that_match_no_row(joins):
-    code = "hooks_inner = hooks_left.merge(hooks_right, on='k')"
-    cell(joins, code)
-    assert list(kept_joins(joins, code).values()) == [
-        {"left": 4, "right": 6, "out": 5, "times": 1, "unmatched": 2, "repeated": 2, "fewest": 2, "most": 3}
-    ]
-
-
-def test_an_outer_join_counts_the_rows_of_the_other_frame_that_it_adds(joins):
-    code = "hooks_outer = pd.merge(hooks_left, hooks_right, on='k', how='outer')"
-    cell(joins, code)
-    assert list(kept_joins(joins, code).values()) == [
-        {"left": 4, "right": 6, "out": 8, "times": 1, "unmatched": 2, "repeated": 2, "fewest": 2, "most": 3, "added": 1}
-    ]
-
-
-def test_a_missing_key_matches_a_missing_key_as_pandas_joins_them(joins):
-    cell(joins, "import numpy as np\nhooks_gaps = pd.DataFrame({'k': [1.0, np.nan]})\nhooks_more_gaps = pd.DataFrame({'k': [np.nan, np.nan, 1.0]})")
-    code = "hooks_matched = hooks_gaps.merge(hooks_more_gaps, on='k')"
-    cell(joins, code)
-    assert len(joins.user_ns["hooks_matched"]) == 3
-    assert list(kept_joins(joins, code).values()) == [
-        {"left": 2, "right": 3, "out": 3, "times": 1, "unmatched": 0, "repeated": 1, "fewest": 2, "most": 2}
-    ]
-
-
-def test_a_join_of_a_frame_on_the_index_of_another_is_counted(joins):
-    code = "hooks_on_index = hooks_left.join(hooks_right.set_index('k'), on='k', how='inner')"
-    cell(joins, code)
-    assert list(kept_joins(joins, code).values()) == [
-        {"left": 4, "right": 6, "out": 5, "times": 1, "unmatched": 2, "repeated": 2, "fewest": 2, "most": 3}
-    ]
-
-
-def test_a_merge_of_an_index_with_a_column_is_counted(joins):
-    code = "hooks_by_index = hooks_left.set_index('k').merge(hooks_right, left_index=True, right_on='k')"
-    cell(joins, code)
-    assert list(kept_joins(joins, code).values()) == [
-        {"left": 4, "right": 6, "out": 5, "times": 1, "unmatched": 2, "repeated": 2, "fewest": 2, "most": 3}
-    ]
-
-
-def test_a_join_that_keeps_the_count_of_rows_keeps_no_counts_of_its_keys(joins):
-    code = "hooks_kept = hooks_left.merge(hooks_right.drop_duplicates('k'), on='k', how='left')"
-    cell(joins, code)
-    assert list(kept_joins(joins, code).values()) == [{"left": 4, "right": 3, "out": 4, "times": 1}]
-
-
-def test_a_cross_join_keeps_only_its_rows(joins):
-    code = "hooks_cross = hooks_left.merge(hooks_right, how='cross')"
-    cell(joins, code)
-    assert list(kept_joins(joins, code).values()) == [{"left": 4, "right": 6, "out": 24, "times": 1}]
-
-
-def test_a_join_in_a_loop_adds_up_the_rows_of_its_calls(joins):
-    code = "for _ in range(3):\n    hooks_looped = hooks_left.merge(hooks_right, on='k')"
-    cell(joins, code)
-    assert list(kept_joins(joins, code).values()) == [{"left": 12, "right": 18, "out": 15, "times": 3}]
-
-
-def test_a_run_of_a_cell_keeps_the_joins_of_that_run_alone(joins):
-    code = "if hooks_first:\n    hooks_one = hooks_left.merge(hooks_right, on='k')\nelse:\n    hooks_two = hooks_left.merge(hooks_right, on='k', how='left')"
-    cell(joins, "hooks_first = True")
-    cell(joins, code)
-    assert [place[0] for place in kept_joins(joins, code)] == [2]
-    cell(joins, "hooks_first = False")
-    cell(joins, code)
-    assert [place[0] for place in kept_joins(joins, code)] == [4]
-
-
-def test_a_run_that_does_not_reach_its_join_drops_the_rows_of_the_run_before(joins):
-    code = "if hooks_now:\n    hooks_maybe = hooks_left.merge(hooks_right, on='k')"
-    cell(joins, "hooks_now = True")
-    cell(joins, code)
-    assert kept_joins(joins, code) is not None
-    cell(joins, "hooks_now = False")
-    cell(joins, code)
-    assert kept_joins(joins, code) is None
-
-
-def test_a_join_that_a_module_calls_is_not_kept(joins, tmp_path, monkeypatch):
-    (tmp_path / "hooks_module.py").write_text("def joined(a, b):\n    return a.merge(b, on='k')\n")
-    monkeypatch.syspath_prepend(str(tmp_path))
-    code = "import hooks_module\nhooks_from_module = hooks_module.joined(hooks_left, hooks_right)"
-    cell(joins, code)
-    assert len(joins.user_ns["hooks_from_module"]) == 5
-    assert kept_joins(joins, code) is None

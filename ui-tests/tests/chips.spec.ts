@@ -184,7 +184,7 @@ test('opens the questions of a chip under the chip, left-aligned and inside the 
   await newNotebook(page, file, CELLS);
   await openAndRun(page, file);
   const chip = chipsOf(page, 'cell-1').first();
-  await expect(chip).toHaveText('inner join · −1 row', { timeout: 60000 });
+  await expect(chip).toHaveText('inner join', { timeout: 60000 });
   const chipBox = (await chip.boundingBox())!;
   // The popover is drawn while its questions load and again as they come:
   // it moved from above the chip to beside its cell before.
@@ -220,18 +220,16 @@ test('shows a tooltip of the view on a chip: the value as code and the call, aft
   await newNotebook(page, file, CELLS);
   await openAndRun(page, file);
   const chip = chipsOf(page, 'cell-1').first();
-  await expect(chip).toHaveText('inner join · −1 row', { timeout: 60000 });
+  await expect(chip).toHaveText('inner join', { timeout: 60000 });
   // The browser's own tooltip is gone.
   expect(await chip.getAttribute('title')).toBeNull();
   const tooltip = page.locator('.jp-Epi-tooltip');
   await expect(tooltip).toHaveCount(0);
   await chip.hover();
   await expect(tooltip).toBeVisible();
-  // The merge drops the row whose key is missing, and the last line says so.
   await expect(tooltip.locator('div')).toHaveText([
     "how = 'inner'",
-    'parameter how of DataFrame.merge, line 1',
-    "4 rows of df become 3. 1 of them (25%) matches no row of names, so the merge drops it. how='left' keeps it, with the columns of names missing."
+    'parameter how of DataFrame.merge, line 1'
   ]);
   // The value is code, and the chip points to its tooltip.
   await expect(tooltip.locator('div').first().locator('code')).toHaveCount(1);
@@ -299,10 +297,9 @@ test('shows no AI tag on a library default that a model flagged, and says in the
   await lookup;
   const chips = chipsOf(page, 'cell-1');
   // The inner join is a default of the view's own list; dropna and sort are the model's.
-  await expect(chips).toHaveText(
-    ['inner join · −1 row', 'dropna True', 'sort True'],
-    { timeout: 60000 }
-  );
+  await expect(chips).toHaveText(['inner join', 'dropna True', 'sort True'], {
+    timeout: 60000
+  });
   await expect(chips.locator('.jp-Epi-aitag')).toHaveCount(0);
   const dropna = chips.nth(1);
   await expect(dropna).toHaveClass(/jp-mod-open/);
