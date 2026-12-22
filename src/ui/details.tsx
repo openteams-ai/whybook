@@ -232,6 +232,7 @@ function DetailsOf(props: {
         <DetailsSection title="Decisions" count={cell.decisions.length} open>
           <DecisionChips
             decisions={cell.decisions}
+            rows={cell.analysis?.rows}
             waiting={model.defaultsWaiting(cell)}
             onClick={(decision, event) =>
               void model.askDecision(

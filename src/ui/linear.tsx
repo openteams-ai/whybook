@@ -7,6 +7,7 @@ import type { EpiModel, IEpiCell } from '../model/epimodel';
 import { askImage, imagePickOf } from '../model/imageask';
 import { cellWrittenBy } from '../model/writtenby';
 import { indexOf, outputKind, outputsOf } from '../model/notebook';
+import { showsAlone } from '../model/rowchanges';
 import type { IAttachment, IDecision } from '../tokens';
 import {
   CellTitle,
@@ -351,9 +352,11 @@ function LinearCode(props: {
         </span>
       </div>
       {(cell.decisions.length > 0 ||
+        !!cell.analysis?.rows?.some(showsAlone) ||
         model.defaultsWaiting(cell).length > 0) && (
         <DecisionChips
           decisions={cell.decisions}
+          rows={cell.analysis?.rows}
           waiting={model.defaultsWaiting(cell)}
           onClick={(decision, event) => {
             selectDecision(decision);

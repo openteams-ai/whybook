@@ -36,7 +36,7 @@ import {
 } from '../model/libraries';
 import { storedAnalysis } from '../model/restore';
 import { RunTimes, recordedSeconds } from '../model/runtimes';
-import type { IDecision } from '../tokens';
+import type { IDecision, IRowChange } from '../tokens';
 import { benchModel } from './fakes/bench-fake';
 
 /** A code cell as the rules read it. */
@@ -48,6 +48,7 @@ function cell(
     defs?: string[];
     uses?: string[];
     formulas?: string[];
+    rows?: IRowChange[];
   } | null = {},
   extra: Partial<ICheckupCell> = {}
 ): ICheckupCell {
@@ -61,7 +62,8 @@ function cell(
       ? {
           defs: analysis.defs ?? [],
           uses: analysis.uses ?? [],
-          formulas: analysis.formulas ?? []
+          formulas: analysis.formulas ?? [],
+          rows: analysis.rows
         }
       : null,
     decisions: [],
@@ -71,6 +73,20 @@ function cell(
     ...extra
   };
 }
+
+/** An inner join of a table `a` that loses some of its rows. */
+const LOST: IRowChange = {
+  line: 1,
+  col: 11,
+  code: 'merge',
+  kind: 'lost',
+  frame: 'a',
+  rows: 122779,
+  out: 121392,
+  followed: 122779,
+  gone: 1387,
+  repeated: 0
+};
 
 const never = () => null;
 
@@ -389,35 +405,62 @@ describe('The review that code can find', () => {
     expect(reviewFindings([tests[1]], [])).toEqual([]);
   });
 
-  it('names a library default that drops rows, as the analysis notes it (1.53)', () => {
+  it('names a step that lost rows, with the question about the default of its call', () => {
     const merge: IDecision = {
       name: 'how',
       value: "'inner'",
       provenance: 'library_default',
       param: 'how',
       function: 'DataFrame.merge',
-      note: 'rows without a match in both frames are dropped'
-    };
-    const pearson: IDecision = {
-      name: 'method',
-      value: "'pearson'",
-      provenance: 'library_default',
-      param: 'method',
-      function: 'DataFrame.corr',
-      note: 'linear correlation, sensitive to outliers'
+      calls: [{ line: 1, col: 11 }]
     };
     const findings = reviewFindings(
       [
-        cell('w', 4, 'weekly = a.merge(b)', {}, { decisions: [merge, pearson] })
+        cell(
+          'w',
+          4,
+          'weekly = a.merge(b)',
+          { rows: [LOST] },
+          { decisions: [merge] }
+        )
       ],
       []
     );
     expect(findings.map(finding => finding.text)).toEqual([
-      "[4] leaves how='inner' of merge, a library default: rows without a match in both frames are dropped."
+      '[4], merge on line 1: 122,779 → 121,392 rows. 1,387 of the 122,779 rows of a are gone.'
     ]);
     expect(findings[0].about).toEqual({
       texts: ["Does how = 'inner' change the result of [4]?"]
     });
+  });
+
+  it('names fewer rows of one table only for a default of the call', () => {
+    const fewer: IRowChange = { ...LOST, code: 'dropna', kind: 'fewer' };
+    const source = 'whole = a.dropna()';
+    expect(
+      reviewFindings([cell('w', 4, source, { rows: [fewer] })], [])
+    ).toEqual([]);
+    const how: IDecision = {
+      name: 'how',
+      value: "'any'",
+      provenance: 'library_default',
+      param: 'how',
+      function: 'DataFrame.dropna',
+      calls: [{ line: 1, col: 11 }]
+    };
+    expect(
+      reviewFindings(
+        [cell('w', 4, source, { rows: [fewer] }, { decisions: [how] })],
+        []
+      )
+    ).toHaveLength(1);
+  });
+
+  it('counts the steps past three in one line', () => {
+    const rows = [1, 2, 3, 4, 5].map(line => ({ ...LOST, line }));
+    const findings = reviewFindings([cell('w', 4, 'joins()', { rows })], []);
+    expect(findings).toHaveLength(4);
+    expect(findings[3].text).toBe('2 more steps changed the rows of a table.');
   });
 
   it('names random draws with no seed', () => {
@@ -1038,7 +1081,8 @@ describe('The check-up of a view', () => {
         title: 'Load',
         code: 'olink = load_olink()',
         outputs: [],
-        text: ''
+        text: '',
+        rows: []
       },
       {
         id: 'fit',
@@ -1046,7 +1090,8 @@ describe('The check-up of a view', () => {
         title: 'fit = model()',
         code: 'fit = model()',
         outputs: ['log'],
-        text: 'coef -0.857'
+        text: 'coef -0.857',
+        rows: []
       }
     ]);
     expect(bodies[0].findings).toContain(
@@ -1079,6 +1124,22 @@ describe('The check-up of a view', () => {
     expect(again.review.questions).toHaveLength(2);
     checkup.dispose();
     again.dispose();
+  });
+
+  it('gives the reviewer the steps that changed the rows with their cell, and not as findings', () => {
+    const kept = notebook();
+    kept.cells[0].metadata.whybook.analysis.rows = [LOST];
+    const { model } = benchModel(kept);
+    const checkup = new Checkup(model, { now: () => NOW });
+    const line =
+      'merge on line 1: 122,779 → 121,392 rows. 1,387 of the 122,779 rows of a are gone.';
+    expect(checkup.findings().review.map(finding => finding.text)).toContain(
+      `[2], ${line}`
+    );
+    const body = checkup.reviewBody('remote') as any;
+    expect(body.cells.map((cell: any) => cell.rows)).toEqual([[line], []]);
+    expect(body.findings.join()).not.toContain('→');
+    checkup.dispose();
   });
 
   it('says how many days after a save seven days or more after the last check-up', () => {

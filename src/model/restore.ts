@@ -6,6 +6,7 @@ import type {
   IVariable
 } from '../tokens';
 import { prepareVariable } from './kernel';
+import { rowChangesOf } from './rowchanges';
 import { fingerprint } from './tables';
 
 /**
@@ -342,6 +343,7 @@ export function analysisFor(
     formulas: (analysis.formulas ?? []).filter(
       formula => !DANGLING.test(formula)
     ),
-    decisions: namedDecisions(analysis.decisions)
+    decisions: namedDecisions(analysis.decisions),
+    ...(analysis.rows ? { rows: rowChangesOf(analysis.rows) } : {})
   };
 }

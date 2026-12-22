@@ -9,9 +9,13 @@ The view lists the questions under the reviewer's card, each with the cell
 it is about, such as "About [5]", and a click asks it as the view's other
 questions are asked.
 
+With each cell go the steps of its last run that changed the rows of a table,
+as the kernel counted them: a join that repeats some rows prints nothing.
+
 With the data kept on this machine, a model elsewhere reads the code, the
-titles and the kinds of the outputs, and no text of an output: the text
-holds values, as a printed table does. A model on this machine reads it all.
+titles, the kinds of the outputs and the counts of rows, as it reads those of
+the frames, and no text of an output: the text holds values, as a printed
+table does. A model on this machine reads it all.
 """
 
 from __future__ import annotations
@@ -38,7 +42,9 @@ columns as the code names them.
 Consider whether the data come from a survey with a sampling design (weights, strata, clusters),
 named in the notebook or not, and whether the analysis uses it.
 "cells" lists the code cells in order: their label, title and code, the kinds of their outputs,
-and what the outputs print, when the notebook lets you read it.
+and what the outputs print, when the notebook lets you read it. "rows" of a cell lists the steps
+of its last run that repeated or lost rows of a table, left none, or joined nothing to some, as
+the kernel counted them.
 "findings" lists what the view's rules found already: do not repeat them, ask what they miss.
 "frames" lists the data frames in the kernel, with their rows and the kind of each column.
 "outcome" and "unit" name the column that the analysis explains and what the rows repeat over,
@@ -74,6 +80,8 @@ CODE_CHARS = 1500
 TEXT_CHARS = 600
 MAX_FINDINGS = 20
 FINDING_CHARS = 300
+MAX_ROW_LINES = 6
+ROW_LINE_CHARS = 300
 MAX_QUESTIONS = 5
 # A local model's context is 4,096 tokens: it reads the last cells, shorter.
 LOCAL_CELLS = 12
@@ -93,6 +101,7 @@ class ReviewCell:
     code: str
     outputs: tuple[str, ...]
     text: str
+    rows: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -119,6 +128,7 @@ def request_from_json(body: Any) -> ReviewRequest:
         if not isinstance(item, dict) or not isinstance(item.get("code"), str) or not isinstance(item.get("label"), str):
             raise InvalidRequest("each cell needs a label and its code")
         outputs = item.get("outputs") if isinstance(item.get("outputs"), list) else []
+        rows = item.get("rows") if isinstance(item.get("rows"), list) else []
         read.append(
             ReviewCell(
                 id=str(item.get("id") or ""),
@@ -127,6 +137,7 @@ def request_from_json(body: Any) -> ReviewRequest:
                 code=item["code"][:CODE_CHARS],
                 outputs=tuple(str(kind) for kind in outputs if str(kind) in OUTPUT_KINDS),
                 text=str(item.get("text") or "")[:TEXT_CHARS],
+                rows=tuple(str(line)[:ROW_LINE_CHARS] for line in rows[:MAX_ROW_LINES]),
             )
         )
     findings = body.get("findings") if isinstance(body.get("findings"), list) else []
@@ -144,6 +155,8 @@ def state_of(request: ReviewRequest, keep_local: bool) -> dict[str, Any]:
     cells = []
     for cell in request.cells:
         entry: dict[str, Any] = {"label": cell.label, "title": cell.title, "code": cell.code, "outputs": list(cell.outputs)}
+        if cell.rows:
+            entry["rows"] = list(cell.rows)
         if cell.text and not keep_local:
             entry["prints"] = cell.text
         cells.append(entry)

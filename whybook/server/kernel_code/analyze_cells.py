@@ -29,6 +29,11 @@ calls. Each call also names, in one word, the frame that it joins or reads
 column counts UTF-8 bytes from the start of the line, as ``ast`` does, and
 ``codegen.call_site`` on the server finds the call by the same place.
 
+A cell whose last run changed the rows of a table lists the steps that did it
+under ``rows``, as row_counts.py counted them:
+``218 → 390`` rows for a merge that repeats 155 of 218 samples. A step has the
+place of its call, as the calls of a decision have.
+
 A formula is whole: one that the cell builds, as
 ``'y ~ x + ' + ' + '.join(covariates)``, is read with the names it joins,
 or with what the join adds in words, and a piece such as "y ~ x +" is no
@@ -139,6 +144,9 @@ def _whybook_analyze_cells(args):
         },
         "whybook.plots.ribbon": {"ci": ("'normal'", "t interval of the mean, with n - 1 degrees of freedom: assumes normal values at each x")},
     }
+    # The steps that changed the rows in each cell's last run (row_counts.py).
+    counted = (getattr(shell, "_whybook_row_counts", None) or {}).get("cells", {})
+
     # Keyword arguments that name data rather than choose how to analyse it,
     # and those that keep the books: inplace and copy say where the result
     # goes, and ignore_index numbers the rows again, in every function that has it.
@@ -596,16 +604,55 @@ def _whybook_analyze_cells(args):
             return node.end_lineno, node.end_col_offset - len(node.attr.encode("utf-8"))
         return node.lineno, node.col_offset
 
+    def called(call):
+        """What a call names its function by: ``x.merge`` of ``x.merge(...)``, ``f`` of ``x.pipe(f)``."""
+        func = call.func
+        if isinstance(func, ast.Attribute) and func.attr == "pipe" and call.args and isinstance(call.args[0], (ast.Name, ast.Attribute)):
+            return call.args[0]
+        return func
+
     def call_site(call):
         """Where a call names its function: ``merge`` in ``.merge(...)``, ``f`` in ``.pipe(f)``.
 
         The call's own place does not tell two calls of a chain apart: each
         starts where the chain starts.
         """
-        func = call.func
-        if isinstance(func, ast.Attribute) and func.attr == "pipe" and call.args and isinstance(call.args[0], (ast.Name, ast.Attribute)):
-            return name_site(call.args[0])
-        return name_site(func)
+        return name_site(called(call))
+
+    def cut(text, length):
+        text = " ".join(text.split())
+        return text if len(text) <= length else text[: length - 1] + "…"
+
+    def row_changes(tree, source, cell_id):
+        """The steps that changed the rows in the cell's last run, as row_counts.py counted them, in the order of the code.
+
+        Each has its place, as a call of a decision has, and its code in a few
+        words: ``merge`` for a call, ``visits[visits.age > 90]`` for an index.
+        """
+        entry = counted.get(cell_id) or counted.get(source)
+        if not entry or entry["code"] != source or not entry["steps"]:
+            return []
+        try:
+            # IPython drops the blank lines above the code, and parse keeps them.
+            ast.parse(source)
+            above = next((number for number, line in enumerate(source.split("\n")) if line.strip()), 0)
+        except SyntaxError:
+            above = 0
+        steps = {(step["end"][0] + above, step["end"][1]): step for step in entry["steps"]}
+        found = []
+        for node in ast.walk(tree):
+            step = steps.get((node.end_lineno, node.end_col_offset)) if isinstance(node, (ast.Call, ast.Subscript)) else None
+            if step is None:
+                continue
+            if isinstance(node, ast.Call):
+                line, col = call_site(node)
+                name = called(node)
+                code = name.attr if isinstance(name, ast.Attribute) else cut(ast.unparse(name), 40)
+            else:
+                line, col = node.value.end_lineno, node.value.end_col_offset
+                code = f"{cut(ast.unparse(node.value), 30)}[{cut(ast.unparse(node.slice), 40)}]"
+            found.append({"line": line, "col": col, "code": code, **{key: value for key, value in step.items() if key != "end"}})
+        return sorted(found, key=lambda change: (change["line"], change["col"]))
 
     def shown_calls(tree):
         """The calls of showing_functions whose value the cell only shows, by their ids.
@@ -978,7 +1025,7 @@ def _whybook_analyze_cells(args):
         visit(tree, False)
         return sorted(inside - outside)
 
-    def analyze(source):
+    def analyze(source, cell_id):
         tree = parse(source)
         defs, uses, strings = [], [], []
         # The strings that hold "~": formulas, or pieces of one.
@@ -1209,6 +1256,9 @@ def _whybook_analyze_cells(args):
             "decisions": decisions[:max_decisions],
             "attachments": attachments,
         }
+        rows = row_changes(tree, source, cell_id)
+        if rows:
+            result["rows"] = rows
         if read_signatures:
             # In the order of the code: ast.walk reaches the last call of a chain first.
             for listed in signatures.values():
@@ -1220,7 +1270,7 @@ def _whybook_analyze_cells(args):
     results = {}
     for cell in args.get("cells", []):
         try:
-            results[cell["id"]] = analyze(cell["source"])
+            results[cell["id"]] = analyze(cell["source"], cell["id"])
         except SyntaxError as error:
             results[cell["id"]] = {"error": f"SyntaxError: {error.msg}"}
         except Exception as error:

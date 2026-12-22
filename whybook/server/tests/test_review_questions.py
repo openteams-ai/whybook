@@ -106,6 +106,21 @@ async def test_with_the_data_kept_here_the_model_reads_no_output_text(jp_fetch, 
     assert sent["cells"][1]["outputs"] == ["table", "log"]
 
 
+async def test_the_model_reads_the_steps_that_changed_the_rows_with_their_cell(jp_fetch, prompts):
+    line = "merge on line 2: 218 → 390 rows. 155 of the 218 rows of visits are there 2 to 3 times."
+    cells = [CELLS[0], {**CELLS[1], "rows": [line]}]
+    await post(jp_fetch, {"model": "remote", "cells": cells, "findings": [], "context": CONTEXT})
+    assert [cell.get("rows") for cell in prompts[0]["prompt"]["cells"]] == [None, [line]]
+    assert '"rows" of a cell lists the steps' in prompts[0]["system"]
+
+
+async def test_the_model_reads_the_first_of_many_steps_cut_to_their_start(jp_fetch, prompts):
+    cells = [{**CELLS[0], "rows": [f"{n} " + "x" * 1000 for n in range(50)]}]
+    await post(jp_fetch, {"model": "remote", "cells": cells, "findings": [], "context": {}})
+    rows = prompts[0]["prompt"]["cells"][0]["rows"]
+    assert (len(rows), len(rows[0])) == (review.MAX_ROW_LINES, review.ROW_LINE_CHARS)
+
+
 async def test_at_most_five_questions(jp_fetch, prompts, monkeypatch):
     many = {"questions": [{"text": f"Question {n} about the model?", "type": "model", "cell": "[2]", "why": "why"} for n in range(8)]}
 

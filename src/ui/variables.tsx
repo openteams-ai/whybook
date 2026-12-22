@@ -14,6 +14,7 @@ import {
   callChoice,
   callName,
   callsOf,
+  rowsLines,
   sourceNote
 } from '../model/decisions';
 import type {
@@ -33,6 +34,7 @@ import {
   shareText
 } from '../model/numbers';
 import { runnableFirst } from '../model/questionorder';
+import { rowsAt } from '../model/rowchanges';
 import { triesValues, valuesCaption, valuesWhy } from '../model/rulesfirst';
 import { constantText } from '../model/values';
 import type {
@@ -1326,6 +1328,31 @@ export function DecisionReason(props: {
 }
 
 /**
+ * What the calls of a chip did to the rows in the cell's last run, under the
+ * reason, as the chip's tooltip says it: "218 → 390 rows (+79%)" and "155 of
+ * the 218 rows of df_bs are there 2 to 3 times." Nothing for a chip whose
+ * calls changed none.
+ */
+export function DecisionRows(props: {
+  model: EpiModel;
+  ask: IDecisionAsk;
+}): JSX.Element | null {
+  const { decision, cellId } = props.ask;
+  const changes = props.model.cell(cellId)?.analysis?.rows ?? [];
+  const lines = rowsLines(rowsAt(decision, changes), callsOf(decision));
+  if (lines.length === 0) {
+    return null;
+  }
+  return (
+    <div className="jp-Epi-caption jp-Epi-decision-rows">
+      {lines.map((line, index) => (
+        <div key={index}>{line}</div>
+      ))}
+    </div>
+  );
+}
+
+/**
  * Where the values offered for a constant come from, in one short line: the
  * kind of constant that the rules read, "A count of days: common lengths of
  * time.", "Analysing…" with a bar while a model suggests values, or, with no
@@ -2237,6 +2264,9 @@ export function QuestionsSection(props: { model: EpiModel }): JSX.Element {
             />
           </div>
           {model.ask.kind === 'decision' && <DecisionReason ask={model.ask} />}
+          {model.ask.kind === 'decision' && (
+            <DecisionRows model={model} ask={model.ask} />
+          )}
           <AskContent model={model} />
           <div className="jp-Epi-caption">{runsOn(model.ask)}</div>
         </div>

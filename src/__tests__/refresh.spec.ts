@@ -249,11 +249,12 @@ describe('PlotHooks', () => {
       execute: jest.fn().mockResolvedValue({ outputs: [], error: null })
     };
     const hooks = new PlotHooks(bridge as any, context);
-    return { bridge, context, hooks, kernel };
+    const programs = () => bridge.run.mock.calls.map(([name]) => name);
+    return { bridge, context, hooks, kernel, programs };
   }
 
   it('installs nothing in a kernel that runs nothing, and installs once when the first execution starts', async () => {
-    const { bridge, context, hooks } = setup();
+    const { bridge, context, hooks, programs } = setup();
     jest.advanceTimersByTime(STATUS_WAIT_MS * 5);
     await Promise.resolve();
     expect(bridge.run).not.toHaveBeenCalled();
@@ -261,24 +262,39 @@ describe('PlotHooks', () => {
       iopub('execute_input', 'cell', { code: 'x = 1', execution_count: 1 })
     );
     await jest.runAllTimersAsync();
-    expect(bridge.run).toHaveBeenCalledTimes(1);
-    expect(bridge.run).toHaveBeenCalledWith('plot_hooks', {});
+    expect(programs()).toEqual(['plot_hooks', 'row_counts']);
     context.iopubMessage.emit(
       iopub('execute_input', 'next', { code: 'y = 2', execution_count: 2 })
     );
     await jest.runAllTimersAsync();
-    expect(bridge.run).toHaveBeenCalledTimes(1);
+    expect(programs()).toEqual(['plot_hooks', 'row_counts']);
     hooks.dispose();
   });
 
+  it('keeps the plot hooks of a kernel whose rows cannot be counted', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const { bridge, hooks } = setup();
+    bridge.run.mockImplementation(async (name: string) => {
+      if (name === 'row_counts') {
+        throw new Error('No narwhals');
+      }
+      return { version: 1, hooks: {} };
+    });
+    const ready = hooks.ready();
+    await jest.runAllTimersAsync();
+    expect(await ready).toEqual({ version: 1, hooks: {} });
+    hooks.dispose();
+    warn.mockRestore();
+  });
+
   it('installs the hooks in a kernel that still has no status two seconds after it started', async () => {
-    const { bridge, context, hooks, kernel } = setup('unknown');
+    const { bridge, context, hooks, kernel, programs } = setup('unknown');
     context.statusChanged.emit('unknown');
     jest.advanceTimersByTime(STATUS_WAIT_MS - 1);
     expect(bridge.run).not.toHaveBeenCalled();
     jest.advanceTimersByTime(1);
     await jest.runAllTimersAsync();
-    expect(bridge.run).toHaveBeenCalledTimes(1);
+    expect(programs()).toEqual(['plot_hooks', 'row_counts']);
     hooks.dispose();
 
     // A kernel that another request made idle in time gets none.

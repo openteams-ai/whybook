@@ -22,6 +22,7 @@ import { cellWrittenBy } from '../model/writtenby';
 import { codeMimeType } from '../model/languages';
 import { noteBody, outputKind, outputsOf } from '../model/notebook';
 import { pictureOf } from '../model/outputs';
+import { showsAlone } from '../model/rowchanges';
 import {
   SUMMARY_LINES,
   TEXT_LINES,
@@ -1339,9 +1340,11 @@ function CellCard(props: ICardProps): JSX.Element {
         </span>
       </div>
       {(cell.decisions.length > 0 ||
+        !!cell.analysis?.rows?.some(showsAlone) ||
         model.defaultsWaiting(cell).length > 0) && (
         <DecisionChips
           decisions={cell.decisions}
+          rows={cell.analysis?.rows}
           waiting={model.defaultsWaiting(cell)}
           onClick={(decision, event) => {
             selectDecision(decision);

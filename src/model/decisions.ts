@@ -3,10 +3,12 @@ import type {
   IDecisionCall,
   IEpiCellMeta,
   IOption,
+  IRowChange,
   IUserValue
 } from '../tokens';
 import { editedByHand, holdsValue } from './handedit';
 import { plainText } from './inlinecode';
+import { rowsDetail, rowsTexts } from './rowchanges';
 
 /** Calls that join one frame to another, named by the frame they join. */
 const JOINS = new Set(['merge', 'join', 'merge_asof', 'merge_ordered']);
@@ -252,11 +254,17 @@ export interface IChip {
    */
   target: string | null;
   /**
+   * What the calls did to the rows of a table in the cell's last run:
+   * `+172`; null where no change is known (./rowchanges.ts).
+   */
+  rows: string | null;
+  /**
    * The chip's tooltip, one line after another: the value as code and the
    * call it goes into, `how = 'inner'` and `parameter how of DataFrame.merge,
-   * line 4`. What else is known of the value, such as the library whose
-   * default it is and the reason of a model that flagged it, is in the
-   * popover that a click on the chip opens (design iteration 1.86).
+   * line 4`, and the rows before and after. What else is known of the value, such as
+   * the library whose default it is and the reason of a model that flagged
+   * it, is in the popover that a click on the chip opens (design iteration
+   * 1.86).
    */
   tooltip: string;
   /**
@@ -484,9 +492,13 @@ function folderOnce(
  * same words for calls of different functions each name their functions:
  * `skipna False · mean` and `skipna False · sum`. A URL shows its words
  * (`urlView`), and where calls of one function pass URLs of one folder,
- * only the first chip writes the folder: `url …/thinkplot.py`.
+ * only the first chip writes the folder: `url …/thinkplot.py`. `rows` holds
+ * the changes of rows that each chip shows (`placedRows` in ./rowchanges.ts).
  */
-export function decisionChips(decisions: IDecision[]): IChip[] {
+export function decisionChips(
+  decisions: IDecision[],
+  rows: ReadonlyMap<IDecision, IRowChange[]> = new Map()
+): IChip[] {
   const views = folderOnce(decisions, decisions.map(urlOf));
   const texts = decisions.map((decision, index) => {
     const view = views[index];
@@ -525,14 +537,37 @@ export function decisionChips(decisions: IDecision[]): IChip[] {
       target = functions[index];
     }
     const url = views[index];
+    const changes = rows.get(decision) ?? [];
     return {
       decision,
       text,
       count: Math.max(1, calls.length),
       target,
-      tooltip: tooltipLines(decision, calls, target).join('\n'),
+      rows: rowsTexts(changes) || null,
+      tooltip: [
+        ...tooltipLines(decision, calls, target),
+        ...rowsLines(changes, calls)
+      ].join('\n'),
       ...(url ? { url } : {})
     };
+  });
+}
+
+/**
+ * What the calls of a chip did to the rows: `218 → 390 rows (+79%)`, then which
+ * rows changed. Where the chip stands for several calls, each has one line
+ * with its place, "Line 6: 819 → 700 rows (−15%). 119 of the 819 rows of homes
+ * are gone."
+ */
+export function rowsLines(
+  changes: IRowChange[],
+  calls: IDecisionCall[]
+): string[] {
+  return changes.flatMap(change => {
+    const lines = rowsDetail(change);
+    return calls.length > 1
+      ? [`Line ${change.line}: ${lines.join('. ')}`]
+      : lines;
   });
 }
 

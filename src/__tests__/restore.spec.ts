@@ -13,7 +13,7 @@ import {
   toStore
 } from '../model/restore';
 import { namesIn } from '../model/names';
-import type { ICellAnalysis, IVariable } from '../tokens';
+import type { ICellAnalysis, IRowChange, IVariable } from '../tokens';
 import { benchModel } from './fakes/bench-fake';
 
 function frame(name: string, columns: number): IVariable {
@@ -202,6 +202,14 @@ describe('analysisFor', () => {
       source
     );
     expect(analysisFor(kept, source)?.formulas).toEqual(['~month']);
+  });
+
+  it('gives back the steps that changed the rows of a table', () => {
+    const rows: IRowChange[] = [
+      { line: 1, col: 10, code: 'merge', kind: 'none', rows: 218, out: 0 }
+    ];
+    const kept = storedAnalysis({ ...analysis, rows }, 'both = a.merge(b)');
+    expect(analysisFor(kept, 'both = a.merge(b)')?.rows).toEqual(rows);
   });
 });
 

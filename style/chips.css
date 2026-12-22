@@ -19,6 +19,28 @@
 }
 
 /*
+ * What a step did to the rows of a table in the cell's last run (design
+ * iteration 1.178): on the chip of its call in the colour of a chip's
+ * target, and in the popover under the reason. A chip that holds only the
+ * rows is no button, so the pointer stays as it is.
+ */
+.jp-Epi-chip-rows {
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-Epi-chip.jp-mod-rows {
+  cursor: default;
+}
+
+.jp-Epi-chip.jp-mod-rows:focus-visible {
+  outline: var(--jp-border-width) solid var(--jp-brand-color1);
+}
+
+.jp-Epi-decision-rows {
+  overflow-wrap: anywhere;
+}
+
+/*
  * Tooltip, as JupyterLab's own (its colours, fonts and elevation). The view
  * places it under its element, or above it, inside the window, once it knows
  * its size: hidden until then. The pointer passes through it.

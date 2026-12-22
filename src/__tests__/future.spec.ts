@@ -28,6 +28,7 @@ describe('kernel code', () => {
       'kernel_facts.py',
       'plot_hooks.py',
       'region_summary.py',
+      'row_counts.py',
       'table_rows.py',
       'write_frames.py'
     ]);

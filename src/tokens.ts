@@ -192,6 +192,38 @@ export interface IDecisionCall {
   function?: string | null;
 }
 
+/**
+ * A step of a cell that changed the rows of a table in the cell's last run,
+ * as the kernel counted them (whybook/server/kernel_code/row_counts.py and
+ * r/row_counts.R). `line` and `col` are the place of the call, as in
+ * IDecisionCall, and `code` its words: `merge`, or `visits[visits.age > 90]`.
+ * `rows` went in, with the table `frame` where a variable holds it, and `out`
+ * came out. `kind` is `none` when no row is left, `lost` when a step on two
+ * tables lost rows of the first, `repeated` when some of its rows are there
+ * several times, `unmatched` when a join kept its rows and `empty` of them
+ * have no value in the `added` columns, and `fewer` when a call on one table
+ * gave some of its rows. Of the rows that were `followed`, all of them or a
+ * sample, `gone` are not in the result, and `repeated` are there `fewest` to
+ * `most` times. `pass` counts the passes of a loop.
+ */
+export interface IRowChange {
+  line: number;
+  col: number;
+  code: string;
+  kind: 'none' | 'lost' | 'repeated' | 'unmatched' | 'fewer';
+  frame?: string | null;
+  rows: number;
+  out: number;
+  followed?: number;
+  gone?: number;
+  repeated?: number;
+  fewest?: number;
+  most?: number;
+  added?: number;
+  empty?: number;
+  pass?: number;
+}
+
 export interface IDecision {
   name: string;
   value: string;
@@ -255,6 +287,8 @@ export interface ICellAnalysis {
   columns: Record<string, string[]>;
   decisions: IDecision[];
   attachments: IAttachment[];
+  /** The steps that changed the rows of a table in the cell's last run; absent when none did. */
+  rows?: IRowChange[];
   error?: string;
 }
 

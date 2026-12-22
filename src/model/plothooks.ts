@@ -36,17 +36,18 @@ export const STATUS_WAIT_MS = 2000;
 /**
  * The kernel's plot hooks (whybook/server/kernel_code/plot_hooks.py): they
  * add to the outputs of plotting libraries what the view needs to ask about
- * them, such as the Axes of a matplotlib figure. The view installs them once
- * in each Python kernel, through the bridge, when the first execution
- * starts: the job manager waits for them before it runs a cell, so the first
- * figure of a cell the view runs has them too, and the input of a cell that
- * another client runs starts the install. A kernel that ran nothing gets no
- * request. A kernel of another language gets none.
+ * them, such as the Axes of a matplotlib figure. With them comes the program
+ * that counts the rows of the cells' tables, which R kernels get too. The view
+ * installs what the kernel's language has once in each kernel, through the
+ * bridge, when the first execution starts: the job manager waits for it before
+ * it runs a cell, so the first figure of a cell the view runs has the hooks
+ * too, and the input of a cell that another client runs starts the install. A
+ * kernel that ran nothing gets no request.
  *
  * The one exception: a kernel that still has no status in JupyterLab
  * `STATUS_WAIT_MS` after it started or restarted gets the hooks then, since
  * the request gives it a status, and the first cell needs the hooks anyway.
- * A kernel of a language without hooks gets an empty silent request.
+ * A kernel of a language without these programs gets an empty silent request.
  */
 export class PlotHooks implements IDisposable {
   constructor(bridge: KernelBridge, sessionContext: ISessionContext) {
@@ -108,13 +109,18 @@ export class PlotHooks implements IDisposable {
   ): Promise<IPlotHooksReport | null> {
     try {
       const info = await kernel.info;
-      if (!languageOf(info.language_info?.name)?.snippets.plot_hooks) {
+      const programs = languageOf(info.language_info?.name)?.snippets;
+      if (!programs?.plot_hooks) {
+        if (programs?.row_counts) {
+          await this._countRows();
+        }
         return null;
       }
       const report = await this._bridge.run<IPlotHooksReport>('plot_hooks', {});
       if (kernel === this._kernel) {
         this._report = report;
       }
+      await this._countRows();
       const off = Object.entries(report.hooks ?? {}).filter(
         ([, hook]) => hook.state === 'skipped' || hook.state === 'failed'
       );
@@ -132,6 +138,19 @@ export class PlotHooks implements IDisposable {
         this._installing = null;
       }
       return null;
+    }
+  }
+
+  /**
+   * Count the rows that the steps of each cell take and give while it runs
+   * (whybook/server/kernel_code/row_counts.py and r/row_counts.R). Without
+   * the counts, the cells and their plots are as they were.
+   */
+  private async _countRows(): Promise<void> {
+    try {
+      await this._bridge.run('row_counts', {});
+    } catch (error) {
+      console.warn('Whybook could not count the rows of the cells', error);
     }
   }
 
@@ -179,8 +198,8 @@ export class PlotHooks implements IDisposable {
 
   /**
    * Send a kernel with no status a request, which gives it one: the plot
-   * hooks, which the first cell needs anyway, or in a language without them
-   * an empty silent request.
+   * hooks or the counts of rows, which the first cell needs anyway, or in a
+   * language without them an empty silent request.
    */
   private async _giveStatus(): Promise<void> {
     if (!this._statusless()) {

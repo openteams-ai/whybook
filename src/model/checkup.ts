@@ -45,6 +45,7 @@ import {
 } from './notebook';
 import { outputText } from './logs';
 import { runnableFirst } from './questionorder';
+import { reviewLines, rowsAt, rowsLine, showsAlone } from './rowchanges';
 import { RunTimes, recordedSeconds } from './runtimes';
 import { fingerprint } from './tables';
 import { writtenBy } from './writtenby';
@@ -139,7 +140,7 @@ export interface ICheckupCell {
   title: string;
   source: string;
   count: number | null;
-  analysis: Pick<ICellAnalysis, 'defs' | 'uses' | 'formulas'> | null;
+  analysis: Pick<ICellAnalysis, 'defs' | 'uses' | 'formulas' | 'rows'> | null;
   decisions: IDecision[];
   branchOf: string | null;
   /** The names of the values that the analyst chose in the cell. */
@@ -666,8 +667,8 @@ function openQuestion(decision: IDecision, cell: ICheckupCell): string {
 /**
  * The rules of a review that code can find: a fitted model whose residuals
  * no cell reads, a model of scikit-learn whose estimates have no interval,
- * many tests and no correction, a library default that drops rows (1.53),
- * and random draws with no seed.
+ * many tests and no correction, a step that repeated, lost or left no rows of
+ * a table (1.178), and random draws with no seed.
  */
 export function reviewFindings(
   cells: ICheckupCell[],
@@ -774,29 +775,30 @@ export function reviewFindings(
           }
     );
   }
-  // Library defaults that drop rows, as the kernel's analysis notes them.
-  const drops: ICheckupFinding[] = [];
+  // Steps that changed the rows of a table, as the kernel counted them.
+  const steps: ICheckupFinding[] = [];
   for (const cell of cells) {
-    for (const decision of cell.decisions) {
-      if (
-        decision.provenance === 'library_default' &&
-        /\bdropped\b/.test(decision.note ?? '')
-      ) {
-        const call = (decision.function ?? '').split('.').pop() ?? '';
-        drops.push({
-          id: `drops:${cell.id}:${decision.name}:${call}`,
-          text: `${nameOf(cell)} leaves ${decision.name}=${decision.value} of ${call}, a library default: ${decision.note}.`,
+    for (const change of cell.analysis?.rows ?? []) {
+      const defaults = cell.decisions.filter(
+        decision =>
+          decision.provenance === 'library_default' &&
+          rowsAt(decision, [change]).length > 0
+      );
+      if (showsAlone(change) || defaults.length > 0) {
+        steps.push({
+          id: `rows:${cell.id}:${change.line}:${change.col}`,
+          text: `${nameOf(cell)}, ${rowsLine(change)}`,
           cellId: cell.id,
-          about: { texts: [openQuestion(decision, cell)] }
+          about: { texts: defaults.map(item => openQuestion(item, cell)) }
         });
       }
     }
   }
   findings.push(
-    ...capped(drops, 'drops', n =>
+    ...capped(steps, 'rows', n =>
       n === 1
-        ? '1 more library default drops rows.'
-        : `${n} more library defaults drop rows.`
+        ? '1 more step changed the rows of a table.'
+        : `${n} more steps changed the rows of a table.`
     )
   );
   // Random draws with no seed.
@@ -1415,11 +1417,13 @@ export class Checkup implements IDisposable {
         title: cell.title,
         code: cell.source.slice(0, REVIEW_CODE_CHARS),
         outputs: cell.kinds,
-        text: outputsText(cell)
+        text: outputsText(cell),
+        rows: reviewLines(cell.analysis?.rows ?? [])
       })),
-      findings: [...found.reproduce, ...found.review, ...found.gaps].map(
-        finding => finding.text
-      ),
+      // The model must not repeat a finding, and it may ask about the rows.
+      findings: [...found.reproduce, ...found.review, ...found.gaps]
+        .filter(finding => !finding.id.startsWith('rows:'))
+        .map(finding => finding.text),
       context: this._model.serverContext()
     };
   }

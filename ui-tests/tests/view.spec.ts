@@ -725,11 +725,13 @@ test('reads nothing from a new kernel until a cell runs, and shows no progress c
   await expect(
     page.locator('.jp-Epi-variables .jp-Epi-variable .jp-Epi-item-name')
   ).toHaveText(['x', 'y']);
-  // The hooks before the first cell, the cell, then one refresh.
+  // The hooks and the recorder of rows before the first cell, the cell, then
+  // one refresh.
   await expect
     .poll(executes)
     .toEqual([
       'plot_hooks',
+      'row_counts',
       'x = 41\ny = x + 1',
       'inspect_variables',
       'analyze_cells'

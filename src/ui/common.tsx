@@ -11,6 +11,12 @@ import { githubIcon, helpIcon, microphoneIcon } from '../icons';
 import type { EpiModel, IEpiCell } from '../model/epimodel';
 import type { IChip } from '../model/decisions';
 import { decisionChips, decisionKey } from '../model/decisions';
+import {
+  placedRows,
+  rowsDetail,
+  rowsText,
+  stepText
+} from '../model/rowchanges';
 import type { IMarkedPart } from '../model/inlinecode';
 import { plainText, splitMarks } from '../model/inlinecode';
 import { namedBy, splitLabels } from '../model/labels';
@@ -24,6 +30,7 @@ import type {
   IItem,
   IOption,
   IPlacement,
+  IRowChange,
   IWrittenBy,
   QuestionType
 } from '../tokens';
@@ -509,7 +516,8 @@ export function pointerOn(
  * iteration 1.86). A value that an agent wrote into code keeps its AI tag.
  * A URL shows its words, with the GitHub mark before those of a GitHub URL,
  * and its branch, tag or commit in the colour of the target (design
- * iteration 1.143).
+ * iteration 1.143). A call that changed the rows of a table in the cell's
+ * last run says how: `left join +172` (design iteration 1.178).
  */
 export function DecisionChip(props: {
   chip: IChip;
@@ -523,6 +531,8 @@ export function DecisionChip(props: {
   const agent = decision.provenance === 'agent';
   const found = decision.found;
   const count = chip.count > 1 ? ` ×${chip.count}` : '';
+  // A dot parts two numbers: `n 100 · −900` does not read as a sum.
+  const dot = /\d$/.test(`${chip.text}${count}`) ? ' ·' : '';
   const tooltip = useTooltip(chip.tooltip.split('\n'), { code: true });
   return (
     <button
@@ -550,6 +560,9 @@ export function DecisionChip(props: {
           `${chip.text}${count}`
         )}
       </code>
+      {chip.rows && (
+        <span className="jp-Epi-chip-rows">{`${dot} ${chip.rows}`}</span>
+      )}
       {chip.target && (
         <span className="jp-Epi-chip-target"> · {chip.target}</span>
       )}
@@ -561,13 +574,37 @@ export function DecisionChip(props: {
 }
 
 /**
+ * The chip of a step that changed the rows of a table, where no decision of
+ * the cell is of its call: `merge +172`. Its tooltip says which
+ * rows. It states what happened and offers no other value, so a click does
+ * nothing, and it is no button.
+ */
+function RowsChip(props: { change: IRowChange }): JSX.Element {
+  const { change } = props;
+  const tooltip = useTooltip(
+    [`${change.code}, line ${change.line}`, ...rowsDetail(change)],
+    { code: true }
+  );
+  return (
+    <span className="jp-Epi-chip jp-mod-rows" tabIndex={0} {...tooltip.props}>
+      <code>{stepText(change)}</code>
+      <span className="jp-Epi-chip-rows"> {rowsText(change)}</span>
+      {tooltip.node}
+    </span>
+  );
+}
+
+/**
  * The chips of a cell's decisions, one for the calls that leave the same
  * value. While a model reads the signatures of the cell's functions ("Find
  * more defaults with AI"), a pulsing bar follows the chips, and its tooltip
- * names the functions.
+ * names the functions. The steps that changed the rows of a table come on
+ * the chip of their call, or on a chip of their own at the end.
  */
 export function DecisionChips(props: {
   decisions: IDecision[];
+  /** The steps of the cell's last run that changed the rows of a table. */
+  rows?: IRowChange[];
   onClick: (
     decision: IDecision,
     event: React.MouseEvent<HTMLButtonElement>
@@ -576,14 +613,18 @@ export function DecisionChips(props: {
   waiting?: string[];
 }): JSX.Element {
   const waiting = props.waiting ?? [];
+  const { on, own } = placedRows(props.decisions, props.rows ?? []);
   return (
     <div className="jp-Epi-chips">
-      {decisionChips(props.decisions).map(chip => (
+      {decisionChips(props.decisions, on).map(chip => (
         <DecisionChip
           key={decisionKey(chip.decision)}
           chip={chip}
           onClick={event => props.onClick(chip.decision, event)}
         />
+      ))}
+      {own.map(change => (
+        <RowsChip key={`${change.line}:${change.col}`} change={change} />
       ))}
       {waiting.length > 0 && (
         <span
