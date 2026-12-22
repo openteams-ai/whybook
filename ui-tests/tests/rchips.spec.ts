@@ -5,7 +5,7 @@
  * that it passes, and a default of a known R function that changes the
  * result. "Find more defaults with AI", on by default,
  * sends the formals of the R functions that a cell calls, with their
- * language.
+ * language. The rows that a step changed (1.178) show as in a Python cell.
  *
  * These tests need an R kernel, such as xeus-r, whose kernelspec the test
  * server finds (TESTING.md); without one they skip. No model runs: each test
@@ -205,6 +205,28 @@ test('an R cell shows the chips of a constant, an explicit argument and a known 
   ).toContainText('needs AI');
   await expect(popover.locator('.jp-Epi-unsupported')).toHaveCount(0);
   await page.keyboard.press('Escape');
+});
+
+test('an R cell shows the rows that a join adds on a chip, and which rows in its tooltip', async ({
+  page,
+  tmpPath
+}) => {
+  const kernel = await rKernel(page);
+  test.skip(!kernel, 'No R kernel: see TESTING.md');
+  const file = `${tmpPath}/doses.ipynb`;
+  const notebook = rNotebook(kernel!);
+  notebook.cells[1].source = [
+    'doses <- data.frame(patient = c(1:4, 4), dose = c(10, 20, 10, 20, 30))',
+    "joined <- merge(visits, doses, by = 'patient')"
+  ].join('\n');
+  await page.contents.uploadContent(JSON.stringify(notebook), 'text', file);
+  await openAndRun(page, file);
+  const chip = chips(page).filter({ hasText: 'inner join' });
+  await expect(chip).toHaveText('inner join +3', { timeout: 120000 });
+  expect((await tooltipLines(page, chip)).slice(-2)).toEqual([
+    '12 → 15 rows (+25%)',
+    '3 of the 12 rows of visits are there 2 times.'
+  ]);
 });
 
 test('"Find more defaults with AI" is on, and asks about the formals of R functions with their language', async ({

@@ -271,6 +271,15 @@ describe('PlotHooks', () => {
     hooks.dispose();
   });
 
+  it('counts the rows in an R kernel, which has no plot hooks', async () => {
+    const { hooks, programs } = setup('idle', 'R');
+    const ready = hooks.ready();
+    await jest.runAllTimersAsync();
+    expect(await ready).toBeNull();
+    expect(programs()).toEqual(['row_counts']);
+    hooks.dispose();
+  });
+
   it('keeps the plot hooks of a kernel whose rows cannot be counted', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     const { bridge, hooks } = setup();
@@ -309,8 +318,8 @@ describe('PlotHooks', () => {
     expect(kernel.status).toBe('unknown');
   });
 
-  it('sends an empty silent request to a kernel of another language that has no status', async () => {
-    const { bridge, context, hooks } = setup('unknown', 'r');
+  it('sends an empty silent request to a kernel without these programs that has no status', async () => {
+    const { bridge, context, hooks } = setup('unknown', 'julia');
     context.statusChanged.emit('unknown');
     await jest.advanceTimersByTimeAsync(STATUS_WAIT_MS);
     await jest.runAllTimersAsync();

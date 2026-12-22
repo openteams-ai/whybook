@@ -41,6 +41,10 @@
 # analyst's own functions are left out, and a cell lists at most
 # `max_signatures` functions.
 #
+# A cell lists the steps that changed the rows of a table in its last run,
+# under `rows`, as row_counts.R counted them and in the message of the Python
+# version, each with the place of its call.
+#
 # The frontend bundle holds the text of this file (scripts/embed-kernel-code.mjs),
 # runs it in the global environment, calls the function with the JSON
 # arguments and removes it again (the R adapter in src/model/languages.ts).
@@ -51,6 +55,9 @@
   read_signatures <- isTRUE(args$signatures)
   max_signatures <- if (is.null(args$max_signatures)) 8L else as.integer(args$max_signatures)
   global <- globalenv()
+  counted <- if (isNamespaceLoaded("evaluate")) {
+    get0("kept", envir = environment(asNamespace("evaluate")$parse_all.character), inherits = FALSE)
+  }
   # jsonlite writes NA of a flag or of a text as null, and NA of a number as
   # the text "NA": a number that may be missing is NA, a flag.
 
@@ -1074,6 +1081,16 @@
       decisions = utils::head(decisions, max_decisions),
       attachments = attachments
     )
+    # The counts have the code that ran: a cell edited since then lists none.
+    ran <- match(source, counted$codes)
+    if (!is.na(ran) && length(counted$steps[[ran]])) {
+      steps <- counted$steps[[ran]]
+      places <- vapply(steps, function(step) step$at[1] * 1e6 + step$at[2], numeric(1))
+      result$rows <- lapply(steps[order(places)], function(step) {
+        place <- list(line = step$at[1], col = byte_col(step$at[1], step$at[2]))
+        c(place, step[names(step) != "at"])
+      })
+    }
     if (read_signatures) {
       listed <- unname(signatures)
       if (length(listed)) {

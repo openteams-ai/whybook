@@ -125,12 +125,14 @@ describe('the R adapter', () => {
 
   it('embeds every R file', () => {
     const files = readdirSync(R_CODE).sort();
-    // The analysis of cells (design iteration 1.79), the listing, and the
-    // facts and the frames of an agent that works in another notebook (1.69).
+    // The analysis of cells (design iteration 1.79), the listing, the facts
+    // and the frames of an agent that works in another notebook (1.69), and
+    // the counts of rows (1.178).
     expect(files).toEqual([
       'analyze_cells.R',
       'inspect_variables.R',
       'kernel_facts.R',
+      'row_counts.R',
       'write_frames.R'
     ]);
     for (const file of files) {
