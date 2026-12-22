@@ -239,7 +239,7 @@ export interface IDecision {
    */
   calls?: IDecisionCall[] | null;
   /**
-   * The library that a default of the view's own list belongs to, and its
+   * The library that a default from no model belongs to, and its
    * version, as the kernel read them: the popover says "default in pandas
    * 3.0.6". A decision that a model found has them in `found`. A decision
    * that an older version kept has neither.
@@ -250,7 +250,8 @@ export interface IDecision {
    * A library default that a model picked from the function's signature,
    * with "Find more defaults with AI" (src/model/founddefaults.ts): the
    * model, and the library and version whose signature it read. The note is
-   * the model's reason. The notebook does not keep such a decision.
+   * the model's reason. The notebook keeps it with the cell's analysis, so
+   * that a reader without a model or a kernel sees it.
    */
   found?: {
     by: IWrittenBy | null;

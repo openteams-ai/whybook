@@ -14,11 +14,19 @@
  * says why each one matters (whybook/server/library_defaults.py). The server
  * keeps the answer for the library's version, so a function of one version
  * is asked about once. The picks show as chips with the cell's other chips,
- * marked as a model's choice. With the setting off, nothing changes.
+ * marked as a model's choice. The notebook's metadata keeps them, so they show
+ * with no model too. With the setting off, no function is read and no pick shows.
  */
-import type { IDecision, IDecisionCall, IWrittenBy } from '../tokens';
+import type {
+  ICellAnalysis,
+  IDecision,
+  IDecisionCall,
+  IRowChange,
+  IWrittenBy
+} from '../tokens';
 import type { Api, IKeptDefaults } from './api';
 import { callsOf, shortFunction, shortName } from './decisions';
+import { rowsAt } from './rowchanges';
 
 /** A parameter with a default, as the kernel lists it: the default as code. */
 export interface ISignatureParam {
@@ -52,6 +60,11 @@ export interface ISignature {
 export interface IPick {
   param: string;
   why: string;
+  /**
+   * An older version kept this default in the notebook from a list of its
+   * own, and no model picked it.
+   */
+  listed?: boolean;
 }
 
 /** What a model picked from one function's signature, in its order, and which model. */
@@ -99,9 +112,11 @@ function shownAt(
  * the cell calls, each picked parameter that a call leaves at its default,
  * with the calls that leave it. They come in the model's order: the first
  * pick of each function, in the order of the code, then the second, and so
- * on, up to `max`. A parameter that a decision of the cell shows already,
- * such as the inner join of a merge, is left out. The same default of two
- * functions of one choice (`sameChoice`), such as alpha of the conf_int of a
+ * on, up to MAX_FOUND. The first pick of a function whose call changed the
+ * rows of a table (`rows`), such as `how` of a merge that lost some, comes
+ * before the others, so that a cell of many calls has its chip. A parameter
+ * that a decision of the cell shows already is left out. The same default of
+ * two functions of one choice (`sameChoice`), such as alpha of the conf_int of a
  * fit and of a contrast, or skipna of a mean and of a sum, is one decision
  * with the calls of both, as the kernel's analysis makes one of its own
  * (design iteration 1.102). The note is the model's reason for the first
@@ -111,7 +126,7 @@ export function foundDecisions(
   signatures: ISignature[],
   answer: (signature: ISignature) => IFunctionPicks | null | undefined,
   shown: IDecision[],
-  max = MAX_FOUND
+  rows: IRowChange[] = []
 ): IDecision[] {
   const found: { rank: number; order: number; decision: IDecision }[] = [];
   signatures.forEach((signature, order) => {
@@ -139,24 +154,26 @@ export function foundDecisions(
       if (calls.length === 0) {
         return;
       }
-      found.push({
-        rank,
-        order,
-        decision: {
-          name: pick.param,
-          value: param.default,
-          provenance: 'library_default',
-          param: pick.param,
-          function: signature.name,
-          note: pick.why,
-          calls,
-          found: {
-            by: picks.by,
-            library: signature.library,
-            version: signature.version
-          }
-        }
-      });
+      const decision: IDecision = {
+        name: pick.param,
+        value: param.default,
+        provenance: 'library_default',
+        param: pick.param,
+        function: signature.name,
+        note: pick.why,
+        calls,
+        ...(pick.listed
+          ? { library: signature.library, version: signature.version }
+          : {
+              found: {
+                by: picks.by,
+                library: signature.library,
+                version: signature.version
+              }
+            })
+      };
+      const first = rank === 0 && rowsAt(decision, rows).length > 0;
+      found.push({ rank: first ? -1 : rank, order, decision });
     });
   });
   const chosen: IDecision[] = [];
@@ -166,11 +183,100 @@ export function foundDecisions(
     const same = chosen.find(item => sameChoice(item, decision));
     if (same) {
       same.calls = joinedCalls(same, decision);
-    } else if (chosen.length < max) {
+    } else if (chosen.length < MAX_FOUND) {
       chosen.push(decision);
     }
   }
   return chosen;
+}
+
+/** Whether a kept decision stands for a pick: a library default that does not wait for the outcome of a fit. */
+function isPick(decision: IDecision): boolean {
+  return (
+    decision.provenance === 'library_default' &&
+    !!decision.param &&
+    !decision.when
+  );
+}
+
+/** Whether a decision is a default of this function, or of one of its calls. */
+function isOf(decision: IDecision, signature: ISignature): boolean {
+  const library = decision.found?.library ?? decision.library;
+  const names = [
+    shortFunction(decision),
+    ...callsOf(decision).map(call => shortName(call.function ?? ''))
+  ];
+  return (
+    names.includes(shortName(signature.name)) &&
+    (!library || library === signature.library)
+  );
+}
+
+/**
+ * The picks for a function that the notebook kept with the cell's code. They
+ * stand where no answer is known, as when a colleague with no model runs the
+ * cell again. Undefined where it kept none.
+ */
+export function keptPicks(
+  kept: IDecision[],
+  signature: ISignature
+): IFunctionPicks | undefined {
+  const mine = kept.filter(
+    decision => isPick(decision) && isOf(decision, signature)
+  );
+  if (mine.length === 0) {
+    return undefined;
+  }
+  return {
+    picks: mine.map(decision => ({
+      param: decision.param!,
+      why: decision.note ?? '',
+      ...(decision.found ? {} : { listed: true })
+    })),
+    by: mine.find(decision => decision.found)?.found?.by ?? null
+  };
+}
+
+/**
+ * The decisions of a cell with the defaults that a model picked. `analysis`
+ * is the kernel's, or the one that the notebook kept with the cell's code,
+ * whose decisions (`kept`) hold the picks of its last run. `signatures` are the
+ * functions that the kernel read, null when it read none. Before the cell
+ * runs in this kernel (`ran`), the kernel may not hold the functions that
+ * the cell calls, so a kept pick whose function it did not read stays.
+ */
+export function withPicks(
+  analysis: Pick<ICellAnalysis, 'decisions' | 'rows'>,
+  kept: IDecision[],
+  signatures: ISignature[] | null,
+  ran: boolean,
+  answer: (signature: ISignature) => IFunctionPicks | undefined
+): IDecision[] {
+  const own = withoutPicks(analysis.decisions);
+  const read = signatures ?? [];
+  const found = foundDecisions(
+    read,
+    signature => answer(signature) ?? keptPicks(kept, signature),
+    own,
+    analysis.rows
+  );
+  const unread =
+    ran && signatures
+      ? []
+      : kept.filter(
+          decision =>
+            isPick(decision) &&
+            !read.some(signature => isOf(decision, signature)) &&
+            !callsOf(decision).some(call =>
+              shownAt(own, decision.param!, shortFunction(decision), call)
+            )
+        );
+  return withFound(own, [...found, ...unread].slice(0, MAX_FOUND));
+}
+
+/** The decisions without those that a model found. */
+export function withoutPicks(decisions: IDecision[]): IDecision[] {
+  return decisions.filter(decision => !decision.found);
 }
 
 /**

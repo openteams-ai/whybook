@@ -92,12 +92,37 @@ def label_tables(cells: list, by_cell: dict[str, list[tuple[str, str]]], script:
     return count
 
 
-def run_and_keep(notebook: nbformat.NotebookNode, run_in: Path, facts: str, timeout: int = 900) -> dict:
+def picked_defaults(path: Path) -> dict[str, list[dict]]:
+    """The library defaults that the notebook at ``path`` keeps with each cell, by the hash of the cell's code.
+
+    A model picked them while the notebook was open in the view. A script
+    asks no model, so it takes them from the notebook that it replaces.
+    """
+    if not path.exists():
+        return {}
+    picked = {}
+    for cell in nbformat.read(path, 4).cells:
+        analysis = cell.metadata.get("whybook", {}).get("analysis", {})
+        picked[analysis.get("source")] = [d for d in analysis.get("decisions", []) if d["provenance"] == "library_default" and not d.get("when")]
+    return picked
+
+
+def with_picked(decisions: list[dict], picked: list[dict]) -> list[dict]:
+    """The kernel's decisions of a cell with the picked defaults, in the view's order: before the values that somebody chose."""
+    have = {(d.get("param"), d.get("function")) for d in decisions}
+    added = [d for d in picked if (d.get("param"), d.get("function")) not in have]
+    unchosen = [d for d in decisions if d["provenance"] in ("defaulted", "library_default")]
+    return unchosen + added + [d for d in decisions if d not in unchosen]
+
+
+def run_and_keep(notebook: nbformat.NotebookNode, run_in: Path, facts: str, replaces: Path, timeout: int = 900) -> dict:
     """Run every cell, keep what the view keeps, and return the facts ``facts`` displays.
 
     Three cells at the end list the variables, analyse the cells and read the
-    facts, as the view does after a run; they are removed again.
+    facts, as the view does after a run; they are removed again. The notebook
+    at ``replaces`` gives the defaults that a model picked.
     """
+    picked = picked_defaults(replaces)
     cells = notebook.cells
     sources = [{"id": cell["id"], "source": cell["source"]} for cell in cells if cell.cell_type == "code"]
     cells.append(new_code_cell(snippet("inspect_variables", {"known": {}})))
@@ -113,7 +138,9 @@ def run_and_keep(notebook: nbformat.NotebookNode, run_in: Path, facts: str, time
             continue
         found = analysis.get(cell["id"])
         if found:
-            cell["metadata"].setdefault("whybook", {})["analysis"] = {**found, "source": fingerprint(cell["source"])}
+            source = fingerprint(cell["source"])
+            found["decisions"] = with_picked(found.get("decisions", []), picked.get(source, []))
+            cell["metadata"].setdefault("whybook", {})["analysis"] = {**found, "source": source}
             if found.get("decisions"):
                 cell["metadata"]["whybook"]["decisions"] = found["decisions"]
             for name in found.get("defs", []):

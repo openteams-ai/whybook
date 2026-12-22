@@ -374,11 +374,11 @@ def main() -> None:
             "whybook": meta,
         },
     )
-    facts = run_and_keep(notebook, EXAMPLE, FACTS)
+    path = EXAMPLE / "home_energy.ipynb"
+    facts = run_and_keep(notebook, EXAMPLE, FACTS, path)
     labelled = label_tables(notebook.cells, labels(facts), "scripts/examples/home_energy/make_notebook.py")
     next(cell for cell in notebook.cells if cell["id"] == "summary")["source"] = summary(facts)
     nbformat.validate(notebook)
-    path = EXAMPLE / "home_energy.ipynb"
     nbformat.write(notebook, path)
     print(f"wrote {path}: {len(notebook.cells)} cells, {len(notebook.metadata['whybook']['variables'])} variables kept, {labelled} tables labelled")
     print("facts:", json.dumps(facts))

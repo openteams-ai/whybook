@@ -382,8 +382,8 @@ export function urlWords(view: IUrlView): string {
 
 /**
  * The library of a default and its version, `pandas 3.0.6`: for a default
- * that a model found, from the signature that it read; for a default of the
- * view's own list, from the kernel. Null where neither is known, as for a
+ * that a model found, from the signature that it read; for a default that a
+ * rule of the kernel lists, from the kernel. Null where neither is known, as for a
  * decision that an older version kept in the notebook.
  */
 export function libraryOf(decision: IDecision): string | null {

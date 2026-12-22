@@ -10,7 +10,7 @@ import pytest
 EXAMPLE = Path(__file__).resolve().parents[3] / "examples" / "home_energy"
 sys.path.insert(0, str(EXAMPLE.parents[1] / "scripts" / "examples"))
 
-from kept_state import fingerprint  # noqa: E402
+from kept_state import fingerprint, picked_defaults, with_picked  # noqa: E402
 
 NOTEBOOK = nbformat.read(EXAMPLE / "home_energy.ipynb", 4)
 CODE = [cell for cell in NOTEBOOK.cells if cell.cell_type == "code"]
@@ -49,6 +49,15 @@ def test_every_cell_ran_and_the_homes_that_switched_own_more_cars():
     branches = {cell.id: cell.metadata["whybook"]["branch"]["letter"] for cell in CODE if "branch" in cell.metadata["whybook"]}
     assert branches == {"base_sweep": "b"}
     assert sum(len(cell.outputs) >= 2 for cell in CODE) >= 4
+
+
+def test_a_rebuild_keeps_the_defaults_that_a_model_picked_for_a_cell_of_the_same_code():
+    daily = next(cell for cell in CODE if cell.id == "daily")
+    picked = picked_defaults(EXAMPLE / "home_energy.ipynb")[fingerprint(daily.source)]
+    assert [(d["name"], d["function"]) for d in picked] == [("how", "DataFrame.merge")]
+    days, written = {"name": "MIN_DAYS", "provenance": "defaulted"}, {"name": "n_boot", "provenance": "literal"}
+    assert with_picked([days, written], picked) == [days, *picked, written]
+    assert picked_defaults(EXAMPLE / "missing.ipynb") == {}
 
 
 def test_it_keeps_what_the_view_reads_and_its_decisions_come_from_the_module():

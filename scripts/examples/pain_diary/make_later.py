@@ -408,7 +408,7 @@ def main() -> None:
         },
     )
     # Run it, and keep what the view keeps after a run.
-    facts = run_and_keep(notebook, EXAMPLE, FACTS)
+    facts = run_and_keep(notebook, EXAMPLE, FACTS, path)
     labelled = label_tables(notebook.cells, labels(facts), "scripts/examples/pain_diary/make_later.py")
     next(cell for cell in notebook.cells if cell["id"] == "summary")["source"] = summary(facts)
     nbformat.validate(notebook)

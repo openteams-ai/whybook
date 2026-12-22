@@ -3,11 +3,11 @@
 The owner: a chip "drop True" for ``reset_index`` says
 nothing about a result, and the header of ``read_csv`` should come from a
 rule, not from a model that picks it and a popover that says "No rule knows
-what kind of value header is". The analysis of a cell runs in an in-process
-IPython shell on the demo notebook's state, as the kernel runs it.
+what kind of value header is". A rule gives the other values of the header,
+also when a model found the default. The analysis of a cell runs in an
+in-process IPython shell on the demo notebook's state, as the kernel runs it.
 """
 
-import pandas as pd
 import pytest
 
 from whybook.server.questions.cells import CellInfo, Decision, decision_options
@@ -62,31 +62,10 @@ def test_the_keyword_arguments_that_change_a_result_keep_their_chips(demo):
     assert not [name for _, name, _ in found if name in ("drop", "ignore_index", "names", "inplace", "copy")]
 
 
-# The header of a reader comes from the list of defaults.
-
-
-@demo_only
-def test_the_header_of_a_reader_is_a_library_default_of_the_list_with_its_library_and_version(demo):
-    decisions = analyse(demo, '_a = pd.read_csv("homes.csv")\n_b = pd.read_excel("sites.xlsx")')
-    headers = [d for d in decisions if d["name"] == "header"]
-    assert [(d["provenance"], d["value"]) for d in headers] == [("library_default", "'infer'"), ("library_default", "0")]
-    for decision in headers:
-        assert (decision["library"], decision["version"]) == ("pandas", pd.__version__)
-        assert "the first row names the columns" in decision["note"]
-    assert [d["calls"][0]["target"] for d in headers] == ["homes", "sites"]
-
-
 @demo_only
 def test_a_header_that_the_cell_passes_is_the_cells_own_and_no_default(demo):
     decisions = analyse(demo, '_a = pd.read_csv("homes.csv", header=0)')
     assert [(d["provenance"], d["value"]) for d in decisions if d["name"] == "header"] == [("literal", "0")]
-
-
-@demo_only
-def test_a_default_of_the_list_names_its_library_and_version(demo):
-    decisions = analyse(demo, "_a = weekly.merge(patients, on='patient_id')")
-    how = next(d for d in decisions if d["name"] == "how")
-    assert (how["provenance"], how["library"], how["version"]) == ("library_default", "pandas", pd.__version__)
 
 
 # The values to try for a header come from the view's own rules, with no model.

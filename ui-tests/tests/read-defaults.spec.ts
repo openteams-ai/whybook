@@ -15,6 +15,7 @@
 import type { IJupyterLabPageFixture } from '@jupyterlab/galata';
 import type { Locator } from '@playwright/test';
 
+import { HOW, keptDefaults } from './defaults';
 import { expect, test } from './fixtures';
 
 /** Write a notebook with these code cells. */
@@ -159,12 +160,11 @@ test('shows the separator that a read uses, and no chip for the rows that a cell
   const file = `${tmpPath}/read.ipynb`;
   await newNotebook(page, file, [READ]);
   await openAndRun(page, file);
-  // The header from the view's own list, then the model's picks of read_csv,
-  // then the file. The separator is the comma that pandas documents, where
+  // The model's picks of read_csv, then the file. The separator is the comma that pandas documents, where
   // its signature holds <no_default>, and the rows that head() shows are no
   // chip: head() went to no model.
   await expect(chips(page, 'cell-0')).toHaveText(
-    ['header infer', 'sep comma', 'na_values None', 'data.csv'],
+    ['sep comma', 'na_values None', 'data.csv'],
     { timeout: 60000 }
   );
   const names = asked.map(body => body.function.name);
@@ -178,7 +178,7 @@ test('shows the separator that a read uses, and no chip for the rows that a cell
     )
   ).toEqual([]);
   // The tooltip keeps the value as code.
-  await chips(page, 'cell-0').nth(1).hover();
+  await chips(page, 'cell-0').first().hover();
   await expect(page.locator('.jp-Epi-tooltip div').first()).toHaveText(
     "sep = ','"
   );
@@ -190,6 +190,12 @@ test('asks nothing about the defaults of a read that looks right or of a merge, 
 }) => {
   await page.contents.uploadContent(table(','), 'text', `${tmpPath}/data.csv`);
   await page.contents.uploadContent(table(';'), 'text', `${tmpPath}/semi.csv`);
+  await keptDefaults(page, {
+    read_csv: [
+      { param: 'header', why: 'Whether the first row names the columns.' }
+    ],
+    'DataFrame.merge': [HOW]
+  });
   const file = `${tmpPath}/next.ipynb`;
   await newNotebook(page, file, [
     READ,
@@ -235,14 +241,19 @@ test('asks nothing about the defaults of a read that looks right or of a merge, 
   await expect(card.locator('.jp-Epi-label')).toHaveText('[3]', {
     timeout: 60000
   });
-  // Its header is an open assumption now, asked about with what shows that
-  // the read went wrong. The read that looks right is still left out.
+  // Its defaults are open assumptions now, the separator first, asked about
+  // with what shows that the read went wrong. No model named the separator:
+  // the kernel lists it for a frame that looks wrong. The read that looks
+  // right is still left out.
   await expect(texts).toHaveText(
-    ["Does header = 'infer' change the result of [3]?"],
+    [
+      "Does sep = ',' change the result of [3]?",
+      "Does header = 'infer' change the result of [3]?"
+    ],
     { timeout: 60000 }
   );
   await expect(steps.first().locator('.jp-Epi-next-why')).toHaveText(
     'semi has one column, whose name holds semicolons'
   );
-  await expect(count).toHaveText('1open assumption');
+  await expect(count).toHaveText('2open assumptions');
 });

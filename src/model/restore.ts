@@ -215,7 +215,8 @@ function isFunctionName(text: unknown): boolean {
 /**
  * The kept decisions whose parameter is a name and whose function names a
  * function. A notebook from someone else can keep code in their place, and
- * the server writes the parameter into the code of a question.
+ * the server writes the parameter into the code of a question. A default
+ * that a model found names its library.
  */
 export function namedDecisions(decisions: unknown): IDecision[] {
   if (!Array.isArray(decisions)) {
@@ -225,8 +226,12 @@ export function namedDecisions(decisions: unknown): IDecision[] {
     if (typeof decision !== 'object' || decision === null) {
       return false;
     }
-    const { param, function: called } = decision as IDecision;
-    return (!param || isName(param)) && (!called || isFunctionName(called));
+    const { param, function: called, found } = decision as IDecision;
+    return (
+      (!param || isName(param)) &&
+      (!called || isFunctionName(called)) &&
+      (!found || typeof found.library === 'string')
+    );
   });
 }
 

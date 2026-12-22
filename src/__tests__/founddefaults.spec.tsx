@@ -18,18 +18,25 @@ import {
   chipText,
   decisionChips
 } from '../model/decisions';
-import type { IDecisionAsk } from '../model/epimodel';
+import type { EpiModel, IDecisionAsk } from '../model/epimodel';
 import type { IFunctionPicks, ISignature } from '../model/founddefaults';
 import {
   FoundDefaults,
   foundDecisions,
   functionKey,
-  withFound
+  withFound,
+  withPicks
 } from '../model/founddefaults';
 import { KernelBridge } from '../model/kernel';
 import { DEFAULT_MODELS } from '../model/models';
+import { storedAnalysis } from '../model/restore';
 import { describeBy } from '../model/writtenby';
-import type { ICellAnalysis, IDecision, IWrittenBy } from '../tokens';
+import type {
+  ICellAnalysis,
+  IDecision,
+  IRowChange,
+  IWrittenBy
+} from '../tokens';
 import { DecisionChip, DecisionChips } from '../ui/common';
 import { findDefaultsNote } from '../ui/founddefaults';
 import { DecisionHeading, DecisionReason } from '../ui/variables';
@@ -116,7 +123,7 @@ const PICKS: Record<string, IFunctionPicks> = {
   }
 };
 
-/** The inner join of both merges, from the kernel's list of 11 defaults. */
+/** The inner join of both merges, a default that the notebook kept with no model's pick. */
 const HOW: IDecision = {
   name: 'how',
   value: "'inner'",
@@ -407,6 +414,24 @@ describe('the defaults that a model found', () => {
     expect(foundDecisions([passes], answer, [])).toEqual([]);
   });
 
+  it('begin with the first pick for a call that changed the rows of a table', () => {
+    const rows: IRowChange[] = [
+      {
+        line: 3,
+        col: 5,
+        code: 'merge',
+        kind: 'lost',
+        rows: 818,
+        out: 700,
+        followed: 818,
+        gone: 118
+      }
+    ];
+    expect(
+      foundDecisions([GROUPBY, MERGE], answer, [], rows).map(chipText)
+    ).toEqual(['inner join', 'dropna True', 'sort True']);
+  });
+
   it('go after the values that nobody chose and before those that somebody chose', () => {
     const minDays: IDecision = {
       name: 'MIN_DAYS',
@@ -447,7 +472,7 @@ describe('the defaults that a model found', () => {
     expect(markup).toContain('class="jp-Epi-chip jp-mod-open jp-mod-found"');
     expect(markup).not.toContain('jp-Epi-aitag');
     expect(markup).not.toContain('title=');
-    // A default of the list of 11 keeps its chip as it was: no AI tag.
+    // Nor does a default that no model picked.
     const [known] = decisionChips([HOW]);
     expect(renderToStaticMarkup(<DecisionChip chip={known} />)).not.toContain(
       'jp-Epi-aitag'
@@ -487,7 +512,7 @@ describe('the defaults that a model found', () => {
     expect(
       renderToStaticMarkup(<DecisionReason ask={ask(chip.decision, '')} />)
     ).toContain(`>${DROPNA}</div>`);
-    // A default of the view's own list: the library from the kernel, and no AI part.
+    // A default that no model picked: the library from the kernel, and no AI part.
     const listed: IDecision = { ...HOW, library: 'pandas', version: '3.0.6' };
     const own = renderToStaticMarkup(
       <DecisionHeading ask={ask(listed, 'a library default')} />
@@ -585,6 +610,92 @@ function found(
   });
   return { defaults, changed };
 }
+
+describe('the defaults that a notebook keeps', () => {
+  const kept = foundDecisions([GROUPBY], answer, []);
+  const none = () => undefined;
+
+  it('stand where no answer is known, with the model that found them', () => {
+    expect(withPicks({ decisions: [] }, kept, [GROUPBY], true, none)).toEqual(
+      kept
+    );
+  });
+
+  it('give way to the answer for the function', () => {
+    const sort = () => ({ picks: [{ param: 'sort', why: SORT }], by: BY });
+    expect(
+      withPicks({ decisions: [] }, kept, [GROUPBY], true, sort).map(chipText)
+    ).toEqual(['sort True']);
+  });
+
+  it('stay before the cell runs, while the kernel does not hold its functions', () => {
+    expect(withPicks({ decisions: [] }, kept, [], false, none)).toEqual(kept);
+  });
+
+  it('stay when the kernel read no signatures', () => {
+    expect(withPicks({ decisions: [] }, kept, null, true, none)).toEqual(kept);
+  });
+
+  it('go once the cell ran without a call of their function', () => {
+    expect(withPicks({ decisions: [] }, kept, [], true, none)).toEqual([]);
+  });
+
+  it('take the default of the version that the kernel holds', () => {
+    const later: ISignature = {
+      ...GROUPBY,
+      version: '4.0.0',
+      params: [{ name: 'dropna', default: 'False' }]
+    };
+    const [dropna, ...rest] = withPicks(
+      { decisions: [] },
+      kept,
+      [later],
+      true,
+      none
+    );
+    expect(chipText(dropna)).toBe('dropna False');
+    expect(dropna.found?.version).toBe('4.0.0');
+    expect(rest).toEqual([]);
+  });
+
+  it('name no model where an older version kept them from a list of its own', () => {
+    const [how, ...rest] = withPicks(
+      { decisions: [] },
+      [{ ...HOW, library: 'pandas', version: '3.0.5' }],
+      [MERGE],
+      true,
+      none
+    );
+    expect(rest).toEqual([]);
+    expect(how.found).toBeUndefined();
+    expect(how).toMatchObject({
+      value: "'inner'",
+      note: HOW.note,
+      library: 'pandas',
+      version: '3.0.6',
+      calls: HOW.calls
+    });
+  });
+
+  it('leave out one that the analysis of the kernel lists', () => {
+    expect(withPicks({ decisions: [HOW] }, [HOW], null, true, none)).toEqual([
+      HOW
+    ]);
+  });
+
+  it('leave out an iteration limit, which shows by the outcome of the fit', () => {
+    const limit: IDecision = {
+      name: 'max_iter',
+      value: '100',
+      provenance: 'library_default',
+      param: 'max_iter',
+      function: 'LogisticRegression',
+      when: 'not_converged',
+      calls: [{ line: 1, col: 6 }]
+    };
+    expect(withPicks({ decisions: [] }, [limit], null, true, none)).toEqual([]);
+  });
+});
 
 describe('FoundDefaults', () => {
   it('reads the answers that the server kept first, with no model', async () => {
@@ -837,6 +948,73 @@ describe('the view with "Find more defaults with AI"', () => {
     model.settings.update({ findDefaults: false });
     expect(model.bridge.signatures).toBe(false);
     expect(chips()).toEqual([]);
+    model.dispose();
+  });
+});
+
+describe('the metadata of a cell that ran', () => {
+  const source = 'totals = df.groupby("g")["v"].sum()';
+
+  /** A view of a notebook with one cell that ran, and the texts of the chips that its metadata keeps. */
+  function ran(meta: Record<string, unknown> = {}) {
+    const { model } = benchModel([{ id: 'g', source, meta }]);
+    jest.spyOn(model.bridge, 'freshAnalysis').mockReturnValue(ANALYSIS);
+    jest.spyOn(model.bridge, 'signaturesOf').mockReturnValue([GROUPBY]);
+    jest.spyOn(model.bridge, 'hasRun').mockReturnValue(true);
+    const analyse = async () => {
+      (model.bridge.changed as Signal<KernelBridge, string>).emit('analysis');
+      await flush();
+    };
+    const cell = () => model.cells().find(item => item.id === 'g')!;
+    const kept = () => (cell().meta.analysis?.decisions ?? []).map(chipText);
+    return { model, analyse, cell, kept };
+  }
+
+  function answers(model: EpiModel, known: boolean): void {
+    const { function: name, library, version } = GROUPBY;
+    const { picks } = PICKS[name];
+    jest.spyOn(model.api, 'libraryDefaults').mockResolvedValue({
+      answers: known
+        ? [{ function: name, library, version, picks, by: BY }]
+        : []
+    });
+  }
+
+  it('keeps the defaults that a model found, once the answer comes', async () => {
+    const { model, analyse, kept } = ran();
+    answers(model, true);
+    await analyse();
+    expect(kept()).toEqual(['dropna True', 'sort True']);
+    model.dispose();
+  });
+
+  it('shows them again after a run with no answer, and keeps them', async () => {
+    const analysis = storedAnalysis(
+      { ...ANALYSIS, decisions: foundDecisions([GROUPBY], answer, []) },
+      source
+    );
+    const { model, analyse, cell, kept } = ran({ analysis });
+    answers(model, false);
+    await analyse();
+    expect(cell().decisions.map(chipText)).toEqual([
+      'dropna True',
+      'sort True'
+    ]);
+    expect(cell().decisions[0].found?.by).toEqual(BY);
+    expect(kept()).toEqual(['dropna True', 'sort True']);
+    model.dispose();
+  });
+
+  it('keeps them, and shows none, with the setting off', async () => {
+    const analysis = storedAnalysis(
+      { ...ANALYSIS, decisions: foundDecisions([GROUPBY], answer, []) },
+      source
+    );
+    const { model, analyse, cell, kept } = ran({ analysis });
+    model.settings.update({ findDefaults: false });
+    await analyse();
+    expect(cell().decisions).toEqual([]);
+    expect(kept()).toEqual(['dropna True', 'sort True']);
     model.dispose();
   });
 });

@@ -3,6 +3,7 @@ import { galata } from '@jupyterlab/galata';
 import type { Locator } from '@playwright/test';
 import * as path from 'path';
 
+import { HOW, keptDefaults } from './defaults';
 import { expect, parallelRuns, test } from './fixtures';
 import { tooltipLines } from './tooltips';
 
@@ -981,6 +982,12 @@ test('reaches the questions with the keyboard alone: a pick in Click mode, its c
   page,
   tmpPath
 }) => {
+  // The default of dropna gives the cell of the map its question.
+  await keptDefaults(page, {
+    'DataFrame.dropna': [
+      { param: 'how', why: 'A row with any missing value is dropped.' }
+    ]
+  });
   const file = `${tmpPath}/keys.ipynb`;
   await newNotebook(page, file, MODEL_CELLS, { whybook: { outcome: 'y' } });
   await openInWhybook(page, file);
@@ -2778,6 +2785,7 @@ test('shows one chip for two merges that leave how, and tries a value in one mer
 }) => {
   // Each merge drops one visit: the merge with patients drops patient 3, and
   // the merge with labs patient 2.
+  await keptDefaults(page, { 'DataFrame.merge': [HOW] });
   const file = `${tmpPath}/merges.ipynb`;
   await newNotebook(page, file, [
     'import pandas as pd\nvisits = pd.DataFrame({"patient_id": [1, 2, 3], "pain": [3, 5, 4]})\npatients = pd.DataFrame({"patient_id": [1, 2], "arm": ["A", "B"]})\nlabs = pd.DataFrame({"patient_id": [1, 3], "crp": [4.0, 9.0]})',
@@ -2790,7 +2798,9 @@ test('shows one chip for two merges that leave how, and tries a value in one mer
   // One chip stands for both merges, short, in the colour of a value that
   // nobody chose; its tooltip names the merges.
   const chip = cell.locator('.jp-Epi-chip', { hasText: 'inner join' });
-  await expect(chip).toHaveText('inner join ×2', { timeout: 60000 });
+  await expect(chip).toHaveText('inner join ×2 · −1, −1', {
+    timeout: 60000
+  });
   await expect(chip).toHaveClass(/jp-mod-open/);
   expect(await tooltipLines(page, chip)).toContain(
     'In both merges: the merge with patients (line 1) and the merge with labs (line 1).'
@@ -2844,7 +2854,7 @@ test('shows one chip for two merges that leave how, and tries a value in one mer
   // frame it joins. The left join is the analyst's choice: a plain chip.
   const chips = branch.locator('.jp-Epi-chip');
   await expect(chips).toHaveText(
-    ['inner join · patients', 'left join · labs'],
+    ['inner join −1 · patients', 'left join · labs'],
     {
       timeout: 60000
     }
@@ -4920,9 +4930,8 @@ test('starts a new Whybook from the launcher and the data next to it, and offers
   );
   expect(cells).toBe(1);
   // The kernel has data now: Worth asking next says why it has no question,
-  // where it said "Suggestions appear once the kernel has data." The header
-  // that read_csv takes by default is no question: the frame of the load
-  // looks right, and the chip of the header shows the default.
+  // where it said "Suggestions appear once the kernel has data." The
+  // defaults of read_csv are no question: the frame of the load looks right.
   const next = page.locator('.jp-Epi-exploration .jp-Epi-block', {
     hasText: 'Worth asking next'
   });
@@ -4931,9 +4940,6 @@ test('starts a new Whybook from the launcher and the data next to it, and offers
     { timeout: 30000 }
   );
   await expect(next.locator('.jp-Epi-next')).toHaveCount(0);
-  await expect(
-    page.locator('.jp-Epi-chip.jp-mod-open', { hasText: 'header infer' })
-  ).toBeVisible();
 });
 
 test('opens the later demo with its map, panels and labels before a run', async ({
@@ -5610,7 +5616,9 @@ test.describe('the pain diary demo', () => {
       .toBeNull();
     await expect(page.locator('.jp-Epi-backtocell')).toHaveCount(0);
     const model = page.locator('.jp-Epi-cell', { hasText: 'Mixed model' });
-    await expect(model.locator('.jp-Epi-chip').first()).toContainText('reml');
+    await expect(
+      model.locator('.jp-Epi-chip', { hasText: 're_formula' })
+    ).toBeVisible();
 
     await page.locator('.jp-Epi-variable', { hasText: 'olink' }).click();
     await page.locator('.jp-Epi-contents .jp-Epi-search input').fill('IL6');
@@ -7032,7 +7040,7 @@ test('names a cell in a question by its id, and shows its current label once it 
   tmpPath
 }) => {
   // A file with semicolons, read with the comma of read_csv: its frame has
-  // one column, so the header that the read leaves at its default is an
+  // one column, so the separator that the read leaves at its default is an
   // open assumption, which Worth asking next asks about.
   await page.contents.uploadContent(
     'k;v\n1;3\n2;4\n',
@@ -7051,7 +7059,7 @@ test('names a cell in a question by its id, and shows its current label once it 
   await expect(card.locator('.jp-Epi-label')).toHaveText('[2]', {
     timeout: 60000
   });
-  // Worth asking next asks whether the read's default header changes [2].
+  // Worth asking next asks whether the read's default separator changes [2].
   const next = page
     .locator('.jp-Epi-exploration .jp-Epi-next', {
       hasText: 'change the result of [2]'

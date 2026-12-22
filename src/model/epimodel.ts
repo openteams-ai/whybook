@@ -121,7 +121,7 @@ import { CellTitles, importsTitle, titleNote } from './celltitles';
 import { SignIns } from './connection';
 import { FrameNotes } from './framenotes';
 import type { ISignature } from './founddefaults';
-import { FoundDefaults, foundDecisions, withFound } from './founddefaults';
+import { FoundDefaults, withoutPicks, withPicks } from './founddefaults';
 import type {
   AgentView,
   IAgentEvent,
@@ -1040,15 +1040,17 @@ export class EpiModel implements IDisposable {
       changed: () => {
         // The cells make their chips again.
         this._version++;
-        this._emit();
-        // "Worth asking next" asks about the defaults that a model found as
-        // soon as they come in. A call that starts or fails changes no
-        // default.
-        if (
-          !this._isDisposed &&
-          this.foundDefaults.version !== this._nextFound
-        ) {
+        // The notebook keeps the defaults that a model found, and "Worth
+        // asking next" asks about them as soon as they come in. A call that
+        // starts or fails changes no default.
+        const found =
+          !this._isDisposed && this.foundDefaults.version !== this._nextFound;
+        if (found) {
           this._nextFound = this.foundDefaults.version;
+          this._keep('analysis');
+        }
+        this._emit();
+        if (found) {
           void this._nextDebouncer.invoke();
         }
       }
@@ -2146,21 +2148,22 @@ export class EpiModel implements IDisposable {
       reading.analysis = code
         ? this.bridge.analysis(model.id, reading.source, reading.kept)
         : null;
-      reading.made = this._decisions(
-        reading.meta,
-        reading.analysis,
-        reading.source
+      reading.made = this._withPicks(
+        model.id,
+        reading.source,
+        {
+          decisions: this._decisions(
+            reading.meta,
+            reading.analysis,
+            reading.source
+          ),
+          rows: reading.analysis?.rows
+        },
+        reading.kept?.decisions ?? namedDecisions(reading.meta.decisions),
+        ran
       );
-      if (found >= 0) {
-        // The defaults that a model picked from the signatures that the kernel read.
-        reading.made = withFound(
-          reading.made,
-          foundDecisions(
-            this.bridge.signaturesOf(model.id, reading.source) ?? [],
-            signature => this.foundDefaults.answer(signature),
-            reading.made
-          )
-        );
+      if (found < 0) {
+        reading.made = withoutPicks(reading.made);
       }
       // The layout of a figure and the values that name what a call works
       // on show after the other chips (design iteration 1.165).
@@ -2177,6 +2180,28 @@ export class EpiModel implements IDisposable {
         ? reading.made
         : reading.made.filter(decision => decision.when !== 'not_converged');
     }
+  }
+
+  /**
+   * A cell's decisions with the defaults that a model picked from the
+   * signatures that the kernel read, or that the notebook kept (`kept`).
+   */
+  private _withPicks(
+    cellId: string,
+    source: string,
+    analysis: Pick<ICellAnalysis, 'decisions' | 'rows'>,
+    kept: IDecision[],
+    ran: boolean
+  ): IDecision[] {
+    return withPicks(
+      analysis,
+      kept,
+      this.settings.findDefaults
+        ? this.bridge.signaturesOf(cellId, source)
+        : null,
+      ran,
+      signature => this.foundDefaults.answer(signature)
+    );
   }
 
   /**
@@ -3673,7 +3698,19 @@ export class EpiModel implements IDisposable {
       if (!fresh || !this.bridge.hasRun(source)) {
         continue;
       }
-      const kept = storedAnalysis(fresh, source);
+      const kept = storedAnalysis(
+        {
+          ...fresh,
+          decisions: this._withPicks(
+            cell.id,
+            source,
+            fresh,
+            analysisFor(cell.meta.analysis, source)?.decisions ?? [],
+            true
+          )
+        },
+        source
+      );
       if (JSON.stringify(kept) !== JSON.stringify(cell.meta.analysis)) {
         setCellMeta(cell.model, { analysis: kept });
       }
@@ -6399,11 +6436,18 @@ export class EpiModel implements IDisposable {
         continue;
       }
       this._ran.delete(id);
+      const source = cell.model.sharedModel.getSource();
+      const decisions = this._withPicks(
+        id,
+        source,
+        cell.analysis,
+        analysisFor(cell.meta.analysis, source)?.decisions ?? [],
+        this.bridge.hasRun(source)
+      );
       if (
-        JSON.stringify(cell.analysis.decisions) !==
-        JSON.stringify(cell.meta.decisions ?? [])
+        JSON.stringify(decisions) !== JSON.stringify(cell.meta.decisions ?? [])
       ) {
-        setCellMeta(cell.model, { decisions: cell.analysis.decisions });
+        setCellMeta(cell.model, { decisions });
       }
     }
   }

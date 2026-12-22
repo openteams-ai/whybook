@@ -70,7 +70,8 @@ class Decision:
     # call of its function, as they did in that version.
     calls: tuple[DecisionCall, ...] = ()
     # A default that a model found in the function's signature ("Find more
-    # defaults with AI"), not one of the kernel's own list.
+    # defaults with AI"). The list of R's defaults and the notebooks of older
+    # versions hold others.
     found: bool = False
     # "not_converged" for a default that the view shows only when the cell's fit
     # stopped before it converged, such as max_iter (design iteration 1.116): the
@@ -710,9 +711,11 @@ def alternative_value(decision: Decision) -> str | None:
     if chosen is not None:
         value = decision.value.strip().strip("'\"")
         return next((choice for choice in chosen if choice.strip("'\"") != value), None)
-    # A value by the parameter's name alone is written for the functions of
-    # the kernel's own list: a default that a model found elsewhere gets none,
-    # as "spearman" for the optimizer `method` of a logit fit.
+    if decision.value in ("True", "False"):
+        return "False" if decision.value == "True" else "True"
+    # A value by the parameter's name alone is written for the functions of a
+    # list: a default that a model found gets none, as "spearman" for the
+    # optimizer `method` of a logit fit.
     return None if decision.found else LIBRARY_ALTERNATIVES.get(decision.param or "")
 
 

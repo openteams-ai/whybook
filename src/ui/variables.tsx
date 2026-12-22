@@ -1310,8 +1310,8 @@ export function DecisionHeading(props: { ask: IDecisionAsk }): JSX.Element {
 
 /**
  * The reason under the first line of a chip's popover: the model's for a
- * default that it flagged, the view's own list's for a default that the list
- * holds.
+ * default that it flagged, the kernel's for a default that a rule lists, such
+ * as the iteration limit of a fit that did not converge.
  */
 export function DecisionReason(props: {
   ask: IDecisionAsk;

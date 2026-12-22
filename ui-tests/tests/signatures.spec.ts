@@ -128,7 +128,7 @@ const SORT = 'The groups come in the order of their keys.';
 
 /**
  * The model's route, answered by function: groupby's dropna and sort, and
- * merge's how, which the view's own list of defaults shows already. The
+ * merge's how. The
  * body of each request is kept in `asked`. With `hold`, the answers wait
  * until the test calls `release`.
  */
@@ -209,8 +209,6 @@ test('shows the defaults that a model picks from the signatures as chips, with t
   const lookup = page.waitForResponse(/\/whybook\/defaults(\?|$)/);
   await openAndRun(page, file);
   await lookup;
-  // The inner join of the merge is a default of the view's own list.
-  await expect(chips(page)).toHaveText(['inner join'], { timeout: 60000 });
   // While the model reads the signatures, one at a time, a bar follows the
   // chips of each cell whose functions wait.
   const bar = page.locator(
@@ -218,14 +216,17 @@ test('shows the defaults that a model picks from the signatures as chips, with t
   );
   await expect(bar).toHaveAttribute(
     'title',
-    'An AI model reads the signatures of DataFrame.merge and DataFrame.groupby, for more defaults.'
+    'An AI model reads the signatures of DataFrame.merge and DataFrame.groupby, for more defaults.',
+    { timeout: 60000 }
   );
+  // Until then the rows that the merge changed have a chip of their own.
+  await expect(chips(page)).toHaveText(['merge −1']);
   await expect.poll(() => asked.length).toBe(1);
   model.release();
-  // The model's picks, after the view's own chips; merge's how shows once.
+  // The first pick of each function, then the second.
   // They carry no AI tag: the model chose to show them, and the popover says so.
   await expect(chips(page)).toHaveText(
-    ['inner join', 'dropna True', 'sort True'],
+    ['inner join −1', 'dropna True', 'sort True'],
     { timeout: 60000 }
   );
   await expect(bar).toHaveCount(0);
@@ -280,12 +281,12 @@ test('shows the defaults that a model picks from the signatures as chips, with t
   ).toHaveText('What if dropna were False in the groupby of df?');
   await page.keyboard.press('Escape');
 
-  // Off again: the chips of before, and the answers stay for the page.
+  // Off again: no chips of defaults, and the answers stay for the page.
   await findDefaults(page, false);
-  await expect(chips(page)).toHaveText(['inner join']);
+  await expect(chips(page)).toHaveText(['merge −1']);
   await findDefaults(page, true);
   await expect(chips(page)).toHaveText([
-    'inner join',
+    'inner join −1',
     'dropna True',
     'sort True'
   ]);
@@ -325,7 +326,7 @@ test('shows the answers that the server kept without a model, and asks none whil
   const lookup = page.waitForResponse(/\/whybook\/defaults(\?|$)/);
   await openAndRun(page, file);
   await lookup;
-  await expect(chips(page)).toHaveText(['inner join', 'dropna True'], {
+  await expect(chips(page)).toHaveText(['dropna True', 'merge −1'], {
     timeout: 60000
   });
   // The view asks after the lookup, in the same task: nothing was asked.

@@ -61,6 +61,22 @@ def test_a_library_default_offers_its_other_value():
     assert texts(decision_options(kept, dropna, Context()))[0] == 'What if how were "all"?'
 
 
+@pytest.mark.parametrize(
+    ("source", "default", "text"),
+    [
+        ('fit = smf.mixedlm("pain ~ week", data=weekly, groups="patient_id").fit()', ("reml", "True", "MixedLM.fit"), "What if reml were False?"),
+        ("test = stats.ttest_ind(a, b)", ("equal_var", "True", "ttest_ind"), "What if equal_var were False?"),
+        ("fit = LogisticRegression().fit(X, y)", ("C", "1.0", "LogisticRegression"), "What if C were 1e6?"),
+        ("kept = weekly.dropna()", ("how", "'any'", "DataFrame.dropna"), 'What if how were "all"?'),
+    ],
+)
+def test_a_default_that_a_model_found_offers_the_other_value_that_its_function_takes(source, default, text):
+    name, value, function = default
+    found = {"by": None, "library": "statsmodels", "version": None}
+    decision = Decision.from_json({"name": name, "value": value, "provenance": "library_default", "param": name, "function": function, "found": found})
+    assert texts(decision_options(CellInfo("c5", "[5]", source), decision, Context()))[0] == text
+
+
 def test_a_default_of_a_class_goes_into_the_call_of_the_class():
     # The kernel names the default of LogisticRegression() by the class's __init__. The finance
     # video's dry run clicked the chip "C 1.0", and its popover offered no what-if: the code

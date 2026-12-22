@@ -36,9 +36,8 @@ describe('ExplorationCounts', () => {
 });
 
 describe('The count of open assumptions', () => {
-  // The first cell of the NHEFS video: header infer of Whybook's own list,
-  // and sep comma and na_values None that the video's model picked. The
-  // panel counted 3 open assumptions after it.
+  // The first cell of the NHEFS video, with the header, the separator and
+  // na_values of its read. The panel counted 3 open assumptions after it.
   const call = [{ line: 1, col: 8, target: 'nhefs' }];
   const found = { by: null, library: 'pandas', version: '3.0.6' };
   const read: IDecision[] = [

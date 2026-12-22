@@ -223,6 +223,30 @@ def test_the_signs_of_a_frame_that_a_read_got_wrong(case):
     assert frame_looks_misread(case["frame"], case["columns"]) == case["sign"]
 
 
+@demo_only
+@pytest.mark.parametrize("case", MISREAD, ids=lambda case: repr(case["columns"]))
+def test_the_kernel_lists_the_default_that_explains_a_read_that_looks_wrong(demo, case):
+    """Without a model, the chip and the question name the separator of a file with semicolons, or the header of one without names."""
+    demo.run(f"homes = pd.DataFrame(columns={case['columns']!r})")
+    try:
+        source = 'homes = pd.read_csv("homes.csv")'
+        separator = case["sign"] and "one column" in case["sign"]
+        expected = [("sep", "','")] if separator else [("header", "'infer'")] if case["sign"] else []
+        assert [chip for chip in chips(analyse(demo, source)) if chip[0] in ("sep", "header")] == expected
+    finally:
+        demo.run("del homes")
+
+
+@demo_only
+def test_a_separator_that_the_cell_writes_is_no_default_of_a_read_that_looks_wrong(demo):
+    demo.run('homes = pd.DataFrame(columns=["home_id;region"])')
+    try:
+        decisions = analyse(demo, 'homes = pd.read_csv("homes.csv", sep="|")')["decisions"]
+        assert [d["name"] for d in decisions if d["provenance"] == "library_default"] == []
+    finally:
+        demo.run("del homes")
+
+
 def test_names_that_are_numbers_in_a_frame_with_names_look_right():
     """A frame of years beside a name, as a wide table has them, is no header read from the data."""
     steps = next_steps([READ, MERGE], context(homes=("region", "2024", "2025")), {}, set())

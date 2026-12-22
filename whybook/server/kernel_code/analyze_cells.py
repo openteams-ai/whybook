@@ -7,12 +7,16 @@ changes the result:
 
 - ``defaulted``: a parameter of the user's own function left at its default,
   such as ``min_days=MIN_DAYS`` in ``prep.drop_sparse``;
-- ``library_default``: a library parameter from a short list of defaults known
-  to change results, such as ``reml=True`` in statsmodels' MixedLM.fit;
+- ``library_default``: a library default that shows its effect. One is the
+  iteration limit of a fit, which the view shows only where the fit stopped
+  before it converged. The other is the separator or the header of a read
+  whose frame looks wrong. The other library defaults come from a model,
+  which reads the signatures that this analysis lists
+  (src/model/founddefaults.ts);
 - ``literal``: a value written in the cell itself, such as ``n_boot=1000``.
 
 A library default also names its ``library`` and that library's ``version``
-when it is known, for the popover that says "default in pandas 3.0.6". A
+when it is known, for the popover that says "default in sklearn 1.9.0". A
 keyword argument that keeps the books, such as ``drop=True`` of
 ``reset_index``, makes no ``literal`` decision (``bookkeeping`` below), and
 neither does a call that picks the rows that the cell only shows, such as the
@@ -22,8 +26,8 @@ neither does a call that picks the rows that the cell only shows, such as the
 Each decision of a call is keyed by that call: where the cell names the
 function, its line and column. Calls that leave the same parameter at the
 same value share one decision, which lists them in ``calls``, so a cell
-that merges twice with the default ``how='inner'`` has one decision with two
-calls. Each call also names, in one word, the frame that it joins or reads
+that calls ``prep.drop_sparse`` twice without ``min_days`` has one decision
+with two calls. Each call also names, in one word, the frame that it joins or reads
 (``target``), such as ``weather`` for ``.merge(weather, on="date")`` and
 ``homes`` for ``pd.read_csv("homes.csv")``. The line counts from 1 and the
 column counts UTF-8 bytes from the start of the line, as ``ast`` does, and
@@ -84,66 +88,6 @@ def _whybook_analyze_cells(args):
     if kept_signatures is None:
         kept_signatures = shell._whybook_signatures = {"functions": {}, "versions": {}}
 
-    # What a reader's default header does, for the readers below.
-    first_row = "the first row names the columns: header=None reads it as data"
-    # Library defaults that change results, keyed by the qualified function name.
-    library_defaults = {
-        "statsmodels.base.model.Model.from_formula": {
-            "missing": ("'drop'", "rows with a missing value in any formula variable are dropped"),
-        },
-        "statsmodels.regression.mixed_linear_model.MixedLM.from_formula": {
-            "re_formula": ("None", "random intercept only, no random slopes"),
-        },
-        "statsmodels.regression.mixed_linear_model.MixedLM.fit": {
-            "reml": ("True", "REML fit: likelihoods cannot compare models with different fixed effects"),
-        },
-        "pandas.core.frame.DataFrame.merge": {
-            "how": ("'inner'", "rows without a match in both frames are dropped"),
-        },
-        "pandas.core.reshape.merge.merge": {
-            "how": ("'inner'", "rows without a match in both frames are dropped"),
-        },
-        # pandas 3 names pd.merge after its public module.
-        "pandas.merge": {
-            "how": ("'inner'", "rows without a match in both frames are dropped"),
-        },
-        "pandas.core.frame.DataFrame.dropna": {
-            "how": ("'any'", "a row with any missing value is dropped"),
-        },
-        # pandas 3 names the readers after their public module, pandas 2 after the file that defines them.
-        "pandas.io.parsers.readers.read_csv": {
-            "header": ("'infer'", first_row),
-        },
-        "pandas.read_csv": {
-            "header": ("'infer'", first_row),
-        },
-        "pandas.io.parsers.readers.read_table": {
-            "header": ("'infer'", first_row),
-        },
-        "pandas.read_table": {
-            "header": ("'infer'", first_row),
-        },
-        "pandas.io.excel._base.read_excel": {
-            "header": ("0", first_row),
-        },
-        "pandas.read_excel": {
-            "header": ("0", first_row),
-        },
-        "pandas.core.frame.DataFrame.corr": {
-            "method": ("'pearson'", "linear correlation, sensitive to outliers"),
-        },
-        "pandas.core.series.Series.corr": {
-            "method": ("'pearson'", "linear correlation, sensitive to outliers"),
-        },
-        "scipy.stats._stats_py.ttest_ind": {
-            "equal_var": ("True", "Student's t test: assumes equal variances"),
-        },
-        "numpy.std": {"ddof": ("0", "population standard deviation, unlike pandas (ddof=1)")},
-        "sklearn.linear_model._logistic.LogisticRegression.__init__": {
-            "C": ("1.0", "L2 regularisation is on by default"),
-        },
-        "whybook.plots.ribbon": {"ci": ("'normal'", "t interval of the mean, with n - 1 degrees of freedom: assumes normal values at each x")},
-    }
     # The steps that changed the rows in each cell's last run (row_counts.py).
     counted = (getattr(shell, "_whybook_row_counts", None) or {}).get("cells", {})
 
@@ -175,6 +119,13 @@ def _whybook_analyze_cells(args):
     }
     # The iteration limit of a fit: scikit-learn's max_iter, statsmodels' and scipy's maxiter.
     iteration_limits = {"max_iter", "maxiter", "max_iterations"}
+    # What the columns of a frame look like when its read split the file at
+    # another sign, or took a row of data for the header. The server and the
+    # view hold the same signs (frame_looks_misread in questions/cells.py,
+    # src/model/assumptions.ts), and tests/data/misread_frames.json the cases.
+    separator_signs = re.compile(r"[;\t|,]")
+    unnamed_column = re.compile(r"Unnamed:.*|\s*", re.DOTALL)
+    number_column = re.compile(r"\s*(?!(?:1[89]|20)\d\d\s*$)[-+]?\d+(?:\.\d+)?\s*")
     # The values that show after the other chips of their cell, by the
     # function's name (design iteration 1.165). The layout of a figure and the
     # options that silence warnings may help in another analysis; the item
@@ -441,6 +392,39 @@ def _whybook_analyze_cells(args):
             }
         functions[key] = entry
         return entry
+
+    def library_default(func, function_name, param, value):
+        """The decision of a parameter that a call of a library function leaves at its default."""
+        qualname = qualified(func)
+        library = qualname.split(".")[0]
+        version = version_of(library)
+        owner = qualname.rsplit(".", 2)[-2] if "." in qualname else ""
+        return {
+            "name": param,
+            "value": value,
+            "provenance": "library_default",
+            "param": param,
+            # A class by its own name, as the cell calls it and as the signatures name it:
+            # LogisticRegression, not LogisticRegression.__init__.
+            "function": owner if function_name == "__init__" and owner else f"{owner}.{function_name}" if owner else function_name,
+            # The popover says "default in sklearn 1.9.0".
+            "library": library,
+            **({"version": version} if version else {}),
+        }
+
+    def misread(columns):
+        """The parameters of a read that the columns of its frame show to be wrong, each with why; empty when they look right."""
+        if len(columns) == 1 and separator_signs.search(next(iter(columns))):
+            why = "the one column that the read made has a separator in its name"
+            return {"sep": why, "separator": why}
+        numbers = [column for column in columns if number_column.fullmatch(column)]
+        if any(unnamed_column.fullmatch(column) for column in columns):
+            why = "the read found no name for some columns"
+        elif len(columns) > 1 and 2 * len(numbers) > len(columns):
+            why = "the read took numbers for the names of the columns"
+        else:
+            return {}
+        return {"header": why, "has_header": why}
 
     def literal(node):
         """The source text of a literal argument, or None."""
@@ -1073,8 +1057,8 @@ def _whybook_analyze_cells(args):
             """Add a decision of a call, keyed by the call, or of an assignment, keyed by its name.
 
             A call that leaves the same parameter at the same value as an
-            earlier call joins that call's decision: both merges of a cell
-            that leave ``how='inner'`` make one decision with two calls.
+            earlier call joins that call's decision: both reads of a cell
+            that leave ``sep=','`` make one decision with two calls.
             """
             key = (entry["name"], call and (call["line"], call["col"]))
             if key in seen or looks_secret(entry["name"], str(entry["value"])):
@@ -1133,6 +1117,7 @@ def _whybook_analyze_cells(args):
                 target = target_of(node, function_name, bound, file_param)
             except Exception:
                 target = None
+            suspects = misread(frames[target]) if reads_file and target in frames else {}
             call = {"line": line, "col": col, "target": target}
             user_path = is_user_code(func)
             qualname = qualified(func)
@@ -1175,42 +1160,20 @@ def _whybook_analyze_cells(args):
                     attachment = attachment_for(func, user_path, highlight)
                     if attachment and all(a["symbol"] != attachment["symbol"] for a in attachments):
                         attachments.append(attachment)
-                elif qualname in library_defaults and param.name in library_defaults[qualname]:
-                    label, note = library_defaults[qualname][param.name]
-                    library = qualname.split(".")[0]
-                    version = version_of(library)
-                    owner = qualname.rsplit(".", 2)[-2] if "." in qualname else ""
-                    add({
-                        "name": param.name,
-                        "value": label,
-                        "provenance": "library_default",
-                        "param": param.name,
-                        # A class by its own name, as the cell calls it and as the signatures name it:
-                        # LogisticRegression, not LogisticRegression.__init__.
-                        "function": owner if function_name == "__init__" and owner else f"{owner}.{function_name}" if owner else function_name,
-                        "note": note,
-                        # The popover says "default in pandas 3.0.6".
-                        "library": library,
-                        **({"version": version} if version else {}),
-                    }, call)
                 elif param.name in iteration_limits and type(param.default) is int and param.default > 0:
                     # The iteration limit of a library's fit, which the view shows only when
                     # the cell's fit stopped before it converged (design iteration 1.116): the
                     # finance video's scorecard stopped at max_iter=100 of LogisticRegression.
-                    library = qualname.split(".")[0]
-                    version = version_of(library)
-                    owner = qualname.rsplit(".", 2)[-2] if "." in qualname else ""
                     add({
-                        "name": param.name,
-                        "value": repr(param.default),
-                        "provenance": "library_default",
-                        "param": param.name,
-                        "function": owner if function_name == "__init__" and owner else f"{owner}.{function_name}" if owner else function_name,
+                        **library_default(func, function_name, param.name, repr(param.default)),
                         "note": "the fit stops after this many iterations, whether it has converged or not",
-                        "library": library,
-                        **({"version": version} if version else {}),
                         "when": "not_converged",
                     }, call)
+                elif param.name in suspects:
+                    read = signature_of(func, signature)
+                    value = next((p["default"] for p in read["params"] if p["name"] == param.name), None) if read else None
+                    if value is not None:
+                        add({**library_default(func, function_name, param.name, value), "note": suspects[param.name]}, call)
             for name, value_node in bound.items():
                 if (name in skipped_params and name != file_param) or name in label_params:
                     continue

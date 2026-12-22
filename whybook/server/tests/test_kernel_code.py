@@ -1,6 +1,7 @@
 """The kernel code, run in an in-process IPython shell on the demo notebook's state."""
 
 import json
+from importlib.metadata import version
 
 import pytest
 
@@ -110,35 +111,23 @@ def test_silent_default_from_the_users_module(demo):
     assert attachment["lines"][0] == [31, "MIN_DAYS = 14"]
 
 
-def test_library_default_and_literal_choices(demo):
+def test_a_value_of_the_cell_is_a_decision_and_a_formula_is_none(demo):
     decisions = {d["name"]: d for d in demo.analysis["lmm"]["decisions"]}
-    assert decisions["reml"]["provenance"] == "library_default"
     assert decisions["re_formula"]["provenance"] == "literal"
     assert "formula" not in decisions
     assert demo.analysis["lmm"]["formulas"][0] == "pain_score ~ treatment_arm * month + age"
 
 
-def test_merge_default_as_a_function_and_as_a_method(demo):
-    cells = [
-        {"id": "function", "source": "_merged = pd.merge(diary, patients, on='patient_id')"},
-        {"id": "method", "source": "_merged = diary.merge(patients, on='patient_id')"},
-    ]
-    analysis = demo.kernel("analyze_cells", {"cells": cells})["cells"]
-    for cell in ("function", "method"):
-        how = next(d for d in analysis[cell]["decisions"] if d["name"] == "how")
-        assert (how["value"], how["provenance"]) == ("'inner'", "library_default")
-
-
 def test_a_default_of_a_class_is_named_by_the_class(demo):
-    # The finance video's dry run showed two chips of one default, "C 1.0 · __init__" from
-    # this list and "C 1.0 · LogisticRegression" from a model's pick of the signature, which
-    # names the class as the cell calls it.
+    # A model's pick of the signature names the class, as the cell calls it: with the name
+    # __init__ here, one default would have two chips.
     demo.run("from sklearn.linear_model import LogisticRegression")
     try:
         cells = [{"id": "fit", "source": "_clf = LogisticRegression()"}]
         analysis = demo.kernel("analyze_cells", {"cells": cells})["cells"]
-        c = next(d for d in analysis["fit"]["decisions"] if d["name"] == "C")
-        assert (c["function"], c["value"], c["provenance"]) == ("LogisticRegression", "1.0", "library_default")
+        limit = next(d for d in analysis["fit"]["decisions"] if d["name"] == "max_iter")
+        assert (limit["function"], limit["value"], limit["provenance"]) == ("LogisticRegression", "100", "library_default")
+        assert (limit["library"], limit["version"]) == ("sklearn", version("scikit-learn"))
     finally:
         demo.run("del LogisticRegression")
 
@@ -189,25 +178,27 @@ def test_a_call_of_the_warnings_module_of_python_3_14_makes_no_decision(demo):
 def test_each_call_leaves_its_own_decision_and_calls_that_agree_share_one(demo):
     """Home energy [4] merges twice and showed one chip, since the analysis
     kept the first decision of each name. Each decision is now keyed by its
-    call: two merges that leave how='inner' share one decision with both calls,
-    and a merge that passes how="left" has one of its own. Each call names the
+    call: two merges that pass how="left" share one decision with both calls,
+    and a merge that passes how="outer" has one of its own. Each call names the
     frame it joins, and the server finds it by the same place."""
     import ast
 
     from whybook.server import codegen
 
-    agree = 'both = weekly.merge(patients[["patient_id", "age"]], on="patient_id").merge(olink, on="patient_id")'
-    differ = 'both = weekly.merge(patients, on="patient_id").merge(olink, on="patient_id", how="left")'
+    agree = 'both = weekly.merge(patients[["patient_id", "age"]], how="left").merge(olink, how="left")'
+    differ = 'both = weekly.merge(patients, how="outer").merge(olink, how="left")'
     cells = [{"id": "agree", "source": agree}, {"id": "differ", "source": differ}]
     analysis = demo.kernel("analyze_cells", {"cells": cells})["cells"]
     (how,) = [d for d in analysis["agree"]["decisions"] if d["name"] == "how"]
-    assert (how["value"], how["provenance"]) == ("'inner'", "library_default")
-    assert how["calls"] == [{"line": 1, "col": 14, "target": "patients"}, {"line": 1, "col": 70, "target": "olink"}]
+    assert (how["value"], how["provenance"]) == ("'left'", "literal")
+    assert how["calls"] == [{"line": 1, "col": 14, "target": "patients"}, {"line": 1, "col": 65, "target": "olink"}]
     tree = ast.parse(agree)
-    assert sorted(codegen.call_site(call) for call in codegen.calls_to(tree, "merge")) == [(1, 14), (1, 70)]
-    hows = {d["provenance"]: d for d in analysis["differ"]["decisions"] if d["name"] == "how"}
-    assert hows["library_default"]["calls"] == [{"line": 1, "col": 14, "target": "patients"}]
-    assert (hows["literal"]["value"], hows["literal"]["calls"]) == ("'left'", [{"line": 1, "col": 47, "target": "olink"}])
+    assert sorted(codegen.call_site(call) for call in codegen.calls_to(tree, "merge")) == [(1, 14), (1, 65)]
+    hows = {d["value"]: d["calls"] for d in analysis["differ"]["decisions"] if d["name"] == "how"}
+    assert hows == {
+        "'outer'": [{"line": 1, "col": 14, "target": "patients"}],
+        "'left'": [{"line": 1, "col": 43, "target": "olink"}],
+    }
 
 
 def test_each_file_a_cell_reads_is_a_decision_named_by_the_file(demo):
@@ -216,8 +207,6 @@ def test_each_file_a_cell_reads_is_a_decision_named_by_the_file(demo):
     source = '_a = pd.read_csv("homes.csv")\n_b = pd.read_csv("data/weather.csv")\n_c = pd.read_parquet("readings.parquet")'
     decisions = demo.kernel("analyze_cells", {"cells": [{"id": "load", "source": source}]})["cells"]["load"]["decisions"]
     assert [(d["param"], d["value"], d["calls"][0]["target"]) for d in decisions] == [
-        # A library default of both read_csv calls, from the list (design iteration 1.86).
-        ("header", "'infer'", "homes"),
         ("filepath_or_buffer", "'homes.csv'", "homes"),
         ("filepath_or_buffer", "'data/weather.csv'", "weather"),
         ("path", "'readings.parquet'", "readings"),
@@ -226,7 +215,7 @@ def test_each_file_a_cell_reads_is_a_decision_named_by_the_file(demo):
 
 def test_the_lines_of_a_call_are_those_of_the_cell_as_written(demo):
     # IPython's transform drops leading blank lines, which moved each call up.
-    source = "\n\n_merged = weekly.merge(patients, on='patient_id')"
+    source = "\n\n_merged = weekly.merge(patients, how='left')"
     decisions = demo.kernel("analyze_cells", {"cells": [{"id": "blank", "source": source}]})["cells"]["blank"]["decisions"]
     how = next(d for d in decisions if d["name"] == "how")
     assert how["calls"] == [{"line": 3, "col": 17, "target": "patients"}]
@@ -422,10 +411,3 @@ def test_small_numbers_keep_six_significant_figures(demo):
     assert (columns["p"]["min"], columns["p"]["max"], columns["big"]["max"]) == (1e-07, 0.00123457, 1234570)
     slope = next(term for term in listing["tiny_fit"]["terms"] if term["term"] == "x")
     assert slope["coef"] == pytest.approx(4.03e-05, rel=1e-3) and slope["coef"] == float(f"{slope['coef']:.6g}")
-
-
-def test_the_interval_of_a_ribbon_is_named_for_what_the_helper_computes(demo):
-    source = 'whybook.ribbon(weekly, "week", "pain_score", by="treatment_arm")'
-    analysis = demo.kernel("analyze_cells", {"cells": [{"id": "r", "source": source}]})["cells"]["r"]
-    [ci] = [decision for decision in analysis["decisions"] if decision["name"] == "ci"]
-    assert (ci["value"], ci["note"]) == ("'normal'", "t interval of the mean, with n - 1 degrees of freedom: assumes normal values at each x")

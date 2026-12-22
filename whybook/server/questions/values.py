@@ -40,6 +40,8 @@ WHAT_IF_CHOICES = {
     ("read_csv", "header"): ["None", "0"],
     ("read_table", "header"): ["None", "0"],
     ("read_excel", "header"): ["None"],
+    # Nearly no regularisation: the C of scikit-learn is its inverse.
+    ("LogisticRegression", "C"): ["1e6"],
     # The separator that the file uses, which pandas guesses from its first
     # rows when sep is None (design iteration 1.92).
     ("read_csv", "sep"): ["None"],
@@ -49,14 +51,10 @@ WHAT_IF_CHOICES = {
 # The other value of a library default, by parameter, when the function has
 # no choices of its own above.
 LIBRARY_ALTERNATIVES = {
-    "reml": "False",
     "how": '"left"',
     "method": '"spearman"',
-    "equal_var": "False",
     "ddof": "1",
     "ci": '"bootstrap"',
-    "re_formula": None,
-    "C": "1e6",
 }
 
 # What each common value means, by parameter and value without quotes.
@@ -363,8 +361,8 @@ def _flag(param: str, value: str) -> Suggestion | None:
 def _choices(function: str, param: str, value: str, provenance: str, by_model: bool = False) -> Suggestion | None:
     """A library's own other values: by function and parameter, else by parameter for a value that is not a number.
 
-    The values by parameter alone are written for the functions of the
-    kernel's own list, so a default that a model found gets none of them:
+    The values by parameter alone are written for the functions of a list,
+    so a default that a model found gets none of them:
     "spearman" is no other optimizer of a logit fit.
     """
     chosen = WHAT_IF_CHOICES.get((function, param))
@@ -372,7 +370,7 @@ def _choices(function: str, param: str, value: str, provenance: str, by_model: b
         if by_model:
             return None
         other = LIBRARY_ALTERNATIVES.get(param)
-        # A flag has its rule, and so has a number, unless a library chose it: C=1.0 of a logistic regression.
+        # A flag has its rule, and so has a number, unless a library chose it: ddof=0 of a variance.
         if other is None or value in ("True", "False") or (provenance != "library_default" and _number(value) is not None):
             return None
         chosen = [other]

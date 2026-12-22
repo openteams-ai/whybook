@@ -211,6 +211,28 @@ describe('analysisFor', () => {
     const kept = storedAnalysis({ ...analysis, rows }, 'both = a.merge(b)');
     expect(analysisFor(kept, 'both = a.merge(b)')?.rows).toEqual(rows);
   });
+
+  it('leaves out a default of a model that names no library', () => {
+    const source = 'both = a.merge(b)';
+    const how = {
+      name: 'how',
+      value: "'inner'",
+      provenance: 'library_default',
+      param: 'how',
+      function: 'DataFrame.merge'
+    } as const;
+    const kept = storedAnalysis(
+      {
+        ...analysis,
+        decisions: [
+          { ...how, found: { by: null, library: 'pandas', version: null } },
+          { ...how, found: { by: null } as any }
+        ]
+      },
+      source
+    );
+    expect(analysisFor(kept, source)?.decisions).toHaveLength(1);
+  });
 });
 
 describe('namesIn', () => {

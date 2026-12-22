@@ -12,6 +12,7 @@
 import type { IJupyterLabPageFixture } from '@jupyterlab/galata';
 import type { Locator } from '@playwright/test';
 
+import { HOW, keptDefaults } from './defaults';
 import { expect, test } from './fixtures';
 
 /** Write a notebook with these code cells. */
@@ -180,11 +181,12 @@ test('opens the questions of a chip under the chip, left-aligned and inside the 
   page,
   tmpPath
 }) => {
+  await keptDefaults(page, { 'DataFrame.merge': [HOW] });
   const file = `${tmpPath}/under.ipynb`;
   await newNotebook(page, file, CELLS);
   await openAndRun(page, file);
   const chip = chipsOf(page, 'cell-1').first();
-  await expect(chip).toHaveText('inner join', { timeout: 60000 });
+  await expect(chip).toHaveText('inner join −1', { timeout: 60000 });
   const chipBox = (await chip.boundingBox())!;
   // The popover is drawn while its questions load and again as they come:
   // it moved from above the chip to beside its cell before.
@@ -216,11 +218,12 @@ test('shows a tooltip of the view on a chip: the value as code and the call, aft
   page,
   tmpPath
 }) => {
+  await keptDefaults(page, { 'DataFrame.merge': [HOW] });
   const file = `${tmpPath}/tooltip.ipynb`;
   await newNotebook(page, file, CELLS);
   await openAndRun(page, file);
   const chip = chipsOf(page, 'cell-1').first();
-  await expect(chip).toHaveText('inner join', { timeout: 60000 });
+  await expect(chip).toHaveText('inner join −1', { timeout: 60000 });
   // The browser's own tooltip is gone.
   expect(await chip.getAttribute('title')).toBeNull();
   const tooltip = page.locator('.jp-Epi-tooltip');
@@ -229,7 +232,9 @@ test('shows a tooltip of the view on a chip: the value as code and the call, aft
   await expect(tooltip).toBeVisible();
   await expect(tooltip.locator('div')).toHaveText([
     "how = 'inner'",
-    'parameter how of DataFrame.merge, line 1'
+    'parameter how of DataFrame.merge, line 1',
+    '4 → 3 rows (−25%)',
+    '1 of the 4 rows of df is gone.'
   ]);
   // The value is code, and the chip points to its tooltip.
   await expect(tooltip.locator('div').first().locator('code')).toHaveCount(1);
@@ -296,12 +301,11 @@ test('shows no AI tag on a library default that a model flagged, and says in the
   await openAndRun(page, file);
   await lookup;
   const chips = chipsOf(page, 'cell-1');
-  // The inner join is a default of the view's own list; dropna and sort are the model's.
-  await expect(chips).toHaveText(['inner join', 'dropna True', 'sort True'], {
+  await expect(chips).toHaveText(['dropna True', 'sort True', 'merge −1'], {
     timeout: 60000
   });
   await expect(chips.locator('.jp-Epi-aitag')).toHaveCount(0);
-  const dropna = chips.nth(1);
+  const dropna = chips.first();
   await expect(dropna).toHaveClass(/jp-mod-open/);
   expect(await dropna.getAttribute('title')).toBeNull();
   // Its tooltip is short: the value and the call.
@@ -322,18 +326,9 @@ test('shows no AI tag on a library default that a model flagged, and says in the
     /^Flagged as important by the remote AI model, fake\/model on /
   );
   await expect(popover.locator('.jp-Epi-decision-reason')).toHaveText(DROPNA);
-  await page.keyboard.press('Escape');
-  await expect(popover).toHaveCount(0);
-  // A default of the view's own list: the library from the kernel, no AI part, and the list's reason.
-  await chips.first().click();
-  await expect(line).toHaveText(/^how = 'inner' · default in pandas \d[\w.]*$/);
-  await expect(line.locator('.jp-Epi-aitag')).toHaveCount(0);
-  await expect(popover.locator('.jp-Epi-decision-reason')).toHaveText(
-    'Rows without a match in both frames are dropped.'
-  );
 });
 
-test('gives the header of read_csv a chip from the rules, whose questions need no model and say so in a short line', async ({
+test('gives the header of a read that took a row of data for the names a chip from the rules, whose questions need no model and say so in a short line', async ({
   page,
   tmpPath
 }) => {
@@ -344,7 +339,7 @@ test('gives the header of read_csv a chip from the rules, whose questions need n
     }
   });
   await page.contents.uploadContent(
-    'a,b\n1,2\n3,4\n',
+    '5,2\n1,7\n3,4\n',
     'text',
     `${tmpPath}/homes.csv`
   );
@@ -384,6 +379,7 @@ test('shows no chip for a keyword argument that only keeps the books', async ({
   page,
   tmpPath
 }) => {
+  await keptDefaults(page, { 'DataFrame.merge': [HOW] });
   const file = `${tmpPath}/books.ipynb`;
   await newNotebook(page, file, [
     'import pandas as pd\ndf = pd.DataFrame({"a": [3, 1, 2]})',
