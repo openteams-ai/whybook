@@ -899,7 +899,9 @@
       }
       call <- list(line = line, col = col, target = target)
       at <- line * 1e6 + col
-      shown_name <- if (!is.na(from)) paste0(from, "::", name) else if (!is.na(package)) paste0(package, "::", name) else if (!is.null(entry)) paste0(entry$package, "::", name) else name
+      # A method has the name of its own package: pairs of an emmGrid is emmeans::pairs.
+      owner <- if (is.function(method) && !is.primitive(method) && isNamespace(environment(method))) package_of(method) else from
+      shown_name <- if (!is.na(owner)) paste0(owner, "::", name) else if (!is.na(package)) paste0(package, "::", name) else if (!is.null(entry)) paste0(entry$package, "::", name) else name
 
       if (!is.null(entry) && !unpacks) {
         # Whether a factor, a text or a flag is among the variables of the

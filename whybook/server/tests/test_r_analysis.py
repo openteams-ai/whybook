@@ -500,6 +500,14 @@ def test_the_signatures_of_the_functions_a_cell_calls(r):
     assert len(r.one(source, signatures=True, max_signatures=1)["signatures"]) == 1
 
 
+def test_a_method_has_the_name_of_its_own_package(r):
+    # The generic summary is base's, and the summary of a linear model is stats'.
+    r.run(SETUP + "\nfit <- lm(pain ~ arm, data = visits)")
+    analysis = r.one("summary(fit, correlation = TRUE)", signatures=True)
+    assert [entry["name"] for entry in analysis["signatures"]] == ["stats::summary"]
+    assert [decision["function"] for decision in analysis["decisions"]] == ["stats::summary"]
+
+
 @pytest.mark.demo
 @pytest.mark.skipif(not REAL_SAS.is_dir(), reason="the real SAS notebook is in research/sas_kernel of the repository around whybook")
 def test_the_r_version_of_the_real_sas_notebook_gets_its_chips(r):
