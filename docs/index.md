@@ -18,7 +18,7 @@ The panels of Whybook, numbered as in the picture:
 | # | Panel | Place | Content |
 |--|--|--|--|
 | 1 | Variables, Contents and Questions | Left sidebar | The variables of the kernel, the columns of the selected variable, and how to ask by dragging or by clicking |
-| 2 | Databases | Left sidebar | The tables of SQLite files, and of the database servers that an administrator adds |
+| 2 | Databases | Left sidebar | The tables of SQLite files, and of the databases that the server's configuration names |
 | 3 | Exploration and Cell details | Right sidebar | Exploration lists the questions asked so far and "Worth asking next"; Cell details shows the question of the selected cell, who wrote its code, its data, and its chips under Decisions |
 | 4 | AI models | AI in the toolbar, or the status bar item that starts with "AI:" | The connected model, the model of each task, and what leaves the machine |
 
