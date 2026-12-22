@@ -284,8 +284,9 @@ def genai_priced(connection: Any) -> bool:
 async def list_price(connection: Any, fetch: Any = None) -> dict[str, float] | None:
     """OpenRouter's list price, per token, of a model that genai-prices does not know, such as Gemini 3.8 Flash on 1 October 2026.
 
-    Its answers then cost the tokens at that price, and its calls stop at
-    a number of tokens that the cap can pay for (``token_cap``). None for
+    Its answers then cost the tokens at that price. A call stops at the
+    number of tokens that its cap can pay for (``token_cap``), and an agent's
+    run at the cost of its tokens (``run_limits``). None for
     another provider, a model that genai-prices knows, or a list that cannot
     be read: the answers then have no cost, as before.
     """
@@ -308,6 +309,34 @@ def token_cap(price: dict[str, float] | None, budget: float) -> int | None:
     """The tokens of a run that its cap can pay for at a list price, each at the dearer of the two prices; None without a price."""
     dearest = max(price["prompt"], price["completion"]) if price else 0.0
     return max(1, int(budget / dearest)) if dearest > 0 else None
+
+
+def run_limits(connection: Any, config: Whybook, cap: float, price: dict[str, float] | None) -> Any:
+    """The limits of an agent's run: its turns, and its cap in US dollars.
+
+    Pydantic AI counts the cost of a model that genai-prices knows. For
+    another one, each response adds its tokens at the list price. Each turn of
+    a run sends the whole conversation again, most of it from the provider's
+    cache at a tenth of the price or less, so ``token_cap``, which takes each
+    token at the dearest price, would stop a run of Claude Sonnet 5.6 at
+    $0.17 of a cap of $0.60.
+    """
+    from pydantic_ai import UsageLimits
+    from pydantic_ai.exceptions import UsageLimitExceeded
+
+    if price is None:
+        return UsageLimits(request_limit=config.agent_max_turns, cost_limit=cost_limit(connection, cap))
+
+    class ListPriceLimits(UsageLimits):
+        def has_token_limits(self) -> bool:
+            return True
+
+        def check_tokens(self, usage: Any) -> None:
+            cost = cost_by_list(usage, price)
+            if cost > cap:
+                raise UsageLimitExceeded(f"Exceeded the cost_limit of {cap} ({cost=})")
+
+    return ListPriceLimits(request_limit=config.agent_max_turns)
 
 
 def model_name(result: Any, connection: Any) -> str:
@@ -539,7 +568,7 @@ def agent_driver(connection: Any, key: str | None, tools: dict[str, dict[str, An
         if missing:
             raise RuntimeError(missing)
         ignore = await retention_ignore(connection, config)
-        from pydantic_ai import Agent, ModelRetry, StructuredDict, Tool, ToolOutput, UsageLimits
+        from pydantic_ai import Agent, ModelRetry, StructuredDict, Tool, ToolOutput
         from pydantic_ai.exceptions import UserError
         from pydantic_ai.messages import PartEndEvent, TextPart
         from pydantic_ai.run import AgentRunResultEvent
@@ -587,7 +616,7 @@ def agent_driver(connection: Any, key: str | None, tools: dict[str, dict[str, An
         cap, by = request.cap(config)
         # Pydantic AI adds each response's price to this object as the run goes, so that a run
         # that stops or fails still says what it cost. A model that genai-prices lacks costs
-        # its tokens at OpenRouter's list price, and its run stops at the tokens the cap pays for.
+        # its tokens at OpenRouter's list price.
         usage = RunUsage()
         price = await list_price(connection)
 
@@ -606,9 +635,7 @@ def agent_driver(connection: Any, key: str | None, tools: dict[str, dict[str, An
                 request.prompt(),
                 model_settings=settings,
                 usage=usage,
-                usage_limits=UsageLimits(
-                    request_limit=config.agent_max_turns, cost_limit=cost_limit(connection, cap), total_tokens_limit=token_cap(price, cap)
-                ),
+                usage_limits=run_limits(connection, config, cap, price),
             ) as events:
                 async for event in events:
                     if isinstance(event, PartEndEvent) and isinstance(event.part, TextPart) and event.part.content.strip():
@@ -638,8 +665,7 @@ def agent_driver(connection: Any, key: str | None, tools: dict[str, dict[str, An
                 raise RuntimeError(f"the agent reached its limit of {config.agent_max_turns} turns before it finished (c.Whybook.agent_max_turns).") from error
             if "output retries" in text.lower() and getattr(run, "failed", None):
                 raise RuntimeError(f"the agent could not finish: {run.failed_list()} failed, and it neither fixed nor removed what failed.") from error
-            # The cap as a cost, or as the tokens that it pays for at a list price.
-            if "cost_limit" in text or "total_tokens_limit" in text:
+            if "cost_limit" in text:
                 raise CapReached(cap, by, run.spent(), f"{connection.provider}:{connection.model}") from error
             failed = KeyRefusedError if key_refused(text) else RuntimeError
             raise failed(reason(text, connection.label(config), connection.url, config, signs_in(connection))) from error

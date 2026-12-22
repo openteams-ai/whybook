@@ -1,8 +1,8 @@
 """A model whose price genai-prices lacks, such as a model new on OpenRouter.
 
 Its answers cost their tokens at OpenRouter's list price, which the list of
-models carries, and its calls stop at the tokens that the cap pays for: before,
-they had no cost (``cost_usd: null``) and so no cap. Each release of
+models carries. Its calls stop at the tokens that the cap pays for, and an
+agent's run at the cost of its tokens. Each release of
 genai-prices adds models (0.1.10 added Gemini 3.8 Flash), so the tests use
 example/new-model, which no release lists. The list is faked, and a
 FunctionModel stands in for the model: no request leaves the process.
@@ -21,8 +21,10 @@ from .test_agent import drive, request
 
 pytest.importorskip("pydantic_ai")
 
+from pydantic_ai.exceptions import UsageLimitExceeded  # noqa: E402
 from pydantic_ai.messages import ModelResponse, ToolCallPart  # noqa: E402
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel  # noqa: E402
+from pydantic_ai.usage import RunUsage  # noqa: E402
 
 UNPRICED = Connection(provider="openrouter", model="example/new-model")
 SONNET = Connection(provider="openrouter", model="anthropic/claude-sonnet-5")
@@ -116,6 +118,15 @@ async def test_a_call_of_such_a_model_stops_at_the_tokens_its_cap_pays_for(monke
     assert events[-1]["type"] == "error"
     assert events[-1]["message"].startswith("the call reached its cost cap")
     assert events[-1]["cost_usd"] > 0
+
+
+def test_the_cap_of_an_agent_s_run_counts_cached_tokens_at_their_price():
+    price = {"prompt": 0.000002, "completion": 0.00001, "input_cache_read": 0.0000001}
+    limits = model_client.run_limits(UNPRICED, Whybook(), 0.6, price)
+    # 200,000 tokens, most of them read from the cache: $0.069, where the dearest price of each would give $2.
+    limits.check_tokens(RunUsage(input_tokens=195_000, cache_read_tokens=190_000, output_tokens=4_000))
+    with pytest.raises(UsageLimitExceeded, match="cost_limit"):
+        limits.check_tokens(RunUsage(input_tokens=300_000, output_tokens=1_000))
 
 
 async def test_an_agent_s_run_on_such_a_model_stops_at_its_cap(monkeypatch):
