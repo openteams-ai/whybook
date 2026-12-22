@@ -330,6 +330,18 @@ OTHERS = [
         function("stats::glm", {"family": "gaussian", "method": '"glm.fit"', "model": "TRUE", "x": "FALSE", "control": "list(...)"}, language="R"),
         ["family"],
     ),
+    # A normalize that is on scales the values: GSVA divides the scores of each call by their range.
+    (
+        function("GSVA::ssgseaParam", {"minSize": "1", "alpha": "0.25", "normalize": "TRUE"}, language="R"),
+        ["minSize", "alpha", "normalize"],
+    ),
+    # One that is off leaves counts as counts, and in a score it only says count or share.
+    (function("pandas.crosstab", {"margins": "False", "dropna": "True", "normalize": "False"}), ["dropna"]),
+    (function("sklearn.metrics._classification.confusion_matrix", {"sample_weight": "None", "normalize": "None"}), ["sample_weight"]),
+    (function("sklearn.metrics._classification.accuracy_score", {"normalize": "True", "sample_weight": "None"}), ["sample_weight"]),
+    (function("sklearn.metrics._classification.zero_one_loss", {"normalize": "True", "sample_weight": "None"}), ["sample_weight"]),
+    (function("sklearn.metrics._classification.log_loss", {"normalize": "True", "sample_weight": "None"}), ["sample_weight"]),
+    (function("matplotlib.axes._axes.Axes.pie", {"labels": "None", "normalize": "True"}), []),
 ]
 
 

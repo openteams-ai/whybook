@@ -346,11 +346,14 @@ _OPERAND = frozenset({
 # estimate.
 _EMPTY_NOISE = frozenset({"level", "size", "aggfunc"})
 _EMPTY = frozenset({"None", "NULL"})
+# A normalize that is off leaves counts as counts, as in value_counts, where
+# one that is on scales the values, as GSVA scales the scores of each call.
+_OFF = _EMPTY | {"False", "FALSE", "F"}
 # What the call computes, rather than how it estimates it: the axis that
-# drop drops along, counts or shares, bins, a quantile, the tail of a
-# distribution, how many gaps a fill fills, the shape of the result.
+# drop drops along, bins, a quantile, the tail of a distribution, how many
+# gaps a fill fills, the shape of the result.
 _MEANING = frozenset({
-    "axis", "orient", "as_index", "group_keys", "normalize", "bins", "q", "limit", "margins", "indicator",
+    "axis", "orient", "as_index", "group_keys", "bins", "q", "limit", "margins", "indicator",
     "transform", "prepend", "has_constant", "complete", "lower.tail", "log.p", "regex", "flags", "simplify",
     "USE.NAMES", "arr.ind", "byrow", "return_type", "result_type", "raw", "returned", "retstep", "ndmin",
     "endpoint", "keepdims", "retbins", "most",
@@ -371,8 +374,9 @@ _BOOKS = frozenset({
 # a sort is its algorithm, where the kind of an interpolation is a method;
 # fromLast orders the values of R's unique, where it decides which rows
 # duplicated marks; n=-1 of str.replace replaces every match, where n of
-# head is the rows that a frame keeps; k of numpy's eye is a diagonal, where
-# k of a selection of features is how many it keeps.
+# head is the rows that a frame keeps; normalize of a score of scikit-learn
+# turns a sum into a mean, and that of a pie fills the circle; k of numpy's
+# eye is a diagonal, where k of a selection of features is how many it keeps.
 _NOISE_OF = {
     "reset_index": frozenset({"drop"}),
     "set_index": frozenset({"drop"}),
@@ -385,6 +389,10 @@ _NOISE_OF = {
     "unique": frozenset({"fromLast"}),
     "unique.default": frozenset({"fromLast"}),
     "replace": frozenset({"n"}),
+    "accuracy_score": frozenset({"normalize"}),
+    "zero_one_loss": frozenset({"normalize"}),
+    "log_loss": frozenset({"normalize"}),
+    "pie": frozenset({"normalize"}),
     "eye": frozenset({"k"}),
     "diag": frozenset({"k"}),
     "tri": frozenset({"k"}),
@@ -474,6 +482,8 @@ def worth_a_chip(function: Function, param: Param) -> bool:
     if default in _DEPRECATED:
         return False
     if name in _EMPTY_NOISE and default in _EMPTY:
+        return False
+    if name == "normalize" and default in _OFF:
         return False
     if name in _NOISE_OF.get(short, ()):
         return False
