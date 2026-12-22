@@ -793,15 +793,15 @@ def failed_event(line: bytes) -> str | None:
 
 
 def watched(transport: Any) -> Any:
-    """An httpx transport whose streams raise PlanRefused at a failed response, with its code.
+    """An httpx2 transport whose streams raise PlanRefused at a failed response, with its code.
 
     Pydantic AI 2.51 reads ``response.failed`` as an empty answer and drops
     the code, such as the usage limit, which OpenAI can send after the
     stream starts.
     """
-    import httpx
+    import httpx2
 
-    class Watched(httpx.AsyncByteStream):
+    class Watched(httpx2.AsyncByteStream):
         def __init__(self, inner: Any) -> None:
             self.inner = inner
 
@@ -822,14 +822,14 @@ def watched(transport: Any) -> Any:
         async def aclose(self) -> None:
             await self.inner.aclose()
 
-    class Transport(httpx.AsyncBaseTransport):
+    class Transport(httpx2.AsyncBaseTransport):
         async def handle_async_request(self, request: Any) -> Any:
             # The stream is read as it comes off the wire, so it comes uncompressed.
             request.headers["Accept-Encoding"] = "identity"
             response = await transport.handle_async_request(request)
             if not response.headers.get("content-type", "").startswith("text/event-stream"):
                 return response
-            return httpx.Response(
+            return httpx2.Response(
                 status_code=response.status_code,
                 headers=response.headers,
                 stream=Watched(response.stream),
@@ -848,11 +848,11 @@ _clients: weakref.WeakKeyDictionary[Any, Any] = weakref.WeakKeyDictionary()
 
 def http_client() -> Any:
     """The HTTP client of the calls to the plan's route, one for each event loop, which watches their streams."""
-    import httpx
+    import httpx2
 
     loop = asyncio.get_running_loop()
     client = _clients.get(loop)
     if client is None or client.is_closed:
-        client = httpx.AsyncClient(transport=watched(httpx.AsyncHTTPTransport()), timeout=httpx.Timeout(600, connect=10))
+        client = httpx2.AsyncClient(transport=watched(httpx2.AsyncHTTPTransport()), timeout=httpx2.Timeout(600, connect=10))
         _clients[loop] = client
     return client

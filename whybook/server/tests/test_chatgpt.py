@@ -11,7 +11,7 @@ import json
 import time
 from urllib.parse import parse_qs, urlencode, urlparse
 
-import httpx
+import httpx2
 import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -250,12 +250,12 @@ async def test_the_listener_on_127_0_0_1_takes_the_callback_once(fake_http):
     flow = chatgpt.FLOWS[started["state"]]
     assert urlparse(started["redirect_uri"]).hostname == "127.0.0.1"
     fake_http.answers = {chatgpt.TOKEN: [Response(200, tokens(flow))], chatgpt.JWKS: [Response(200, jwks())]}
-    async with httpx.AsyncClient() as client:
+    async with httpx2.AsyncClient() as client:
         page = await client.get(started["redirect_uri"], params={"code": "c1", "state": started["state"], "client_id": "oaiapp_1"})
         assert page.status_code == 200 and "Signed in with ChatGPT as ana@example.org" in page.text
         assert page.headers["Referrer-Policy"] == "no-referrer"
         # The listener stopped with the sign-in.
-        with pytest.raises(httpx.ConnectError):
+        with pytest.raises(httpx2.ConnectError):
             await client.get(started["redirect_uri"], params={"code": "c1", "state": started["state"]})
     assert KeyStore().get("chatgpt") == "at-1"
 
@@ -445,7 +445,7 @@ def plan_route(monkeypatch):
         route.sent.append(request)
         return route.answer
 
-    client = httpx.AsyncClient(transport=chatgpt.watched(httpx.MockTransport(handler)))
+    client = httpx2.AsyncClient(transport=chatgpt.watched(httpx2.MockTransport(handler)))
     monkeypatch.setattr(chatgpt, "http_client", lambda: client)
     return route
 
@@ -461,7 +461,7 @@ async def ask(key="at-1"):
 
 async def test_a_call_on_the_plan_streams_without_storage_and_costs_nothing(plan_route):
     await sign_in()
-    plan_route.answer = httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse(ANSWERED))
+    plan_route.answer = httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=sse(ANSWERED))
     result = (await ask())[-1]
     assert result["type"] == "result" and result["output"] == {"x": 1} and result["cost_usd"] is None
     [request] = plan_route.sent
@@ -473,7 +473,7 @@ async def test_a_call_on_the_plan_streams_without_storage_and_costs_nothing(plan
 
 
 async def test_a_usage_limit_inside_the_stream_says_where_to_manage_usage(plan_route):
-    plan_route.answer = httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse(LIMITED))
+    plan_route.answer = httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=sse(LIMITED))
     error = (await ask())[-1]
     assert error["type"] == "error" and chatgpt.USAGE in error["message"]
     assert len(plan_route.sent) == 1
@@ -481,7 +481,7 @@ async def test_a_usage_limit_inside_the_stream_says_where_to_manage_usage(plan_r
 
 async def test_a_usage_limit_before_the_stream_is_not_asked_again(plan_route):
     refusal = {"error": {"code": "subscription_sharing_usage_limit_exceeded", "message": "You reached the limit.", "type": "usage_limit"}}
-    plan_route.answer = httpx.Response(429, json=refusal)
+    plan_route.answer = httpx2.Response(429, json=refusal)
     error = (await ask())[-1]
     assert error["type"] == "error" and chatgpt.USAGE in error["message"]
     assert len(plan_route.sent) == 1
