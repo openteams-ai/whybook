@@ -206,3 +206,85 @@ button.jp-Epi-checkup-line:hover {
     animation-timing-function: step-end;
   }
 }
+
+/* The findings of an agent's review: one box each, with the number under both choices. */
+.jp-Epi-review,
+.jp-Epi-review-findings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jp-Epi-review {
+  margin-top: 4px;
+}
+
+.jp-Epi-review details > .jp-Epi-review-findings {
+  margin-top: 6px;
+}
+
+.jp-Epi-review summary {
+  cursor: pointer;
+}
+
+.jp-Epi-review-answer {
+  font-size: var(--jp-ui-font-size1);
+  line-height: 1.4;
+}
+
+.jp-Epi-review-finding {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-left: 8px;
+  border-left: 3px solid var(--jp-border-color1);
+}
+
+.jp-Epi-review-finding.jp-mod-changes {
+  border-left-color: var(--jp-warn-color1);
+}
+
+.jp-Epi-review-question {
+  font-size: var(--jp-ui-font-size1);
+  line-height: 1.4;
+}
+
+.jp-Epi-review-verdict {
+  font-size: var(--jp-ui-font-size0);
+  font-weight: 600;
+}
+
+.jp-Epi-review-sides {
+  border-collapse: collapse;
+  font-size: var(--jp-ui-font-size0);
+  line-height: 1.4;
+}
+
+.jp-Epi-review-sides th,
+.jp-Epi-review-sides td {
+  padding: 1px 8px 3px 0;
+  font-weight: normal;
+  text-align: left;
+  vertical-align: baseline;
+}
+
+.jp-Epi-review-sides th {
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-Epi-review-number {
+  font-family: var(--jp-code-font-family);
+  font-size: var(--jp-ui-font-size1);
+  font-variant-numeric: tabular-nums;
+}
+
+.jp-Epi-review-unchecked {
+  color: var(--jp-error-color1);
+}
+
+.jp-Epi-review-stop {
+  align-self: flex-start;
+}

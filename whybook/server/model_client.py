@@ -558,8 +558,8 @@ async def structured_call(
 RATE_LIMIT_WAIT = 2.0
 
 
-def agent_driver(connection: Any, key: str | None, tools: dict[str, dict[str, Any]]) -> Callable[[Any, Any, Whybook], Awaitable[dict[str, Any]]]:
-    """An agent driver (``agent.Driver``) on the connected model: the tools of ``agent.TOOLS``, and ``finish`` as the output."""
+def agent_driver(connection: Any, key: str | None) -> Callable[[Any, Any, Whybook], Awaitable[dict[str, Any]]]:
+    """An agent driver (``agent.Driver``) on the connected model: the tools of the request, and ``finish`` as the output."""
 
     async def drive(run: Any, request: Any, config: Whybook) -> dict[str, Any]:
         if not is_installed():
@@ -574,13 +574,15 @@ def agent_driver(connection: Any, key: str | None, tools: dict[str, dict[str, An
         from pydantic_ai.run import AgentRunResultEvent
         from pydantic_ai.usage import RunUsage
 
-        from .agent import FINISH_REFUSALS, CapReached
+        from .agent import FINISH_REFUSALS, MAX_BRANCHES, CapReached
+
+        tools = request.tools()
 
         def handler(name: str) -> Callable[..., Awaitable[dict[str, Any]]]:
             async def call(**arguments: Any) -> dict[str, Any]:
                 # Pydantic AI does not check a raw schema's arguments: the counts of explore are checked here.
-                if name == "explore" and not 2 <= len(arguments.get("branches") or []) <= 4:
-                    raise ModelRetry("explore takes 2 to 4 branches")
+                if name == "explore" and not 2 <= len(arguments.get("branches") or []) <= MAX_BRANCHES:
+                    raise ModelRetry(f"explore takes 2 to {MAX_BRANCHES} branches")
                 return await run.call(name, arguments)
 
             return call

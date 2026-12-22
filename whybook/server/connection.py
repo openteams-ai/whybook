@@ -543,7 +543,7 @@ def agent_driver(config: Whybook) -> Any:
         except signin.SignInError as error:
             raise RuntimeError(f"No AI model answered: {error}") from error
         try:
-            result = await model_client.agent_driver(connection, key, agent.TOOLS)(run, request, config)
+            result = await model_client.agent_driver(connection, key)(run, request, config)
         except model_client.KeyRefusedError:
             note_check(connection, key, took=False)
             raise

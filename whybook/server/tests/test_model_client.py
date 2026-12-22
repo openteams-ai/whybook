@@ -104,7 +104,7 @@ async def test_a_hosted_model_without_its_key_says_how_to_sign_in():
         "type": "error",
         "message": "No AI model answered: not signed in to OpenRouter. Sign in with OpenRouter in the AI models panel.",
     }
-    driver = model_client.agent_driver(Connection(provider="anthropic", model="claude-sonnet-5"), None, agent.TOOLS)
+    driver = model_client.agent_driver(Connection(provider="anthropic", model="claude-sonnet-5"), None)
     found = await drive(agent.run_events(request(), Whybook(), driver), [])
     assert found[-1]["type"] == "error" and found[-1]["message"].endswith("no Anthropic API key is saved. Paste an Anthropic API key in the AI models panel.")
 
@@ -177,7 +177,7 @@ async def test_an_agent_on_another_model_runs_each_tool_in_the_view_and_finishes
         [("finish", {"answer": "Arm B has less pain ([2]).", "cells": ["[2]"], "follow_up": ["causal: Does age explain it?"]})],
     )
     monkeypatch.setattr(model_client, "build_model", lambda chosen, key: model)
-    driver = model_client.agent_driver(OLLAMA, None, agent.TOOLS)
+    driver = model_client.agent_driver(OLLAMA, None)
     results = [
         {"status": "ok", "cell": "[2]", "outputs": [{"kind": "table", "rows": 2, "cols": 1, "text": "A 5.1\nB 3.2"}]},
         {"status": "ok", "branches": [{"status": "ok", "cell": "[2b]"}, {"status": "ok", "cell": "[2c]"}]},
@@ -213,7 +213,7 @@ async def test_an_agent_goes_again_without_thinking_where_the_model_takes_one_or
 
     monkeypatch.setattr(model_client, "build_model", lambda chosen, key: FunctionModel(reply, stream_function=stream, model_name="claude-opus-5-5"))
     monkeypatch.setattr(model_client, "model_settings", lambda chosen, config, effort, ignore=None: {"thinking": "medium"})
-    driver = model_client.agent_driver(Connection(provider="anthropic", model="claude-opus-5-5"), "sk-ant-x", agent.TOOLS)
+    driver = model_client.agent_driver(Connection(provider="anthropic", model="claude-opus-5-5"), "sk-ant-x")
     found = await drive(agent.run_events(request(), Whybook(), driver), [])
     assert found[-1]["type"] == "result" and found[-1]["answer"] == "Arm B has less pain."
     assert calls == [0, 1]
@@ -222,7 +222,7 @@ async def test_an_agent_goes_again_without_thinking_where_the_model_takes_one_or
 async def test_an_agent_that_passes_its_turns_stops_with_a_plain_reason(monkeypatch):
     call = ("run_cell", {"title": "again", "code": "1"})
     monkeypatch.setattr(model_client, "build_model", lambda chosen, key: agent_model(*[[call]] * 5))
-    driver = model_client.agent_driver(OLLAMA, None, agent.TOOLS)
+    driver = model_client.agent_driver(OLLAMA, None)
     results = [{"status": "ok", "cell": f"[{index}]"} for index in range(5)]
     found = await drive(agent.run_events(request(), Whybook(agent_max_turns=3), driver), results)
     assert found[-1]["type"] == "error"
@@ -258,7 +258,7 @@ async def test_an_agent_stops_at_what_is_left_under_the_notebooks_cap_where_the_
     results = [{"status": "ok", "cell": f"[{index}]"} for index in range(2, 6)]
 
     monkeypatch.setattr(model_client, "build_model", lambda chosen, key: agent_model([step], [step], [finish]))
-    driver = model_client.agent_driver(openrouter, "sk-or-v1-x", agent.TOOLS)
+    driver = model_client.agent_driver(openrouter, "sk-or-v1-x")
     found = await drive(agent.run_events(request(budget_usd=0.5), Whybook(), driver), list(results))
     # The second response takes the run to $0.60: the tool it asks for never runs.
     assert [event["name"] for event in found if event["type"] == "tool"] == ["run_cell"]
@@ -280,7 +280,7 @@ async def test_an_agent_stops_at_what_is_left_under_the_notebooks_cap_where_the_
 
     # Where no price is known, the cap cannot hold: a model on this machine runs to its end.
     monkeypatch.setattr(model_client, "build_model", lambda chosen, key: agent_model([step], [step], [finish]))
-    found = await drive(agent.run_events(request(budget_usd=0.1), Whybook(), model_client.agent_driver(OLLAMA, None, agent.TOOLS)), list(results))
+    found = await drive(agent.run_events(request(budget_usd=0.1), Whybook(), model_client.agent_driver(OLLAMA, None)), list(results))
     assert found[-1]["answer"] == "Arm B has less pain ([2])."
 
 
@@ -288,7 +288,7 @@ async def test_a_stopped_agent_says_what_it_cost_so_far(monkeypatch):
     priced_responses(monkeypatch)
     step = ("run_cell", {"title": "slow", "code": "1"})
     monkeypatch.setattr(model_client, "build_model", lambda chosen, key: agent_model([step], [step]))
-    driver = model_client.agent_driver(Connection(provider="anthropic", model="claude-sonnet-5"), "sk-ant-x", agent.TOOLS)
+    driver = model_client.agent_driver(Connection(provider="anthropic", model="claude-sonnet-5"), "sk-ant-x")
     found = []
     async for event in agent.run_events(request(), Whybook(), driver):
         found.append(event)

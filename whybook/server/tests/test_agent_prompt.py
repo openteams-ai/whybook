@@ -148,7 +148,7 @@ async def test_the_rules_reach_the_model_through_pydantic_ai(monkeypatch):
         raise AssertionError("the driver streams")
 
     monkeypatch.setattr(model_client, "build_model", lambda chosen, key: FunctionModel(reply, stream_function=stream, model_name="qwen3-coder"))
-    driver = model_client.agent_driver(OLLAMA, None, agent.TOOLS)
+    driver = model_client.agent_driver(OLLAMA, None)
     found = await drive(agent.run_events(request(), Whybook(), driver), [])
     assert found[-1]["type"] == "result"
     sent = words(" ".join(seen))

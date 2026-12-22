@@ -300,11 +300,13 @@ export function introText(options: {
   question: string;
   first: string;
   kernel: IKernelChoice;
+  /** Whether the notebook holds a review of the first one. */
+  review?: boolean;
 }): string {
-  const { title, question, first, kernel } = options;
+  const { title, question, first, kernel, review } = options;
   return inertMarkdown(
     [
-      `# ${title}, in ${kernel.label}`,
+      review ? `# Review of ${title}` : `# ${title}, in ${kernel.label}`,
       '',
       `Whybook's agent made this notebook for the question "${question}", asked in ${PathExt.basename(first)}. The cells after this one are the agent's, and ${kernel.displayName} runs them.`
     ].join('\n'),
@@ -1203,8 +1205,8 @@ function citedLabel(cited: unknown): string {
   return inner.trim() ? `[${inner.trim()}]` : '[ ]';
 }
 
-/** One side of an estimate, checked against the outputs of the cell it names. */
-function side(
+/** A number that an agent cites, checked against the outputs of the cell it names. */
+export function checkedValue(
   raw: { cell?: unknown; value?: unknown } | undefined,
   cells: IComparedCell[]
 ): IComparedValue {
@@ -1247,8 +1249,8 @@ export function buildComparison(options: {
     if (typeof item?.estimate !== 'string') {
       continue;
     }
-    const a = side(item.first, firstCells);
-    const b = side(item.second, secondCells);
+    const a = checkedValue(item.first, firstCells);
+    const b = checkedValue(item.second, secondCells);
     rows.push({
       estimate: item.estimate,
       first: a,
@@ -1316,7 +1318,7 @@ function sideText(
 }
 
 /** Text safe inside a cell of a markdown table. */
-function cellText(text: string): string {
+export function cellText(text: string): string {
   return text.replace(/\|/g, '\\|').replace(/\n/g, ' ');
 }
 

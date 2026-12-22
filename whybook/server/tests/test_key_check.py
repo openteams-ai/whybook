@@ -224,7 +224,7 @@ async def test_an_answer_with_the_key_clears_the_mark_and_a_refusal_says_the_key
     # An agent's run: a refusal marks the key, and a run that ends clears the mark.
     runs = []
 
-    def driver(chosen, key, tools):
+    def driver(chosen, key):
         async def drive(run, request, config):
             if runs.pop(0) == "refused":
                 raise model_client.KeyRefusedError("No AI model answered: Mistral AI refused the key.")

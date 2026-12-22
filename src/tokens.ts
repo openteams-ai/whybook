@@ -738,6 +738,47 @@ export interface IAgentRunRecord {
   capped?: { by: 'notebook' | 'server'; usd: number } | null;
   /** Why the run failed, cut to 500 characters. */
   error?: string | null;
+  /** What a review of the notebook found, which the Check-up shows (design iteration 1.179). */
+  review?: IReviewRecord;
+}
+
+/** What an agent's review of the notebook found. */
+export interface IReviewRecord {
+  /** The path of the notebook that holds the checks, from the server's root. */
+  notebook: string;
+  findings: IFindingRecord[];
+  answer: string | null;
+}
+
+/** A number that a finding cites, and the cell that prints it. */
+export interface IFindingNumber {
+  /** The cell's label when the review ran, such as [4], or "". */
+  cell: string;
+  cell_id: string | null;
+  /** The notebook of the cell: the analyst's, or the review's. */
+  in: 'analyst' | 'review';
+  /** The number as the agent cited it, or null without one. */
+  text: string | null;
+  /** Whether the output of the cell prints the number, or null without one. */
+  found: boolean | null;
+}
+
+/** One choice of the analysis that a review made another way. */
+export interface IFindingRecord {
+  question: string;
+  /** What the analysis does, and what the review did instead. */
+  choice: string;
+  other: string;
+  /** The analyst's cell that makes the choice. */
+  cell: string;
+  cell_id: string | null;
+  /** What the two numbers are, such as "p-value of arm B". */
+  estimate: string;
+  first: IFindingNumber;
+  second: IFindingNumber;
+  /** Whether a reader would conclude something else, would not, or the data cannot settle it. */
+  verdict: 'changes' | 'holds' | 'open';
+  why: string;
 }
 
 /** A step of an agent's run as the notebook keeps it: its tool, its words and its cells. */

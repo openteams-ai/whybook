@@ -2,7 +2,7 @@ import { PathExt } from '@jupyterlab/coreutils';
 import { Button } from '@jupyterlab/ui-components';
 import * as React from 'react';
 
-import type { IAgentRun, IAgentStep } from '../model/agent';
+import type { IAgentRun, IAgentStep, IRunNotebook } from '../model/agent';
 import { cellError, runStatus, stepNotes } from '../model/agent';
 import type { EpiModel } from '../model/epimodel';
 import type { IGuardHeld } from '../model/guard';
@@ -494,7 +494,7 @@ function ElsewhereLink(props: {
   model: EpiModel;
   cellId: string;
   notebook: string;
-  run?: IAgentRun;
+  run?: { notebooks?: Pick<IRunNotebook, 'path' | 'label'>[] };
 }): JSX.Element {
   const { model, cellId, notebook, run } = props;
   const other = model.runs.host?.modelOf(notebook) ?? null;
@@ -580,9 +580,11 @@ export function AgentElsewhere(props: {
  * each name in backticks, such as `psu`, in the code font, and each pair of
  * two asterisks in bold.
  */
-function LinkedText(props: {
+export function LinkedText(props: {
   model: EpiModel;
-  run: IAgentRun;
+  run: Pick<IAgentRun, 'answerRefs'> & {
+    notebooks?: Pick<IRunNotebook, 'path' | 'label'>[];
+  };
   text: string;
 }): JSX.Element {
   const { model, run, text } = props;
@@ -590,11 +592,14 @@ function LinkedText(props: {
   const cells = model.cells();
   // A label after the language of a notebook that the run made, "R [2]",
   // names a cell of that notebook.
-  const elsewhere = (index: number) => {
+  const madeBy = (index: number) => {
     const before = parts[index - 1] ?? '';
-    const notebook = (run.notebooks ?? []).find(item =>
+    return (run.notebooks ?? []).find(item =>
       before.endsWith(`${item.label} `)
     );
+  };
+  const elsewhere = (index: number) => {
+    const notebook = madeBy(index);
     const other = notebook ? model.runs.host?.modelOf(notebook.path) : null;
     const cell = other?.cells().find(item => item.label === parts[index]);
     return notebook && cell ? { notebook, cell } : null;
@@ -621,9 +626,10 @@ function LinkedText(props: {
           : part;
         // The cell that the answer named, by its id, whatever its label is
         // now; a label the answer did not record goes to the cell that has it.
+        // "R [2]" is no cell of this notebook, even when that notebook is closed.
         const named = run.answerRefs?.[part];
         const cell =
-          index % 2 === 1
+          index % 2 === 1 && !madeBy(index)
             ? named
               ? cells.find(item => item.id === named)
               : cells.find(item => item.label === part)

@@ -232,12 +232,12 @@ function firstNotebook(
   return { nb, model, written };
 }
 
-/** The R notebook that the fake host makes: an empty notebook whose cells R runs. */
-function secondNotebook(runs: AgentRuns, path: string) {
+/** The notebook that the fake host makes: an empty notebook whose cells R runs, unless the run asked for Python. */
+function secondNotebook(runs: AgentRuns, path: string, kernel = 'xr') {
   const { nb, model } = fakeModel([]);
   Object.assign(model.context, {
     path,
-    sessionContext: session('xr', 'R'),
+    sessionContext: session(kernel, kernel === 'xr' ? 'R' : 'python'),
     save: jest.fn(async () => undefined)
   });
   let count = 0;
@@ -280,11 +280,13 @@ function secondNotebook(runs: AgentRuns, path: string) {
 /**
  * The first notebook with a host that makes the R notebook, and the run's
  * stream fed by the test. The first notebook's kernel is `kernel`, of the
- * server's `kernelspecs`.
+ * server's `kernelspecs`. With `review`, the run is a review of the first
+ * notebook instead of the question about R.
  */
 async function asked(
   kernel = 'python3',
-  kernelspecs: Record<string, unknown> = SPECS
+  kernelspecs: Record<string, unknown> = SPECS,
+  review = false
 ) {
   const runs = new AgentRuns();
   const contents = server({
@@ -297,8 +299,8 @@ async function asked(
   let second: ReturnType<typeof secondNotebook> | null = null;
   let removed = false;
   const host = {
-    create: jest.fn(async (options: { path: string }) => {
-      second = secondNotebook(runs, options.path);
+    create: jest.fn(async (options: { path: string; kernel?: string }) => {
+      second = secondNotebook(runs, options.path, options.kernel);
       files[options.path] = '{}';
       return second.model;
     }),
@@ -348,7 +350,9 @@ async function asked(
     agentStop: jest.fn(async () => undefined)
   };
   const [question] = first.model.kernelQuestions();
-  const ending = first.model.askInKernel(question);
+  const ending = review
+    ? first.model.askReview()
+    : first.model.askInKernel(question);
   await until(() => stream.body !== null);
   stream.deliver({ type: 'started', run: 'r1', keep_local: false });
   await settle();
@@ -378,6 +382,120 @@ async function asked(
     written: first.written
   };
 }
+
+describe('a review of the notebook by an agent', () => {
+  const REVIEW = 'pain_diary_cohort.review.ipynb';
+  /** A review that ran one check, before its findings. */
+  const checked = async () => {
+    const review = await asked('python3', SPECS, true);
+    await review.tool('c1', 'new_notebook', {
+      kernel: 'python3',
+      name: REVIEW
+    });
+    await review.tool('c2', 'run_cell', {
+      notebook: REVIEW,
+      title: 'Week 12 without the patients of one week',
+      code: 'weekly'
+    });
+    return review;
+  };
+  const FINDING = {
+    question: 'Does the mean of week 12 depend on patients with one week?',
+    cell: '[4]',
+    choice: 'All patients',
+    other: 'Patients with two weeks or more',
+    estimate: 'mean pain, arm B, week 12',
+    first: { cell: '[4]', value: '0.7507' },
+    first_in: 'analyst',
+    second: { cell: '[1]', value: '0.7507' },
+    verdict: 'holds',
+    why: 'Both means are equal.'
+  };
+  const finish = async (
+    review: Awaited<ReturnType<typeof checked>>,
+    findings: unknown[]
+  ) => {
+    review.stream.deliver({
+      type: 'result',
+      answer: 'The mean of [4] holds in Review [1].',
+      cells: [],
+      follow_up: [],
+      model: 'openai/gpt-6-luna',
+      provider: 'openrouter',
+      cost_usd: 0.01,
+      elapsed: 90,
+      findings
+    });
+    review.stream.finish();
+    await review.ending;
+  };
+
+  it('asks with the kernel of the notebook and a name that no file of the folder has', async () => {
+    const { stream } = await asked('python3', SPECS, true);
+    expect(stream.body!.review).toEqual({
+      kernel: 'python3',
+      display_name: 'Python 3 (ipykernel)',
+      language: 'python',
+      notebook: REVIEW
+    });
+    expect(stream.body!.compare).toBeUndefined();
+  });
+
+  it('sends the text cells of the notebook with its code', async () => {
+    const { stream } = await asked('python3', SPECS, true);
+    expect(stream.body!.notebook.cells[0]).toEqual({
+      text: '# Pain diary cohort'
+    });
+    expect(stream.body!.notebook.cells[1].label).toBe('[4]');
+  });
+
+  it("adds no cell to the analyst's notebook", async () => {
+    const review = await checked();
+    const before = sources(review.first.nb);
+    await finish(review, [FINDING]);
+    expect(sources(review.first.nb)).toEqual(before);
+  });
+
+  it("keeps the findings with the run in the analyst's notebook, each number checked in its cell", async () => {
+    const review = await checked();
+    await finish(review, [FINDING]);
+    const last = review.first.model.lastReview();
+    expect(last.review.notebook).toBe(`pain_diary/${REVIEW}`);
+    expect(last.review.findings).toHaveLength(1);
+    expect(last.review.findings[0]).toMatchObject({
+      cell_id: 'weekly',
+      verdict: 'holds',
+      first: { cell: '[4]', cell_id: 'weekly', in: 'analyst', found: true },
+      second: {
+        cell: '[1]',
+        cell_id: review.second().nb.cells.get(2).id,
+        in: 'review',
+        found: true
+      }
+    });
+  });
+
+  it("writes the findings under the introduction of the review's notebook", async () => {
+    const review = await checked();
+    await finish(review, [FINDING]);
+    const cells = sources(review.second().nb);
+    expect(cells[0]).toContain('# Review of Pain diary cohort');
+    expect(cells[1]).toContain('**Findings.**');
+    expect(cells[1]).toContain('0.7507 (Review [1])');
+  });
+
+  it('names its cells "Review [1]", not by the language that both notebooks share', async () => {
+    const { run } = await checked();
+    expect(run.notebooks?.[0].label).toBe('Review');
+  });
+
+  it('is off while the data is kept on this machine', async () => {
+    const { first } = await asked('python3', SPECS, true);
+    expect(first.model.reviewOff()).toBeNull();
+    first.model.settings.keepDataLocal = true;
+    expect(first.model.reviewOff()).toContain('kept on this machine');
+  });
+});
 
 describe('a run that answers in a notebook of its own', () => {
   it('asks with the kernels, the folder, the notebook with its outputs and the kernel it names', async () => {

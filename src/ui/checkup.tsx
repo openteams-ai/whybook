@@ -20,6 +20,7 @@ import { CHECKUP_GROUPS, checkupOf, checkupQuestions } from '../model/checkup';
 import type { EpiModel } from '../model/epimodel';
 import { plainText } from '../model/inlinecode';
 import type { IOption } from '../tokens';
+import { ReviewByAgent } from './agentreview';
 import {
   AITag,
   CodeText,
@@ -139,7 +140,12 @@ function CheckupBody(props: { checkup: Checkup }): JSX.Element {
                   question={question}
                 />
               ))}
-            {group.id === 'review' && <ReviewerQuestion checkup={checkup} />}
+            {group.id === 'review' && (
+              <>
+                <ReviewerQuestion checkup={checkup} />
+                <ReviewByAgent model={model} />
+              </>
+            )}
           </section>
         );
       })}

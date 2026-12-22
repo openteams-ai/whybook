@@ -45,7 +45,7 @@ def sent(monkeypatch):
         seen.append(model_client.model_settings(chosen, config, effort).get("openrouter_provider"))
         yield {"type": "result", "output": {"questions": []}, "model": chosen.model, "cost_usd": 0.0, "elapsed": 0.1}
 
-    def agent_driver(chosen, key, tools):
+    def agent_driver(chosen, key):
         async def run(run, request, config):
             seen.append(model_client.model_settings(chosen, config, config.agent_effort).get("openrouter_provider"))
             return {"type": "result", "answer": "a", "cells": [], "follow_up": [], "model": chosen.model, "cost_usd": None}

@@ -138,7 +138,7 @@ async def test_an_agent_s_run_on_such_a_model_stops_at_its_cap(monkeypatch):
 
     model = FunctionModel(reply, stream_function=stream, model_name="example/new-model")
     monkeypatch.setattr(model_client, "build_model", lambda chosen, key: model)
-    driver = model_client.agent_driver(UNPRICED, "sk-or-v1-test", agent.TOOLS)
+    driver = model_client.agent_driver(UNPRICED, "sk-or-v1-test")
     found = await drive(agent.run_events(request(), Whybook(agent_budget_usd=0.000003), driver), [])
     final = found[-1]
     assert final["type"] == "result" and final["stopped"] is True

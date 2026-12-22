@@ -302,12 +302,12 @@ async def test_an_agent_run_goes_to_the_connected_model(jp_fetch, monkeypatch):
     connection.save(connection.Connection.from_json({"provider": "ollama", "model": "qwen3:8b"}))
     chosen = []
 
-    def driver_for(conn, key, tools):
-        chosen.append((conn.provider, conn.model, key, sorted(tools)))
+    def driver_for(conn, key):
+        chosen.append((conn.provider, conn.model, key))
         return agent.scripted([("finish", {"answer": "Arm B ([2])."})], model="ollama:qwen3:8b")
 
     monkeypatch.setattr(model_client, "agent_driver", driver_for)
     response = await jp_fetch("whybook", "agent", method="POST", body=json.dumps(body()))
     lines = [json.loads(line) for line in response.body.decode().splitlines()]
     assert lines[-1]["answer"] == "Arm B ([2])." and lines[-1]["model"] == "ollama:qwen3:8b"
-    assert chosen == [("ollama", "qwen3:8b", None, ["explore", "finish", "new_notebook", "remove_cell", "run_cell", "share_frames", "write_file"])]
+    assert chosen == [("ollama", "qwen3:8b", None)]

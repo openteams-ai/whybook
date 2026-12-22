@@ -81,7 +81,7 @@ async def test_the_markup_of_a_tool_call_leaves_the_answer_through_pydantic_ai(m
 
     model = agent_model([("finish", FINISH)])
     monkeypatch.setattr(model_client, "build_model", lambda chosen, key: model)
-    found = await drive(agent.run_events(request(), Whybook(), model_client.agent_driver(OLLAMA, None, agent.TOOLS)), [])
+    found = await drive(agent.run_events(request(), Whybook(), model_client.agent_driver(OLLAMA, None)), [])
     assert_clean(found[-1])
 
 

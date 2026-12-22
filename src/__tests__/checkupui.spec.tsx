@@ -232,7 +232,8 @@ describe('The Check-up section', () => {
       cards.map(card => card.querySelector('.jp-Epi-next-text')?.textContent)
     ).toEqual([
       'Would I get the same results in another language?',
-      'What would a reviewer ask?'
+      'What would a reviewer ask?',
+      'Which choices change the results?'
     ]);
     const other = cards[0].querySelector('button')!;
     expect(other.disabled).toBe(true);

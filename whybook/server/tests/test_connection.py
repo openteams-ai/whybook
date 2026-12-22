@@ -188,7 +188,7 @@ async def test_a_result_names_the_provider_that_answered(monkeypatch):
     async def claude_run(run, request, config):
         return {"type": "result", "answer": "a", "cells": [], "follow_up": [], "model": "claude-opus-5-5", "cost_usd": 0.05}
 
-    def pydantic_run(chosen, key, tools):
+    def pydantic_run(chosen, key):
         async def run(run, request, config):
             return {"type": "result", "answer": "a", "cells": [], "follow_up": [], "model": chosen.model, "cost_usd": None}
 

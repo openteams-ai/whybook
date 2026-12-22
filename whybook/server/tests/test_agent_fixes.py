@@ -240,14 +240,14 @@ async def test_finish_refuses_on_a_connected_model_too(monkeypatch):
         [("run_cell", FIT), finish("No difference by sex."), ("run_cell", {**FIXED, "fix": "[2]"}), finish("No difference by sex ([3]).", ["[3]"])],
     )
     results = [{"status": "error", "cell": "[2]", "error": TYPE_ERROR}, {"status": "ok", "cell": "[3]", "fixed": "[2]"}]
-    found = await drive(agent.run_events(request(), Whybook(), model_client.agent_driver(OLLAMA, None, agent.TOOLS)), results)
+    found = await drive(agent.run_events(request(), Whybook(), model_client.agent_driver(OLLAMA, None)), results)
     assert [event["input"].get("fix") for event in found if event["type"] == "tool"] == [None, "[2]"]
     assert len(retried) == 1 and retried[0].startswith("Not finished: [2] (TypeError) failed")
     assert found[-1]["type"] == "result" and found[-1]["answer"] == "No difference by sex ([3])."
     # A model that never fixes the cell ends the run as failed, and says why.
     function_model(monkeypatch, [("run_cell", FIT)] + [finish("No difference by sex.")] * (agent.FINISH_REFUSALS + 3))
     failing = [{"status": "error", "cell": "[2]", "error": TYPE_ERROR}]
-    found = await drive(agent.run_events(request(), Whybook(), model_client.agent_driver(OLLAMA, None, agent.TOOLS)), failing)
+    found = await drive(agent.run_events(request(), Whybook(), model_client.agent_driver(OLLAMA, None)), failing)
     assert found[-1]["type"] == "error"
     assert found[-1]["message"].startswith("the agent could not finish: [2] (TypeError) failed")
 

@@ -486,6 +486,109 @@ COMPARE_TASK = (
     " comparison of the estimates of both notebooks."
 )
 
+# A review by an agent (design iteration 1.179): it runs other analyses in a notebook of its own.
+REVIEW_TASK = (
+    "Review the analysis in \"notebook\": find the choices in it that, made another defensible"
+    " way, change a result that it reports, and show each by running it in a notebook of your own."
+)
+# How a finding came out: the result changes with the other choice, it holds, or the data cannot settle it.
+MAX_FINDINGS = 8
+# The word before a label that names a cell of the review's notebook.
+REVIEW_WORD = "Review"
+VERDICTS = ("changes", "holds", "open")
+
+REVIEW_PROMPT = """\
+You review a data analysis in a Jupyter notebook, as a careful reviewer who can run code. You
+never change the analyst's notebook: you work in a notebook of your own, which the analyst
+opens beside theirs to follow each check.
+
+How to work:
+1. Read "notebook", its code and what its outputs show. Note each result that it reports, and
+   what a reader would conclude from it.
+2. Make your notebook with new_notebook, with the kernel and the name in "review". Get the data with
+   share_frames, or read the raw files as the analyst's code reads them when the fault may be in
+   the reading. Name your notebook in each run_cell and explore.
+3. Reproduce the main results first. A number that differs from the analyst's is a finding: find
+   out why before you go on.
+4. Look at the data behind each result before its model: what one row is, how many rows each
+   group has, what differs between the groups besides what is compared, and which values and
+   names look wrong.
+5. Go through this list, and run each check that could change a result, the largest first:
+   - Rows that are not independent: repeated people, samples or places tested as independent,
+     joins that repeat rows, pairs ignored.
+   - Batch or confounder: something that goes with the groups compared, such as a run, a site, a
+     year, an age or the make-up of the groups.
+   - Many tests or selection: tests with no correction, cut-offs or subsets chosen on the results.
+   - Leakage or validation: models scored on rows that trained them, cut-offs fixed on the test set.
+   - Wrong method or default: a design that the model leaves out, a null that is too narrow, a
+     library's default that does not suit the data.
+   - Data faults: wrong or impossible values, joins that drop rows, wrong labels.
+   - Code errors: code that computes something other than what its names and labels say.
+   - Overstated claims: a difference read as specific to a group or a measure without a test of the
+     others, a point estimate read as a difference, no difference read as no effect.
+6. Say what holds as well as what changes. A check that confirms the analyst's result is a finding
+   too, with the verdict "holds". When the first check of a line changes little, go on to the
+   next line: do not look for a change until one turns up.
+{cell_limit}
+Rules:
+- Every number in a finding is printed by a cell: "first" by a cell of the analyst's notebook, or
+  by your reproduction when theirs prints none, and "second" by a cell of yours. Write each number
+  as that output prints it.
+- Change one choice at a time, and keep everything else as the analyst has it.
+- A cell that fails returns its error. Fix it in place: run_cell with "fix" set to its label and the
+  whole corrected code. After {max_fixes} fixes that fail, remove it with remove_cell. finish refuses
+  while a cell of yours has failed.
+- Use only the packages in "packages". Never install one.
+- Give each cell one step and a title that says what it checks, at most 30 lines, and end it with
+  the object to show: a table with named columns, or values printed with a label each. Load every
+  package that a cell uses at its top. Round every number shown, and never round a p-value to 0.
+- Use explore to run several versions of one cell side by side, such as three thresholds. In each
+  branch, give every name that it assigns a name unique to that branch.
+- End with finish: at most {max_findings} findings, those that change a result first and the largest
+  first, and an answer of at most 3 sentences that says which of the analyst's results hold and
+  which do not, citing cells.
+- In the answer, a label alone, such as [4], is a cell of the analyst's notebook, and a cell of
+  yours has the word Review in front, such as Review [7]."""
+
+FINDING_SIDE = {
+    "type": "object",
+    "properties": {
+        "cell": {"type": "string", "description": "The label of the cell whose output prints the number, such as [5]."},
+        "value": {"type": "string", "description": "One number, as printed there."},
+    },
+    "required": ["cell", "value"],
+}
+
+FINDINGS = {
+    "type": "array",
+    "maxItems": MAX_FINDINGS,
+    "description": "What the checks showed, those that change a result first and the largest first.",
+    "items": {
+        "type": "object",
+        "properties": {
+            "question": {"type": "string", "description": "What the check asks, in at most 20 words, as a question that names the variables."},
+            "cell": {"type": "string", "description": "The label of the analyst's cell that makes the choice, such as [5]."},
+            "choice": {"type": "string", "description": "What the analysis does, in at most 12 words, such as each biopsy counts as a patient."},
+            "other": {"type": "string", "description": "What you did instead, in at most 12 words, such as a random effect per patient."},
+            "estimate": {"type": "string", "description": "The one quantity that both numbers measure, in at most 10 words, such as p-value of arm B at week 12."},
+            "first": {**FINDING_SIDE, "description": "With the analyst's choice."},
+            "first_in": {
+                "type": "string",
+                "enum": ["analyst", "review"],
+                "description": "Whose notebook holds the cell of first: analyst, or review when the analyst's prints no such number and your reproduction does.",
+            },
+            "second": {**FINDING_SIDE, "description": "With the other choice, in your notebook."},
+            "verdict": {
+                "type": "string",
+                "enum": list(VERDICTS),
+                "description": "changes: a reader would conclude something else; holds: they would not; open: the data cannot settle it.",
+            },
+            "why": {"type": "string", "description": "What this means for the result, in at most 30 plain words."},
+        },
+        "required": ["question", "cell", "choice", "other", "estimate", "first", "first_in", "second", "verdict", "why"],
+    },
+}
+
 
 class CapReached(Exception):
     """A run passed its cost cap: the notebook's (``by="notebook"``) or the server's cap of a run (``by="server"``).
@@ -546,18 +649,26 @@ def _files(value: Any) -> tuple[dict[str, Any], ...]:
 
 
 def _notebook(value: Any, keep_local: bool) -> dict[str, Any] | None:
-    """The analyst's notebook for a question that compares kernels: its kernel and its cells, with their code and the outputs it saved.
+    """The analyst's notebook for a question that compares kernels or a review: its kernel and its cells, with their code and the outputs it saved.
 
-    With the data kept here, the outputs go as their number alone: their text holds values.
+    A review also reads the text cells, where the analyst says what the results mean. With the data kept here,
+    the outputs go as their number alone: their text holds values.
     """
     if value is None:
         return None
     if not isinstance(value, dict) or not isinstance(value.get("cells"), list):
         raise InvalidRequest("the notebook needs its cells")
     cells = []
-    for item in value["cells"][:MAX_NOTEBOOK_CELLS]:
+    code_cells = 0
+    for item in value["cells"]:
         if not isinstance(item, dict):
             raise InvalidRequest("each cell of the notebook must be an object")
+        if isinstance(item.get("text"), str):
+            cells.append({"text": _text(item["text"], MAX_CELL_OUTPUT)})
+            continue
+        code_cells += 1
+        if code_cells > MAX_NOTEBOOK_CELLS:
+            break
         cell: dict[str, Any] = {"label": _text(item.get("label"), 20), "title": _text(item.get("title"), 120), "code": _text(item.get("code"), MAX_CELL_CODE)}
         outputs = [str(text) for text in item.get("outputs") or [] if isinstance(text, str)]
         if keep_local:
@@ -574,14 +685,15 @@ def _notebook(value: Any, keep_local: bool) -> dict[str, Any] | None:
     }
 
 
-def _compare(value: Any) -> dict[str, str] | None:
-    """The kernel that a question compares the analyst's notebook with."""
+def _kernel_named(value: Any, what: str) -> dict[str, str] | None:
+    """The kernel of the second notebook, of a comparison (``what="compare"``) or of a review."""
     if value is None:
         return None
     if not isinstance(value, dict) or not isinstance(value.get("kernel"), str) or not value["kernel"]:
-        raise InvalidRequest("compare needs the name of a kernel")
+        raise InvalidRequest(f"{what} needs the name of a kernel")
     return {
         "kernel": _text(value["kernel"], 80),
+        **({"notebook": _text(value["notebook"], 200)} if isinstance(value.get("notebook"), str) else {}),
         "display_name": _text(value.get("display_name") or value["kernel"], 80),
         "language": _text(value.get("language"), 40),
     }
@@ -606,6 +718,8 @@ class AgentRequest:
     # kernel: that notebook's cells, and the kernel it names.
     notebook: dict[str, Any] | None = None
     compare: dict[str, str] | None = None
+    # For a review of the analyst's notebook: the kernel of the notebook that the agent works in.
+    review: dict[str, str] | None = None
     # The first prompt as the review guard let it go, its flagged parts masked; None sends it as built.
     guarded_prompt: str | None = None
     # Whether the limit is the analyst's: the prompt then states it.
@@ -629,10 +743,15 @@ class AgentRequest:
         solve = SolveRequest.from_json({**data, "placement": "new"})
         if keep_local:
             solve = privacy.local_request(solve)
-        compare = _compare(data.get("compare"))
+        compare = _kernel_named(data.get("compare"), "compare")
+        review = _kernel_named(data.get("review"), "review")
         notebook = _notebook(data.get("notebook"), keep_local)
         if compare is not None and notebook is None:
             raise InvalidRequest("a question that compares kernels needs the notebook's cells")
+        if review is not None and (compare is not None or notebook is None):
+            raise InvalidRequest("a review needs the notebook's cells, and compares no kernels")
+        if review is not None and keep_local:
+            raise InvalidRequest("a review reads the results of its checks, which stay on this machine while the data is kept here")
         return cls(
             solve=solve,
             keep_local=keep_local,
@@ -643,6 +762,7 @@ class AgentRequest:
             files=_files(data.get("files")),
             notebook=notebook,
             compare=compare,
+            review=review,
         )
 
     def cap(self, config: Whybook) -> tuple[float, str]:
@@ -658,7 +778,9 @@ class AgentRequest:
         if self.guarded_prompt is not None:
             return self.guarded_prompt
         body = json.loads(self.solve.prompt())
-        if self.compare:
+        if self.review:
+            body["task"] = REVIEW_TASK
+        elif self.compare:
             body["task"] = COMPARE_TASK
         elif self.solve.about:
             # What the analyst picked, such as rows of a plot, is named in the task line:
@@ -675,14 +797,30 @@ class AgentRequest:
             body["notebook"] = self.notebook
         if self.compare is not None:
             body["compare"] = self.compare
+        if self.review is not None:
+            body["review"] = self.review
         return json.dumps(body, indent=1)
 
+    def tools(self) -> dict[str, dict[str, Any]]:
+        """The tools of the run: a review has no module to write, and its finish takes findings."""
+        if self.review is None:
+            return TOOLS
+        finish = TOOLS["finish"]
+        kept = {name: value for name, value in finish["schema"]["properties"].items() if name not in ("comparison", "follow_up")}
+        schema = {**finish["schema"], "properties": {**kept, "findings": FINDINGS}, "required": ["answer", "findings"]}
+        return {**{name: spec for name, spec in TOOLS.items() if name != "write_file"}, "finish": {**finish, "schema": schema}}
+
     def system_prompt(self) -> str:
+        cell_limit = f"- Add at most {self.max_cells} cells in all, branches included.\n" if self.analyst_limit else ""
+        if self.review is not None:
+            return REVIEW_PROMPT.format(
+                cell_limit=cell_limit, max_fixes=MAX_FIXES, max_findings=MAX_FINDINGS
+            )
         found = languages.language(self.solve.language)
         return SYSTEM_PROMPT.format(
             # Only the analyst's limit: the server's guard is far above any answer, and a number in
             # the prompt reads as a size to aim for.
-            cell_limit=f"- Add at most {self.max_cells} cells in all, branches included.\n" if self.analyst_limit else "",
+            cell_limit=cell_limit,
             max_fixes=MAX_FIXES,
             privacy=PRIVACY_PROMPT if self.keep_local else "",
             language=found.name,
@@ -800,12 +938,30 @@ LABEL_END = re.compile(r"(\d+[a-z]?)\]?\s*$")
 # The labels that a text cites, alone or in a list, with the word before them:
 # [7], [7, 9] and R [2], a cell of the notebook that the run made with R.
 CITED = re.compile(r"(?:([A-Za-z][\w.+#-]*)\s+)?\[(\d+[a-z]?(?:\s*,\s*\d+[a-z]?)*)\]")
+# Cells cited with the word of a review inside the brackets: [Review 8], and [5, Review 4].
+LABELS_INSIDE = re.compile(rf"\[(?:{REVIEW_WORD} )?\d+[a-z]?(?:\s*[,;]\s*(?:{REVIEW_WORD} )?\d+[a-z]?)*\]")
+LABEL_INSIDE = re.compile(rf"({REVIEW_WORD} )?(\d+[a-z]?)")
+# The first number of a text, as the view reads the value of a finding.
+FIRST_NUMBER = re.compile(r"[-\u2212]?\d[\d,]*(?:\.\d+)?(?:[eE][-+]?\d+)?")
 
 
 def cell_label(value: Any) -> str | None:
     """A cell's label as the view writes it, [14] or [5b], from what the agent gives; None when it names no label."""
     found = LABEL_END.search(str(value or "").strip())
     return f"[{found.group(1)}]" if found else None
+
+
+def _word_before(match: re.Match[str]) -> str:
+    """Review [8] for [Review 8], and ([5], Review [4]) for [5, Review 4]; labels without the word stay as they are."""
+    if REVIEW_WORD not in match.group():
+        return match.group()
+    labels = [f"{word}[{label}]" for word, label in LABEL_INSIDE.findall(match.group())]
+    return labels[0] if len(labels) == 1 else f"({', '.join(labels)})"
+
+
+def _first_number(text: str) -> float | None:
+    found = FIRST_NUMBER.search(text)
+    return float(found.group().replace("\u2212", "-").replace(",", "")) if found else None
 
 
 def notebook_key(value: Any) -> str:
@@ -846,12 +1002,12 @@ def malformed(name: str, tool_input: Any) -> str | None:
     return None
 
 
-def cited_labels(text: str, languages: dict[str, str]) -> set[tuple[str, str]]:
-    """The cells that a text cites, by notebook and label: [7] and [7, 9] in the analyst's notebook, R [2] in the notebook that the run made with R."""
-    by_language = {language.lower(): name for name, language in languages.items() if language}
+def cited_labels(text: str, words: dict[str, str]) -> set[tuple[str, str]]:
+    """The cells that a text cites, by notebook and label: [7] and [7, 9] in the analyst's notebook, R [2] in the notebook that the run made with R, Review [2] in a review's."""
+    by_word = {word.lower(): name for name, word in words.items() if word}
     found: set[tuple[str, str]] = set()
     for match in CITED.finditer(text):
-        notebook = by_language.get((match.group(1) or "").lower(), "")
+        notebook = by_word.get((match.group(1) or "").lower(), "")
         for label in match.group(2).split(","):
             found.add((notebook, f"[{label.strip()}]"))
     return found
@@ -918,6 +1074,8 @@ class Run:
     sandboxed: dict[str, bool] = field(default_factory=dict)
     # The server's kernels as the request lists them, the analyst's marked.
     kernels: tuple[dict[str, Any], ...] = ()
+    # Whether the run reviews the analyst's notebook: it then acts only in the notebook it made.
+    reviews: bool = False
 
     def emit(self, event: dict[str, Any]) -> None:
         self.queue.put_nowait(event)
@@ -925,7 +1083,11 @@ class Run:
     def named(self, key: tuple[str, str]) -> str:
         """A cell of the run as the agent names it: [14] here, R [3] in the notebook that the run made with R."""
         notebook, label = key
-        return f"{self.languages.get(notebook) or notebook} {label}" if notebook else label
+        return f"{self.words().get(notebook) or notebook} {label}" if notebook else label
+
+    def words(self) -> dict[str, str]:
+        """The word before a cell of each notebook that the run made, as an answer cites it: R [3], or Review [3] in a review."""
+        return {notebook: REVIEW_WORD if self.reviews else language for notebook, language in self.languages.items()}
 
     def failed_list(self) -> str:
         """The cells that failed and are still in their notebook, with their errors: "[14] (PatsyError) and [16] (KeyError)"."""
@@ -999,7 +1161,7 @@ class Run:
         self.failed_labels.add(key)
 
     def unfinished(self, answer: dict[str, Any]) -> str | None:
-        """Why finish is refused: a cell of the run failed and is in its notebook, or the answer cites a cell when it failed. None lets the run end."""
+        """Why finish is refused, or None: a cell of the run failed and is in its notebook, the answer cites a cell when it failed, or a finding that changes a result has the same number twice."""
         if self.failed:
             first = self.named(next(iter(self.failed)))
             one = len(self.failed) == 1
@@ -1011,14 +1173,37 @@ class Run:
             )
         cleaned = finish_arguments(answer)
         cells = cleaned.get("cells") if isinstance(cleaned.get("cells"), list) else []
-        text = " ".join([str(cleaned.get("answer") or ""), *(str(item) for item in cells)])
-        cited = sorted(key for key in cited_labels(text, self.languages) if key in self.failed_labels and key not in self.ran_labels)
+        text = " ".join([str(cleaned.get("answer") or ""), *(str(item) for item in cells), *self.review_cells(cleaned)])
+        cited = sorted(key for key in cited_labels(text, self.words()) if key in self.failed_labels and key not in self.ran_labels)
         if not cited:
-            return None
+            return self.unchanged(cleaned)
         key = cited[0]
         now = self.became.get(key)
         where = f"it is {self.named((key[0], now))} since its fix" if now else "you removed it"
         return f"Not finished: the answer cites {self.named(key)}, a cell when it failed, and {where}. Cite only cells that ran without an error."
+
+    def unchanged(self, answer: dict[str, Any]) -> str | None:
+        """Why the findings of a review go back to the agent: one says that the result changes, and shows the same number under both choices."""
+        if not self.reviews:
+            return None
+        for finding in findings_of(answer.get("findings")) or []:
+            first = _first_number(finding["first"]["value"])
+            if finding["verdict"] == "changes" and first is not None and first == _first_number(finding["second"]["value"]):
+                return (
+                    f'Not finished: the finding "{finding["question"]}" has the verdict "changes", and its two values start with the same number,'
+                    f" {finding['first']['value']}. The analyst sees one number for each choice. Give in each value the one number that changes, and"
+                    ' name it in "estimate", or give the verdict that the numbers show.'
+                )
+        return None
+
+    def review_cells(self, answer: dict[str, Any]) -> list[str]:
+        """The cells of the review's notebook that its findings take their numbers from, as an answer cites them."""
+        if not self.reviews:
+            return []
+        sides = []
+        for finding in findings_of(answer.get("findings")) or []:
+            sides += [finding["second"], *([finding["first"]] if finding["first_in"] == "review" else [])]
+        return [f"{REVIEW_WORD} {side['cell']}" for side in sides]
 
     def saw(self, code: str, label: Any) -> None:
         """Note what a cell that ran shows at its end, after what it assigned: a value that a cell changes is new again."""
@@ -1070,6 +1255,16 @@ class Run:
             f" choose {inside['name']}, the sandboxed kernel of {inside['language']}, or finish with what you have"
         )
 
+    def outside_review(self, name: str, tool_input: dict[str, Any]) -> str | None:
+        """Why a tool of a review is refused: it would act in the analyst's notebook. None lets it go on."""
+        if not self.reviews or name not in ("run_cell", "remove_cell", "explore", "write_file"):
+            return None
+        if notebook_key(tool_input.get("notebook")) in self.languages:
+            return None
+        if not self.languages:
+            return "a review works in a notebook of its own: make it with new_notebook first"
+        return f'a review adds no cell to the analyst\'s notebook: call {name} with "notebook": "{next(iter(self.languages))}"'
+
     async def call(self, name: str, tool_input: dict[str, Any]) -> dict[str, Any]:
         """Ask the view to run a tool, and wait for what came out."""
         if name == "finish":
@@ -1078,7 +1273,7 @@ class Run:
                 return {"status": "refused", "error": refused}
             self.answer = tool_input
             return {"status": "ok"}
-        refused = malformed(name, tool_input) if name in TOOLS else None
+        refused = (malformed(name, tool_input) if name in TOOLS else None) or self.outside_review(name, tool_input)
         if refused:
             return {"status": "refused", "error": refused}
         # The failed cell that a fix or a removal acts on: it adds no cell.
@@ -1299,6 +1494,7 @@ async def run_events(request: AgentRequest, config: Whybook, driver: Driver | No
         review=guard.code_review(config, settings),
         masker=masker,
         kernels=request.kernels,
+        reviews=request.review is not None,
     )
     RUNS[run.id] = run
     run.task = asyncio.ensure_future((driver or claude_driver)(run, request, config))
@@ -1380,6 +1576,32 @@ def comparison_of(value: Any) -> dict[str, Any] | None:
     return {"rows": rows, "missing": missing}
 
 
+def findings_of(value: Any) -> list[dict[str, Any]] | None:
+    """The findings of a review, as the view reads them: those that name a question, both numbers and a verdict."""
+    if not isinstance(value, list):
+        return None
+    findings = []
+    for item in value[:MAX_FINDINGS]:
+        if not isinstance(item, dict) or item.get("verdict") not in VERDICTS or not isinstance(item.get("question"), str):
+            continue
+        first, second = _side(item.get("first")), _side(item.get("second"))
+        if not item["question"].strip() or first is None or second is None:
+            continue
+        findings.append(
+            {
+                "question": _text(item["question"].strip(), 300),
+                "cell": cell_label(item.get("cell")),
+                **{name: _text(item.get(name), 200).strip() for name in ("choice", "other", "estimate")},
+                "first": first,
+                "first_in": "review" if item.get("first_in") == "review" else "analyst",
+                "second": second,
+                "verdict": item["verdict"],
+                "why": _text(item.get("why"), 400).strip(),
+            }
+        )
+    return findings
+
+
 # The markup of a tool call that a model can leave in the text of an argument.
 # A parameter closed with the wrong tag takes in the parameters after it, as in
 # 'per-home totals.</answer>\n<parameter name="cells">["[4]","[5]"]' (energy,
@@ -1413,7 +1635,8 @@ def finish_arguments(arguments: dict[str, Any] | None) -> dict[str, Any]:
 
     A parameter that the markup holds fills an argument that the call left out
     or empty, when it has that argument's type: a string for the answer, a list
-    of strings for cells and follow_up.
+    of strings for cells and follow_up. An answer that cites a review's cell as
+    [Review 8] gets Review [8], the form that the view links.
     """
     cleaned: dict[str, Any] = {}
     held: dict[str, Any] = {}
@@ -1439,16 +1662,21 @@ def finish_arguments(arguments: dict[str, Any] | None) -> dict[str, Any]:
             cleaned[key] = value
         elif key in ("cells", "follow_up") and isinstance(value, list) and all(isinstance(item, str) for item in value):
             cleaned[key] = value
+    if isinstance(cleaned.get("answer"), str):
+        cleaned["answer"] = LABELS_INSIDE.sub(_word_before, cleaned["answer"])
     return cleaned
 
 
 def answer_fields(answer: dict[str, Any] | None) -> dict[str, Any]:
-    """What a run's result carries of its finish call: the answer, its cells, its follow-ups, and the comparison when it made one."""
+    """What a run's result carries of its finish call: the answer, its cells, its follow-ups, the comparison when it made one, and the findings of a review."""
     answer = finish_arguments(answer)
     fields: dict[str, Any] = {"answer": answer.get("answer"), "cells": answer.get("cells", []), "follow_up": answer.get("follow_up", [])}
     comparison = comparison_of(answer.get("comparison"))
     if comparison is not None:
         fields["comparison"] = comparison
+    findings = findings_of(answer.get("findings"))
+    if findings is not None:
+        fields["findings"] = findings
     return fields
 
 
@@ -1485,14 +1713,15 @@ async def claude_driver(run: Run, request: AgentRequest, config: Whybook) -> dic
 
         return call
 
-    tools = [sdk.tool(name, spec["description"], spec["schema"])(handler(name)) for name, spec in TOOLS.items()]
+    offered = request.tools()
+    tools = [sdk.tool(name, spec["description"], spec["schema"])(handler(name)) for name, spec in offered.items()]
     server = sdk.create_sdk_mcp_server(name="whybook", version="1.0.0", tools=tools)
     cap, by = request.cap(config)
     options = sdk.ClaudeAgentOptions(
         system_prompt=request.system_prompt(),
         tools=[],
         mcp_servers={"whybook": server},
-        allowed_tools=[f"mcp__whybook__{name}" for name in TOOLS],
+        allowed_tools=[f"mcp__whybook__{name}" for name in offered],
         setting_sources=[],
         strict_mcp_config=True,
         skills=[],

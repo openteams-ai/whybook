@@ -6,6 +6,7 @@ import type {
   IEpiCellMeta,
   IEpiNotebookMeta,
   IPlotPayload,
+  IReviewRecord,
   IWrittenBy,
   QuestionType,
   StreamEvent
@@ -200,6 +201,10 @@ export interface IAgentRun {
    * the same results in R?" names the R kernel it would use.
    */
   compare?: { name: string; displayName: string; label: string } | null;
+  /** The run reviews the notebook: it works in a notebook of its own, and finishes with findings. */
+  review?: boolean;
+  /** What the review found, once it ended. */
+  reviewed?: IReviewRecord | null;
   /**
    * The estimates of both notebooks, checked against their outputs, which
    * the run wrote into the first notebook as a text cell at its end.
@@ -223,7 +228,7 @@ export interface IRunNotebook {
   kernel: string;
   /** The kernel's name in the view, such as "R 4.4.3 (xr)". */
   displayName: string;
-  /** The language's name in the view's messages: Python, R. */
+  /** The word before the label of one of its cells, as in R [2]: its language, or Review. */
   label: string;
   sandboxed: boolean;
   /** The text cell that the view wrote first in it, which names the question. */

@@ -65,7 +65,10 @@ describe("the analyst's limit of cells for one answer", () => {
     model.settings.agentMaxCells = 4;
     model._agentContext = async () => ({ compare: { kernel: 'ir' } });
     model._kernelAsked = {
-      get: () => ({ name: 'ir', displayName: 'R', label: 'R' })
+      get: () => ({
+        kernel: { name: 'ir', displayName: 'R', label: 'R' },
+        review: false
+      })
     };
     await model.apply({
       ...QUESTION,

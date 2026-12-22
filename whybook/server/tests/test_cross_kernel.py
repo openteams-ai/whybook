@@ -258,7 +258,7 @@ async def test_an_agent_on_another_model_makes_a_notebook_works_there_and_finish
     )
     monkeypatch.setattr(model_client, "build_model", lambda chosen, key: model)
     results = [MADE, {"status": "ok", "folder": "from_python", "files": []}, {"status": "ok", "cell": "[2]"}]
-    found = await drive(agent.run_events(request(kernels=KERNELS), Whybook(), model_client.agent_driver(OLLAMA, None, agent.TOOLS)), results)
+    found = await drive(agent.run_events(request(kernels=KERNELS), Whybook(), model_client.agent_driver(OLLAMA, None)), results)
     tools = [event for event in found if event["type"] == "tool"]
     assert [tool["name"] for tool in tools] == ["new_notebook", "share_frames", "run_cell"]
     assert tools[2]["input"]["notebook"] == "pain_diary_cohort.R.ipynb"

@@ -145,6 +145,14 @@ import {
   stepType,
   toolArgumentsError
 } from './agent';
+import type { IRawFinding } from './agentreview';
+import {
+  buildFindings,
+  findingsMarkdown,
+  REVIEW_QUESTION,
+  REVIEW_WORD,
+  reviewNotebookName
+} from './agentreview';
 import type {
   IComparedCell,
   ICrossQuestion,
@@ -6732,6 +6740,73 @@ export class EpiModel implements IDisposable {
    * of answers, and it does not count with the questions about the data.
    */
   async askInKernel(question: ICrossQuestion): Promise<void> {
+    await this._askElsewhere({
+      id: question.id,
+      text: question.text,
+      kernel: question.kernel,
+      review: false,
+      again: () => this.askInKernel(question)
+    });
+  }
+
+  /**
+   * Why an agent cannot review the notebook now, or null: a review reads the
+   * results of its checks, and its notebook needs this notebook's kernel.
+   */
+  reviewOff(): string | null {
+    if (this.keepDataLocal && !this.status?.claude?.local) {
+      return 'the agent reads the results of its checks, and the data is kept on this machine';
+    }
+    if (!this.runs.host) {
+      return 'this page cannot make a second notebook';
+    }
+    const name = this._kernelName();
+    if (!this._kernelChoices().some(choice => choice.name === name)) {
+      return 'the server has no kernel of this notebook';
+    }
+    return null;
+  }
+
+  /**
+   * "Which choices change the results?": an agent reviews the notebook. It
+   * runs other analyses in a notebook of its own, with this notebook's
+   * kernel, and this notebook keeps its findings (./agentreview.ts).
+   */
+  async askReview(): Promise<void> {
+    const name = this._kernelName();
+    const kernel = this._kernelChoices().find(choice => choice.name === name);
+    if (!kernel) {
+      return;
+    }
+    await this._askElsewhere({
+      id: 'review:choices',
+      text: REVIEW_QUESTION,
+      kernel,
+      review: true,
+      again: () => this.askReview()
+    });
+  }
+
+  /** The last review of the notebook that ended with findings, as the notebook keeps it. */
+  lastReview(): IAgentRunRecord | null {
+    const records = Object.values(notebookMeta(this.notebook).agent_runs ?? {});
+    return (
+      records
+        .filter(record => record.review)
+        .sort((a, b) => a.at.localeCompare(b.at))
+        .pop() ?? null
+    );
+  }
+
+  /** Ask a question that an agent answers in a notebook it makes with `kernel`, beside this one. */
+  private async _askElsewhere(question: {
+    id: string;
+    text: string;
+    kernel: IKernelChoice;
+    review: boolean;
+    again: () => Promise<void>;
+  }): Promise<void> {
+    const { again } = question;
     const option: IOption = {
       id: question.id,
       text: question.text,
@@ -6750,7 +6825,6 @@ export class EpiModel implements IDisposable {
       cell: cells[cells.length - 1]?.id ?? null,
       label: 'new cell at the end'
     };
-    const again = () => this.askInKernel(question);
     if (this._heldAtCap()) {
       // Asked from the kernel's menu, at the top of the view: the strip that
       // says why the run did not start comes into sight.
@@ -6780,7 +6854,10 @@ export class EpiModel implements IDisposable {
       showDiff: false
     };
     this.strips.set(anchorId, strip);
-    (this._kernelAsked ??= new WeakMap()).set(strip, question.kernel);
+    (this._kernelAsked ??= new WeakMap()).set(strip, {
+      kernel: question.kernel,
+      review: question.review
+    });
     this._emit();
     try {
       await this._agent(option, where, null, strip, null, again);
@@ -6823,15 +6900,15 @@ export class EpiModel implements IDisposable {
   /**
    * What an agent's run reads besides the question: the server's kernels
    * and the files of the notebook's folder, which a run needs to make a
-   * notebook, and for a question that compares kernels, this notebook's
-   * cells with their code and outputs.
+   * notebook, and for a question that compares kernels or a review, this
+   * notebook's cells with their code and outputs.
    */
   private async _agentContext(
-    compare: IKernelChoice | null
+    elsewhere: { kernel: IKernelChoice; review: boolean } | null
   ): Promise<Record<string, unknown>> {
     // A view that cannot make notebooks gives the agent nothing to make
     // one with, and asks the server for no listing.
-    if (!this.runs.host && !compare) {
+    if (!this.runs.host && !elsewhere) {
       return {};
     }
     const current = this._kernelName();
@@ -6839,10 +6916,14 @@ export class EpiModel implements IDisposable {
     const body: Record<string, unknown> = {
       kernels: promptKernels(choices, current)
     };
+    const names: string[] = [];
     try {
       const folder = await this._contents().get(
         PathExt.dirname(this.context.path),
         { content: true }
+      );
+      names.push(
+        ...((folder.content ?? []) as Contents.IModel[]).map(item => item.name)
       );
       body.files = ((folder.content ?? []) as Contents.IModel[])
         .filter(item => !item.name.startsWith('.'))
@@ -6855,28 +6936,40 @@ export class EpiModel implements IDisposable {
     } catch {
       // The listing is a help to the agent: a run goes on without it.
     }
-    if (compare) {
+    if (elsewhere) {
+      const { kernel, review } = elsewhere;
       const own = choices.find(choice => choice.name === current);
-      body.compare = {
-        kernel: compare.name,
-        display_name: compare.displayName,
-        language: compare.language
+      const named = {
+        kernel: kernel.name,
+        display_name: kernel.displayName,
+        language: kernel.language
       };
+      if (review) {
+        body.review = {
+          ...named,
+          notebook: reviewNotebookName(this.context.path, names)
+        };
+      } else {
+        body.compare = named;
+      }
       body.notebook = {
         name: PathExt.basename(this.context.path),
         kernel: own?.displayName ?? current ?? '',
         language: own?.language ?? this.bridge.languageName ?? '',
         // The outputs as the notebook saved them, errors included: a SAS
         // notebook's side of the comparison comes from them alone. The
-        // server reads the first 40 cells.
-        cells: this.codeCells()
-          .slice(0, 40)
-          .map(cell => ({
-            label: cell.label,
-            title: cell.title,
-            code: cell.model.sharedModel.getSource(),
-            outputs: [cellOutputText(outputsOf(cell.model))].filter(Boolean)
-          }))
+        // server reads the first 40 code cells. A review also reads the text
+        // cells, where the analyst says what the results mean.
+        cells: (review ? this.cells() : this.codeCells()).map(cell =>
+          cell.type === 'code'
+            ? {
+                label: cell.label,
+                title: cell.title,
+                code: cell.model.sharedModel.getSource(),
+                outputs: [cellOutputText(outputsOf(cell.model))].filter(Boolean)
+              }
+            : { text: cell.model.sharedModel.getSource() }
+        )
       };
     }
     return body;
@@ -7184,13 +7277,12 @@ export class EpiModel implements IDisposable {
       restart
     };
     // "Would I get the same results in R?" names the kernel that answers it.
-    const compare = this._kernelAsked?.get(strip) ?? null;
-    if (compare) {
-      run.compare = {
-        name: compare.name,
-        displayName: compare.displayName,
-        label: compare.label
-      };
+    const elsewhere = this._kernelAsked?.get(strip) ?? null;
+    if (elsewhere?.review) {
+      run.review = true;
+    } else if (elsewhere) {
+      const { name, displayName, label } = elsewhere.kernel;
+      run.compare = { name, displayName, label };
     }
     this.agentRuns = [...this.agentRuns, run];
     strip.agent = run;
@@ -7227,16 +7319,17 @@ export class EpiModel implements IDisposable {
     };
     try {
       await this._listed();
-      const context = await this._agentContext(compare);
+      const context = await this._agentContext(elsewhere);
       await this.api.agent(
         {
           ...this._solveBody(option, where, target, ask),
           ...context,
           ...(budget !== null ? { budget_usd: budget } : {}),
           // The analyst's limit of cells, when set, except for a rewrite in
-          // another kernel, which takes a cell for each step of the analysis.
-          // The server's guard holds without it.
-          ...(this.settings.agentMaxCells > 0 && !compare
+          // another kernel, which takes a cell for each step of the analysis,
+          // and a review, which takes a few for each choice. The server's
+          // guard holds without it.
+          ...(this.settings.agentMaxCells > 0 && !elsewhere
             ? { max_cells: this.settings.agentMaxCells }
             : {})
         },
@@ -7356,8 +7449,11 @@ export class EpiModel implements IDisposable {
           event.file ?? null
         );
         // A run that worked in a notebook it made brings back the
-        // comparison, as a text cell of this notebook.
-        if (run.notebooks?.length) {
+        // comparison, as a text cell of this notebook, and a review its
+        // findings.
+        if (run.review) {
+          this._keepFindings(run, event.findings as IRawFinding[] | undefined);
+        } else if (run.notebooks?.length) {
           await this._keepComparison(
             run,
             event.comparison as IRawComparison | undefined
@@ -7684,7 +7780,8 @@ export class EpiModel implements IDisposable {
         title,
         question: run.question,
         first: this.context.path,
-        kernel
+        kernel,
+        review: run.review
       }),
       run,
       question,
@@ -7694,7 +7791,7 @@ export class EpiModel implements IDisposable {
       path: where.path,
       kernel: kernel.name,
       displayName: kernel.displayName,
-      label: kernel.label,
+      label: run.review ? REVIEW_WORD : kernel.label,
       sandboxed: kernel.sandboxed,
       intro
     };
@@ -7996,6 +8093,66 @@ export class EpiModel implements IDisposable {
     }
     this._moveEndStrip(run, cell.id);
     this._emit();
+  }
+
+  /**
+   * The findings of a review, each with its numbers checked against the
+   * outputs of both notebooks. The run's record keeps them, for the
+   * Check-up, and the review's notebook gets them as a text cell under its
+   * introduction. This notebook gets no cell.
+   */
+  private _keepFindings(run: IAgentRun, raw: IRawFinding[] | undefined): void {
+    const other = run.notebooks?.[0];
+    if (!other) {
+      return;
+    }
+    const model =
+      this._runModels?.get(other.path) ??
+      this.runs.host?.modelOf(other.path) ??
+      null;
+    const findings = buildFindings({
+      raw,
+      firstCells: this._comparedCells(this),
+      reviewCells: model ? this._comparedCells(model) : [],
+      idOf: (label, notebook) =>
+        (notebook === 'analyst' ? this : model)
+          ?.codeCells()
+          .find(cell => cell.label === label)?.id ?? null
+    });
+    run.reviewed = { notebook: other.path, findings, answer: run.answer };
+    if (!model || model.context.isDisposed) {
+      return;
+    }
+    const text = findingsMarkdown(run.reviewed, this.context.path);
+    const intro = other.intro ? indexOf(model.notebook, other.intro) : -1;
+    model.notebook.sharedModel.insertCell(intro + 1, {
+      cell_type: 'markdown',
+      source: text
+    });
+    const cell = model.notebook.cells.get(intro + 1);
+    run.steps = [
+      ...run.steps,
+      {
+        call: 'findings',
+        tool: 'compare',
+        title: 'The findings, in the notebook of the review',
+        why: '',
+        cells: [cell.id],
+        notebook: other.path,
+        code: { [cell.id]: text },
+        state: 'done',
+        error: null
+      }
+    ];
+    setCellMeta(cell, {
+      question: { id: 'review:choices', text: run.question, type: 'model' },
+      asked_by: 'user',
+      ...this._askingPerson(),
+      written_by: 'agent',
+      agent: { run: run.id ?? '', step: run.steps.length },
+      generated_by: this._writtenMark()
+    });
+    model._emit();
   }
 
   /**
@@ -8693,7 +8850,11 @@ export class EpiModel implements IDisposable {
     };
     setNotebookMeta(this.notebook, {
       files,
-      agent_runs: { ...(meta.agent_runs ?? {}), [run.id]: record }
+      agent_runs: {
+        ...(meta.agent_runs ?? {}),
+        // The findings are about this notebook, so its record alone has them.
+        [run.id]: run.reviewed ? { ...record, review: run.reviewed } : record
+      }
     });
     // A notebook that the run made keeps the run too, with the cells it
     // wrote there, so that each of them says who wrote it; it is saved with
@@ -10170,7 +10331,10 @@ export class EpiModel implements IDisposable {
   /** The strip to show came into sight already: see `stripFollows`. */
   private _stripFollow = false;
   /** The kernel that "Would I get the same results in R?" names, by its strip. Made when first used. */
-  private _kernelAsked?: WeakMap<IStrip, IKernelChoice>;
+  private _kernelAsked?: WeakMap<
+    IStrip,
+    { kernel: IKernelChoice; review: boolean }
+  >;
   /** The view models of the notebooks that this view's runs made, by path. Made when first used. */
   private _runModels?: Map<string, EpiModel>;
 
