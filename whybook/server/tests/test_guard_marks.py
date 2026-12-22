@@ -146,12 +146,29 @@ def test_the_listed_codes_of_a_codebook_stay_unflagged():
     assert guard.check_text(prompt, YRBS).decision == "allow"
 
 
-def test_marking_5000_identifiers_takes_under_half_a_second():
+def patients(count):
+    """A table of patients, as a cell prints it, each with an identifier."""
     diagnoses = ("diabetes", "COPD", "asthma", "stroke", "cancer", "dementia")
-    table = "patient_id  age diagnosis\n" + "\n".join(f"P{index:05d}  {40 + index % 50}  {diagnoses[index % 6]}" for index in range(5000))
+    return "patient_id  age diagnosis\n" + "\n".join(f"P{index:05d}  {40 + index % 50}  {diagnoses[index % 6]}" for index in range(count))
+
+
+def test_each_of_5000_identifiers_is_masked():
+    table = patients(5000)
+    masked = guard.mask(table, guard.check_text(table))
+    assert [index for index in range(5000) if f"P{index:05d}" in masked] == []
+
+
+def test_the_time_to_mask_identifiers_grows_in_proportion_to_their_number():
+    def seconds(count):
+        table = patients(count)
+        took = []
+        for _ in range(3):
+            start = time.perf_counter()
+            guard.mask(table, guard.check_text(table))
+            took.append(time.perf_counter() - start)
+        return min(took)
+
     # The first check imports the rules for keys.
     guard.check_text("P042 is 41")
-    start = time.perf_counter()
-    masked = guard.mask(table, guard.check_text(table))
-    took = time.perf_counter() - start
-    assert [index for index in range(5000) if f"P{index:05d}" in masked] == [] and took < 0.5
+    # Four times the identifiers take four times as long, and 16 times when each one is compared with the others.
+    assert seconds(8000) < 7 * seconds(2000)
