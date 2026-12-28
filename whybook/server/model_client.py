@@ -293,9 +293,8 @@ def genai_priced(connection: Any) -> bool:
 async def list_price(connection: Any, fetch: Any = None) -> dict[str, float] | None:
     """OpenRouter's list price, per token, of a model that genai-prices does not know, such as Gemini 3.8 Flash on 1 October 2026.
 
-    Its answers then cost the tokens at that price. A call stops at the
-    number of tokens that its cap can pay for (``token_cap``), and an agent's
-    run at the cost of its tokens (``run_limits``). None for
+    Its answers then cost the tokens at that price, and a call or an agent's
+    run stops at the cost of its tokens (``run_limits``). None for
     another provider, a model that genai-prices knows, or a list that cannot
     be read: the answers then have no cost, as before.
     """
@@ -314,27 +313,21 @@ def cost_by_list(usage: Any, price: dict[str, float]) -> float:
     return round(total, 8)
 
 
-def token_cap(price: dict[str, float] | None, budget: float) -> int | None:
-    """The tokens of a run that its cap can pay for at a list price, each at the dearer of the two prices; None without a price."""
-    dearest = max(price["prompt"], price["completion"]) if price else 0.0
-    return max(1, int(budget / dearest)) if dearest > 0 else None
-
-
-def run_limits(connection: Any, config: Whybook, cap: float, price: dict[str, float] | None) -> Any:
-    """The limits of an agent's run: its turns, and its cap in US dollars.
+def run_limits(connection: Any, requests: int, cap: float, price: dict[str, float] | None) -> Any:
+    """The limits of a call or of an agent's run: its requests to the model, and its cap in US dollars.
 
     Pydantic AI counts the cost of a model that genai-prices knows. For
-    another one, each response adds its tokens at the list price. Each turn of
-    a run sends the whole conversation again, most of it from the provider's
-    cache at a tenth of the price or less, so ``token_cap``, which takes each
-    token at the dearest price, would stop a run of Claude Sonnet 5.6 at
-    $0.17 of a cap of $0.60.
+    another one, each response adds its tokens at the list price. A limit on
+    the number of tokens would take each at the dearest price: 20,000 tokens
+    of Claude Opus 5.6 for $0.50, where the cells of a long notebook alone
+    take more, and a run sends most of its tokens again from the provider's
+    cache, at a tenth of the price or less.
     """
     from pydantic_ai import UsageLimits
     from pydantic_ai.exceptions import UsageLimitExceeded
 
     if price is None:
-        return UsageLimits(request_limit=config.agent_max_turns, cost_limit=cost_limit(connection, cap))
+        return UsageLimits(request_limit=requests, cost_limit=cost_limit(connection, cap))
 
     class ListPriceLimits(UsageLimits):
         def has_token_limits(self) -> bool:
@@ -345,7 +338,7 @@ def run_limits(connection: Any, config: Whybook, cap: float, price: dict[str, fl
             if cost > cap:
                 raise UsageLimitExceeded(f"Exceeded the cost_limit of {cap} ({cost=})")
 
-    return ListPriceLimits(request_limit=config.agent_max_turns)
+    return ListPriceLimits(request_limit=requests)
 
 
 def model_name(result: Any, connection: Any) -> str:
@@ -478,7 +471,7 @@ async def structured_call(
     except ValueError as error:
         yield {"type": "error", "message": str(error)}
         return
-    from pydantic_ai import Agent, ModelRetry, StructuredDict, UsageLimits
+    from pydantic_ai import Agent, ModelRetry, StructuredDict
     from pydantic_ai.run import AgentRunResultEvent
     from pydantic_ai.usage import RunUsage
 
@@ -525,12 +518,7 @@ async def structured_call(
                 user_content(prompt, images),
                 model_settings=model_settings(connection, config, effort, ignore=ignore),
                 usage=usage,
-                usage_limits=UsageLimits(
-                    request_limit=4,
-                    cost_limit=cost_limit(connection, config.call_budget_usd),
-                    # Without a price of genai-prices, the cap holds as a number of tokens.
-                    total_tokens_limit=token_cap(price, config.call_budget_usd),
-                ),
+                usage_limits=run_limits(connection, 4, config.call_budget_usd, price),
             ) as events:
                 async for event in events:
                     for update in progress.of(event):
@@ -647,7 +635,7 @@ def agent_driver(connection: Any, key: str | None) -> Callable[[Any, Any, Whyboo
                 request.prompt(),
                 model_settings=settings,
                 usage=usage,
-                usage_limits=run_limits(connection, config, cap, price),
+                usage_limits=run_limits(connection, config.agent_max_turns, cap, price),
             ) as events:
                 async for event in events:
                     if isinstance(event, PartEndEvent) and isinstance(event.part, TextPart) and event.part.content.strip():
@@ -785,8 +773,7 @@ def reason(message: str, label: str, url: str | None, config: Whybook | None, si
     if plan:
         return plan
     lowered = message.lower()
-    # A cap that Pydantic AI holds as a cost, or as the tokens it pays for at a list price (token_cap).
-    if "cost_limit" in lowered or "cost limit" in lowered or "total_tokens_limit" in lowered:
+    if "cost_limit" in lowered or "cost limit" in lowered:
         setting = getattr(config, "budget_setting", "claude_budget_usd")
         budget = getattr(config, setting, 0.5)
         return f"the call reached its cost cap (c.Whybook.{setting}, ${budget:.2f}, or c.Whybook.agent_budget_usd for an agent)."

@@ -1,9 +1,8 @@
 """A model whose price genai-prices lacks, such as a model new on OpenRouter.
 
 Its answers cost their tokens at OpenRouter's list price, which the list of
-models carries. Its calls stop at the tokens that the cap pays for, and an
-agent's run at the cost of its tokens. Each release of
-genai-prices adds models (0.1.10 added Gemini 3.8 Flash), so the tests use
+models carries, and its calls and an agent's runs stop at the cost of their
+tokens. Each release of genai-prices adds models (0.1.10 added Gemini 3.8 Flash), so the tests use
 example/new-model, which no release lists. The list is faked, and a
 FunctionModel stands in for the model: no request leaves the process.
 """
@@ -79,15 +78,11 @@ async def test_openrouter_s_list_gives_the_price_of_a_model_that_genai_prices_la
     assert await providers.openrouter_price("broken/model") is None
 
 
-def test_the_tokens_cost_the_list_price_and_the_cap_holds_as_tokens():
+def test_the_tokens_cost_the_list_price():
     price = {"prompt": 0.00000075, "completion": 0.00000375, "input_cache_read": 0.000000075}
     usage = SimpleNamespace(input_tokens=4300, output_tokens=361, cache_read_tokens=1000)
     # 3,300 tokens in at $0.75, 1,000 read from the cache at $0.075 and 361 out at $3.75 per million.
     assert model_client.cost_by_list(usage, price) == pytest.approx(0.002475 + 0.000075 + 0.00135375)
-    # Each token at the dearer price: $0.50 pays for 133,333 tokens.
-    assert model_client.token_cap(price, 0.5) == 133333
-    assert model_client.token_cap(None, 0.5) is None
-    assert model_client.token_cap({"prompt": 0.0, "completion": 0.0}, 0.5) is None
 
 
 async def test_an_answer_of_such_a_model_has_a_cost(monkeypatch):
@@ -109,9 +104,17 @@ async def test_an_answer_of_such_a_model_has_a_cost(monkeypatch):
     assert result["cost_usd"] == pytest.approx(round(tokens_in * 0.00000075 + tokens_out * 0.00000375, 8))
 
 
-async def test_a_call_of_such_a_model_stops_at_the_tokens_its_cap_pays_for(monkeypatch):
+async def test_a_call_of_such_a_model_counts_the_prompt_at_the_price_of_a_prompt(monkeypatch):
     monkeypatch.setattr(model_client, "build_model", lambda chosen, key: answering())
-    # $0.000003 pays for no more than 1 token at the dearer price.
+    # The fake model counts 50 tokens for the prompt: $0.00004, and $0.0002 at the price of an answer.
+    config = Whybook(claude_budget_usd=0.0001)
+    call = model_client.structured_call(UNPRICED, "sk-or-v1-test", "prompt", schema=SCHEMA, system_prompt="s", config=config, effort="low")
+    events = [event async for event in call]
+    assert events[-1]["type"] == "result"
+
+
+async def test_a_call_of_such_a_model_stops_at_its_cap(monkeypatch):
+    monkeypatch.setattr(model_client, "build_model", lambda chosen, key: answering())
     config = Whybook(claude_budget_usd=0.000003)
     call = model_client.structured_call(UNPRICED, "sk-or-v1-test", "prompt", schema=SCHEMA, system_prompt="s", config=config, effort="low")
     events = [event async for event in call]
@@ -122,7 +125,7 @@ async def test_a_call_of_such_a_model_stops_at_the_tokens_its_cap_pays_for(monke
 
 def test_the_cap_of_an_agent_s_run_counts_cached_tokens_at_their_price():
     price = {"prompt": 0.000002, "completion": 0.00001, "input_cache_read": 0.0000001}
-    limits = model_client.run_limits(UNPRICED, Whybook(), 0.6, price)
+    limits = model_client.run_limits(UNPRICED, 400, 0.6, price)
     # 200,000 tokens, most of them read from the cache: $0.069, where the dearest price of each would give $2.
     limits.check_tokens(RunUsage(input_tokens=195_000, cache_read_tokens=190_000, output_tokens=4_000))
     with pytest.raises(UsageLimitExceeded, match="cost_limit"):
