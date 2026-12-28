@@ -6,6 +6,7 @@
 
 - Gemini Decision 2 by Google is a new decision model. In our tests it gave 89% of the questions that people type the right type, in about 0.4 seconds each.
 - With OpenRouter, you can choose DeepSeek V4.1 Flash 1214 or Claude Haiku 5.5 as a faster model for a task. GPT-6 Luna stays the default.
+- Choose the "Review depth" of "What would a reviewer ask?": Quick asks up to 5 questions, Thorough (the default) thinks longer and asks up to 15, and Max thinks longest and might find more. Max can take about 10 minutes.
 
 ### Changed
 
@@ -14,7 +15,7 @@
 - The review guard asks more often before a question goes out, because it also reads these outputs. In these cells it flags codes, names and small counts only where the notebook speaks of people.
 - The review guard no longer takes a colour, a web address, a long name in code or a checksum for an identifier or a key, or a list of columns for details of a person.
 - The Check-up shows by default, at the end of the Exploration panel. It finds what stops a notebook when it runs from the top, slow cells and gaps, and calls an AI model only when you press Ask. Turn it off with "Questions about the notebook" in the Settings Editor.
-- "What would a reviewer ask?" reads every code cell and asks up to 15 questions, the most important first. Use "Review depth" to choose how long the model thinks.
+- "What would a reviewer ask?" reads every code cell and asks up to 15 questions, the most important first.
 - Opening the Check-up no longer changes the notebook. The notebook keeps the day of a check-up only once one of its questions has an answer.
 - Tev1 by Together AI is gone, because OpenRouter no longer serves it. If you chose it, Whybook uses its built-in rules.
 
