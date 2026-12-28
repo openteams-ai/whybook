@@ -183,13 +183,15 @@ export type Provenance =
  * for `pd.read_csv("homes.csv")`. `function` is the function that the call
  * names, where the calls of one decision are of several functions, as
  * `Series.sum` beside `Series.mean` for skipna True of both; without it, the
- * call is of the decision's function.
+ * call is of the decision's function. `arg` is the index of the value among
+ * the call's positional arguments: 0 for the 11 of `rolling(11)`.
  */
 export interface IDecisionCall {
   line: number;
   col: number;
   target?: string | null;
   function?: string | null;
+  arg?: number;
 }
 
 /**

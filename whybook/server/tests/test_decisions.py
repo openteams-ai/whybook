@@ -258,6 +258,35 @@ def test_a_value_goes_into_the_one_merge_that_the_analyst_chose():
     assert 'readings.merge(homes, on="home_id", how="right")\n    .merge(weather, on=["region", "date"])' in typed["options"][0]["code"]
 
 
+@pytest.mark.parametrize("chosen_by", ["you", "agent", "template"])
+def test_a_what_if_replaces_a_value_that_the_call_gives_by_position(chosen_by):
+    cell = CellInfo("c2", "[2]", "smooth = rain.rolling(11, center=True, min_periods=6).mean()")
+    window = Decision.from_json(
+        {"name": "window", "value": "11", "provenance": chosen_by, "param": "window", "function": "rolling", "calls": [{"line": 1, "col": 14, "arg": 0}]}
+    )
+    branch = option(decision_options(cell, window, Context()), "What if window were 22 in the rolling call?")
+    namespace = {"rain": pd.Series(range(40))}
+    exec(branch["code"], namespace)  # noqa: S102  a second window raised a TypeError
+    pd.testing.assert_series_equal(namespace["smooth_if_22"], namespace["rain"].rolling(22, center=True, min_periods=6).mean())
+
+
+def test_a_typed_value_replaces_the_argument_of_the_chip_among_equal_ones():
+    cell = CellInfo("c2", "[2]", "smooth = rain.rolling(5, 5).mean()")
+    periods = Decision.from_json(
+        {"name": "min_periods", "value": "5", "provenance": "you", "param": "min_periods", "function": "rolling", "calls": [{"line": 1, "col": 14, "arg": 1}]}
+    )
+    (typed,) = decision_options(cell, periods, Context(), value="2")["options"]
+    assert "smooth_if_2 = rain.rolling(5, 2).mean()" in typed["code"]
+
+
+def test_a_what_if_of_two_merges_changes_the_one_that_gives_its_join_by_position():
+    cell = CellInfo("c4", "[4]", 'daily = readings.merge(homes, how="left").merge(weather, "left")')
+    calls = [{"line": 1, "col": 17, "target": "homes"}, {"line": 1, "col": 42, "target": "weather", "arg": 1}]
+    how = Decision.from_json({"name": "how", "value": "'left'", "provenance": "literal", "param": "how", "function": "merge", "calls": calls})
+    (typed,) = decision_options(cell, how, Context(), value='"outer"')["options"]
+    assert 'readings.merge(homes, how="outer").merge(weather, "outer")' in typed["code"]
+
+
 def test_a_decision_kept_before_calls_were_listed_changes_every_call():
     kept = Decision.from_json({"name": "how", "value": "'inner'", "provenance": "library_default", "param": "how", "function": "DataFrame.merge"})
     assert kept.calls == ()

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- "What if" of a value given by position, such as the 11 in `rolling(11)`, no longer gives the value twice.
+
 ## 0.10.0
 
 ### New

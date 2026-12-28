@@ -50,6 +50,40 @@ def test_add_keyword_to_one_call_of_several():
     assert codegen.replace_argument("f(1).f(1)", "f", "1", "2", at=[(1, 5)]) == "f(1).f(2)"
 
 
+def test_replace_value_changes_the_argument_that_gives_the_parameter_by_position():
+    source = "smooth = rain.rolling(11, center=True, min_periods=6).mean()"
+    assert codegen.replace_value(source, "rolling", "window", "11", "22") == "smooth = rain.rolling(22, center=True, min_periods=6).mean()"
+
+
+def test_replace_value_changes_the_value_that_the_call_names():
+    assert codegen.replace_value("rain.rolling(6, min_periods=6)", "rolling", "min_periods", "6", "3") == "rain.rolling(6, min_periods=3)"
+
+
+def test_replace_value_finds_a_value_that_the_cell_writes_in_another_way():
+    # The analysis lists 'mean' and 1000.0.
+    assert codegen.replace_value('x.agg("mean")', "agg", "func", "'mean'", "'max'") == "x.agg('max')"
+    assert codegen.replace_value("f(1e3)", "f", "limit", "1000.0", "2e3") == "f(2e3)"
+
+
+def test_replace_value_changes_each_call_whether_it_names_the_parameter_or_not():
+    source = "a.merge(b, how='left').merge(c, 'left')"
+    assert codegen.replace_value(source, "merge", "how", "'left'", "'outer'") == "a.merge(b, how='outer').merge(c, 'outer')"
+
+
+def test_replace_value_tells_two_equal_arguments_apart_by_their_index():
+    source = "rain.rolling(5, 5)"
+    assert codegen.replace_value(source, "rolling", "window", "5", "9", at={(1, 5): 0}) == "rain.rolling(9, 5)"
+    assert codegen.replace_value(source, "rolling", "min_periods", "5", "2", at={(1, 5): 1}) == "rain.rolling(5, 2)"
+
+
+def test_replace_value_leaves_two_equal_arguments_alone_without_an_index():
+    assert codegen.replace_value("rain.rolling(5, 5)", "rolling", "window", "5", "9") is None
+
+
+def test_replace_value_needs_the_value_in_every_call_that_it_is_given():
+    assert codegen.replace_value("f(1)\nf(2)", "f", "k", "1", "3", at={(1, 0): 0, (2, 0): 0}) is None
+
+
 def test_add_keyword_on_invalid_source():
     assert codegen.add_keyword("f(", "f", "k", "1") is None
 

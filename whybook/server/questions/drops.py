@@ -507,7 +507,7 @@ def _constant_onto_cell(constant: Variable, cell: CellInfo, context: Context) ->
     if decision and decision.provenance == "defaulted" and decision.function and decision.param:
         # The cell holds the parameter and the value as the notebook keeps them.
         writable = codegen.is_name(decision.param) and codegen.is_literal(decision.value)
-        explicit = codegen.add_keyword(cell.source, decision.function, decision.param, constant.label) if writable else None
+        explicit = codegen.add_keyword(cell.source, decision.functions(), decision.param, constant.label, decision.sites()) if writable else None
         where = f"{decision.source_file}:{decision.source_line}" if decision.source_file else "its module"
         code = f"{constant.label} = {decision.value}  {codegen.comment(f'chosen here; was the default in {where}')}\n{explicit}" if explicit else None
         options.append(_option(f"Make {as_code(constant.label)} an explicit choice in this cell", "model", 0.55, edit, code, f"Moves it out of {decision.source_file or 'the module'} into a decision chip", constant.name, cell.id))

@@ -31,7 +31,9 @@ with two calls. Each call also names, in one word, the frame that it joins or re
 (``target``), such as ``weather`` for ``.merge(weather, on="date")`` and
 ``homes`` for ``pd.read_csv("homes.csv")``. The line counts from 1 and the
 column counts UTF-8 bytes from the start of the line, as ``ast`` does, and
-``codegen.call_site`` on the server finds the call by the same place.
+``codegen.call_site`` on the server finds the call by the same place. A call
+that gives a ``literal`` value by position has its index among the call's
+arguments (``arg``).
 
 A cell whose last run changed the rows of a table lists the steps that did it
 under ``rows``, as row_counts.py counted them:
@@ -1189,7 +1191,10 @@ def _whybook_analyze_cells(args):
                     continue
                 # A class by its own name, as the cell calls it: errstate, not errstate.__init__.
                 owner = qualname.rsplit(".", 2)[-2] if function_name == "__init__" and qualname and "." in qualname else None
-                add({"name": name, "value": text, "provenance": "literal", "param": name, "function": owner or function_name}, call)
+                # rolling(5, 5) holds its 5 twice: the index tells which one is the window.
+                index = next((i for i, argument in enumerate(node.args) if argument is value_node), None)
+                holder = call if index is None else {**call, "arg": index}
+                add({"name": name, "value": text, "provenance": "literal", "param": name, "function": owner or function_name}, holder)
         for node in tree.body:
             if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
                 name = node.targets[0].id

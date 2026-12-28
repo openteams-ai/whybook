@@ -11,7 +11,7 @@ import ast
 import keyword
 import math
 import re
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -531,6 +531,39 @@ def replace_keyword_value(source: str, function: str | Collection[str], param: s
             if keyword.arg == param:
                 start, end = _span(source, starts, keyword.value)
                 edits.append((start, end, text))
+    return _apply(source, edits) if edits else None
+
+
+def _is_value(node: ast.expr, text: str) -> bool:
+    """Whether an argument is the value ``text``, however each is written: ``"mean"`` is ``'mean'``, and ``1e3`` is ``1000.0``."""
+    try:
+        value = ast.parse(text, mode="eval").body
+    except (SyntaxError, ValueError, MemoryError, RecursionError):
+        return False
+    return ast.dump(node) == ast.dump(value)
+
+
+def replace_value(source: str, function: str | Collection[str], param: str, old: str, text: str, at: Mapping[Site, int | None] | None = None) -> str | None:
+    """Replace the value ``old`` of ``param`` in the calls of ``function``, or of several functions, which pass it by name or by position.
+
+    ``at`` maps the place of each call to the index of the value among the
+    call's positional arguments. Without an index, the argument that is
+    ``old`` holds the value. None when two arguments of a call are, as in
+    ``rolling(5, 5)``, and when a call at ``at`` does not pass the value.
+    """
+    tree = _parse(source)
+    if tree is None:
+        return None
+    starts = _line_starts(source)
+    edits = []
+    for call in calls_to(tree, function, at):
+        named = [kw.value for kw in call.keywords if kw.arg == param]
+        index = at.get(call_site(call)) if at else None
+        given = call.args if index is None else call.args[index : index + 1]
+        holders = named or [argument for argument in given if _is_value(argument, old)]
+        if len(holders) > 1 or (at and not holders):
+            return None
+        edits += [(*_span(source, starts, holder), text) for holder in holders]
     return _apply(source, edits) if edits else None
 
 

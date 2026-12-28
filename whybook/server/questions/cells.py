@@ -31,23 +31,27 @@ class DecisionCall:
     function that the call names, where the calls of one decision are of
     several functions, as ``Series.sum`` beside ``Series.mean`` for skipna
     True of both; without it, the call is of the decision's function.
+    ``arg`` is the index of the value among the call's positional arguments,
+    where the call gives it by position: 0 for the 11 of ``rolling(11)``.
     """
 
     line: int
     col: int
     target: str | None = None
     function: str | None = None
+    arg: int | None = None
 
     @classmethod
     def from_json(cls, data: Any) -> DecisionCall:
         if not isinstance(data, dict) or not isinstance(data.get("line"), int) or not isinstance(data.get("col"), int):
             raise InvalidRequest("a call of a decision needs a line and a column")
-        target, function = data.get("target"), data.get("function")
+        target, function, arg = data.get("target"), data.get("function"), data.get("arg")
         return cls(
             line=data["line"],
             col=data["col"],
             target=target if isinstance(target, str) and target else None,
             function=function if isinstance(function, str) and function else None,
+            arg=arg if type(arg) is int and arg >= 0 else None,
         )
 
     @property
@@ -129,6 +133,11 @@ class Decision:
         """The places of ``calls``, or of all the decision's calls; None for a decision that lists none."""
         chosen = self.calls if calls is None else calls
         return [call.site for call in chosen] if chosen else None
+
+    def arguments(self, calls: tuple[DecisionCall, ...] | None = None) -> dict[codegen.Site, int | None] | None:
+        """The places of the same calls, each with the index of the value among its positional arguments, if any."""
+        chosen = self.calls if calls is None else calls
+        return {call.site: call.arg for call in chosen} if chosen else None
 
     def chosen_calls(self, sites: Any) -> tuple[DecisionCall, ...] | None:
         """The decision's calls at the places ``sites``, as the what-if menu sends them: all of them for None."""
@@ -467,12 +476,12 @@ def what_if_code(cell: CellInfo, decision: Decision, value: str, calls: tuple[De
     """
     function = decision.short_function
     names = decision.functions(calls)
-    at = decision.sites(calls)
     if function and decision.param:
-        if decision.provenance == "literal":
-            body = codegen.replace_keyword_value(cell.source, names, decision.param, value, at) or codegen.replace_argument(cell.source, names, decision.value, value, at)
+        # The view names who chose a value that the call holds: you, AI or a template.
+        if not decision.is_open:
+            body = codegen.replace_value(cell.source, names, decision.param, decision.value, value, decision.arguments(calls))
         elif codegen.is_name(decision.param):
-            body = codegen.add_keyword(cell.source, names, decision.param, value, at)
+            body = codegen.add_keyword(cell.source, names, decision.param, value, decision.sites(calls))
         else:
             # A parameter that a notebook keeps can be any text, and the call holds it as it is.
             body = None

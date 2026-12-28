@@ -152,3 +152,11 @@ def test_two_categories_answer_whether_all_their_combinations_are_observed_with_
     assert combinations["code"].splitlines()[-1] == 'whybook.combinations(visits, "arm", "site")'
     run(combinations["code"])
     assert capsys.readouterr().out == "Every one of the 6 combinations of arm and site holds rows: 10 rows each.\n"
+
+
+def test_a_constant_made_explicit_goes_only_into_the_calls_that_leave_it():
+    source = "kept = visits.pipe(drop_sparse)\nstrict = weekly.pipe(drop_sparse, 7)"
+    min_days = {"name": "MIN_DAYS", "value": "14", "provenance": "defaulted", "param": "min_days", "function": "drop_sparse", "calls": [{"line": 1, "col": 19}]}
+    target = {"cell": {"id": "c1", "label": "[1]", "source": source, "defs": ["kept", "strict"], "uses": ["visits", "weekly", "drop_sparse"], "decisions": [min_days]}}
+    [explicit] = [o for o in options({"name": "MIN_DAYS", "label": "MIN_DAYS", "kind": "constant", "value": "14"}, target) if plain(o["text"]).startswith("Make MIN_DAYS")]
+    assert explicit["code"].endswith("kept = visits.pipe(drop_sparse, min_days=MIN_DAYS)\nstrict = weekly.pipe(drop_sparse, 7)")

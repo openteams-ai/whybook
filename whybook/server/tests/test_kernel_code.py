@@ -201,6 +201,12 @@ def test_each_call_leaves_its_own_decision_and_calls_that_agree_share_one(demo):
     }
 
 
+def test_a_value_given_by_position_has_its_index_among_the_arguments(demo):
+    source = "_a = weekly.pain_score.rolling(5, 5)\n_b = weekly.pipe(pd.DataFrame.head, 3)\n_c = weekly.pain_score.rolling(window=7)"
+    decisions = demo.kernel("analyze_cells", {"cells": [{"id": "smooth", "source": source}]})["cells"]["smooth"]["decisions"]
+    assert {(d["name"], d["value"]): d["calls"][0].get("arg") for d in decisions} == {("window", "5"): 0, ("min_periods", "5"): 1, ("n", "3"): 1, ("window", "7"): None}
+
+
 def test_each_file_a_cell_reads_is_a_decision_named_by_the_file(demo):
     """Home energy [2] reads four files and showed one chip, filepath_or_buffer =
     'homes.csv'; read_parquet's file, a parameter named path, showed none."""
