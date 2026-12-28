@@ -41,8 +41,8 @@ function finding(changes: Partial<IFindingRecord> = {}): IFindingRecord {
   };
 }
 
-/** The card of a notebook whose last review has these findings, with a model connected. */
-async function card(findings: IFindingRecord[] | null) {
+/** The card of a notebook whose last review has these findings, with a model connected or without one. */
+async function card(findings: IFindingRecord[] | null, connected = true) {
   const { model, nb } = benchModel([{ id: 'fit', source: 'fit', count: 4 }]);
   if (findings) {
     nb.setMetadata('whybook', {
@@ -65,8 +65,8 @@ async function card(findings: IFindingRecord[] | null) {
   // The status request of the fake server fails first.
   await settle();
   (model as any).status = {
-    claude_available: true,
-    claude: { available: true, reason: null, setup: null, priced: true },
+    claude_available: connected,
+    claude: { available: connected, reason: null, setup: null, priced: true },
     local_models: []
   };
   model.reviewOff = () => null;
@@ -101,6 +101,19 @@ describe("the card of an agent's review", () => {
     expect(view.host.textContent).toContain(
       'Not available: the data is kept on this machine.'
     );
+    await view.unmount();
+  });
+
+  it('does not show without a model', async () => {
+    const { view } = await card(null, false);
+    expect(view.host.textContent).toBe('');
+    await view.unmount();
+  });
+
+  it('shows the findings of the last review without Ask while no model is connected', async () => {
+    const { view } = await card([finding()], false);
+    expect(texts(view.host, '.jp-Epi-review-sides tr')).toHaveLength(2);
+    expect(view.host.textContent).not.toContain('Ask');
     await view.unmount();
   });
 

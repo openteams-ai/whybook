@@ -52,6 +52,17 @@ export function choiceOf(models: ModelChoices, task: Task): string {
 }
 
 /**
+ * The task whose model answers "What would a reviewer ask?": cells and
+ * answers, whose model the measurements of the review are about. An analyst
+ * who chose a model for More questions keeps it for the review too.
+ */
+export function reviewTask(models: ModelChoices): Task {
+  return choiceOf(models, 'questions') === DEFAULT_MODELS.questions
+    ? 'cells'
+    : 'questions';
+}
+
+/**
  * The tiers of the connected provider's models, for the tasks that need
  * speed more than depth: questions need a fast model, labels the fastest.
  */
@@ -281,7 +292,7 @@ export const TASKS: {
   {
     id: 'cells',
     label: 'Cells and answers',
-    help: 'Writes a cell when no template answers a question: an option marked "needs AI", or a question typed in a "Your own question" box. The cell comes with its summary, assumptions and follow-up questions. Only the remote model can do this; with Off, those questions stay unanswered.',
+    help: 'Writes a cell when no template answers a question: an option marked "needs AI", or a question typed in a "Your own question" box. The cell comes with its summary, assumptions and follow-up questions. It also answers "What would a reviewer ask?" in the Check-up when you press Ask, unless you choose a model for More questions. Only the remote model can do this; with Off, those questions stay unanswered.',
     sends:
       'the question, the code of nearby cells and summaries of the variables',
     local: false
@@ -289,7 +300,7 @@ export const TASKS: {
   {
     id: 'questions',
     label: 'More questions',
-    help: 'Writes more questions about what you dropped or clicked when you press "More questions from AI", and, with "Questions from a model" at always, the default, next to the templates each time you drag or click. Suggests other values of a constant whose kind no rule knows, from its chip. With "Find more defaults with AI" on, picks the library defaults that can change a cell\'s result, from the signatures of the functions it calls, for its chips. In the Check-up, answers "What would a reviewer ask?" when you press Ask. With "Explore in parallel" ticked under a "Your own question" box, writes the question of each branch. The questions that templates offer, and the values of a count of days or a threshold, need no model.',
+    help: 'Writes more questions about what you dropped or clicked when you press "More questions from AI", and, with "Questions from a model" at always, the default, next to the templates each time you drag or click. Suggests other values of a constant whose kind no rule knows, from its chip. With "Find more defaults with AI" on, picks the library defaults that can change a cell\'s result, from the signatures of the functions it calls, for its chips. A model that you choose here in place of the default also answers "What would a reviewer ask?" in the Check-up. With "Explore in parallel" ticked under a "Your own question" box, writes the question of each branch. The questions that templates offer, and the values of a count of days or a threshold, need no model.',
     sends:
       'what the questions are about, with summaries of the variables, the name and code of a constant, the signatures of library functions, and a question that you type with the code of its cell',
     local: true,

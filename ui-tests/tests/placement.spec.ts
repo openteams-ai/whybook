@@ -20,7 +20,6 @@
 import * as path from 'path';
 
 import type { IJupyterLabPageFixture } from '@jupyterlab/galata';
-import { galata } from '@jupyterlab/galata';
 import type { Locator } from '@playwright/test';
 
 import { expect, test } from './fixtures';
@@ -426,13 +425,6 @@ const ENERGY_RUN = [
   'cutoff = pd.Timestamp("2025-06-01")\ncutoff',
   'did = df.groupby([df.home_id.isin(switched), pd.to_datetime(df.date) >= cutoff]).peak_share.mean()\ndid'
 ];
-
-test.use({
-  mockSettings: {
-    ...galata.DEFAULT_SETTINGS,
-    'whybook:checkup': { enabled: true }
-  }
-});
 
 test.describe('the home energy data', () => {
   test("puts a template asked about a cell of an agent's run after the run, says so before the click, and the Check-up finds nothing run out of order", async ({

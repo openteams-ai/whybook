@@ -2,16 +2,17 @@
  * The Check-up section at the end of the Exploration panel (design
  * iterations 1.68, D, and 1.70): one folded line with no note before the
  * first check-up, the icon of the Check-up beside the name, the groups once
- * it opens, the outline when a notebook's tab opens it, the reviewer's
- * question with Ask, and the place kept for the question in another
- * language. The Exploration panel draws the blocks that a plugin registers,
- * and none without one.
+ * it opens, the outline when a notebook's tab opens it, and the questions
+ * that need a model, with and without one. The Exploration panel draws the
+ * blocks that a plugin registers, and none without one.
  */
 import './fakes/quiet';
 
 import * as fs from 'fs';
 import * as path from 'path';
 import * as React from 'react';
+
+import { ServerConnection } from '@jupyterlab/services';
 
 import { checkupIcon } from '../icons';
 import { checkupMeta, checkupOf } from '../model/checkup';
@@ -63,6 +64,64 @@ function notebook(): any {
   };
 }
 
+const CONNECTED = {
+  claude_available: true,
+  claude: { available: true, reason: null, setup: null, priced: true },
+  local_models: []
+};
+
+/** The open section of a notebook, with this status of the server. */
+async function openSection(
+  status: unknown,
+  metadata: Record<string, unknown> = {},
+  models: Record<string, string> = {}
+) {
+  const content = notebook();
+  Object.assign(content.metadata.whybook, metadata);
+  const { model } = benchModel(content);
+  // The status request of the fake server fails first: the status that the
+  // test gives takes its place.
+  await settle();
+  (model as any).status = status;
+  Object.assign(model.settings.models, models);
+  checkupOf(model).open();
+  const view = await mount(<CheckupSection model={model} />);
+  const cards = Array.from(
+    view.host.querySelectorAll('.jp-Epi-checkup-question')
+  );
+  return {
+    model,
+    view,
+    cards,
+    questions: cards.map(
+      card => card.querySelector('.jp-Epi-next-text')?.textContent
+    ),
+    close: async () => {
+      await view.unmount();
+      checkupOf(model).dispose();
+    }
+  };
+}
+
+/** A question that the model asked as a reviewer, as the notebook keeps it. */
+const KEPT_REVIEW = {
+  checkup: {
+    review: {
+      at: '2026-09-20T09:00:00Z',
+      model: 'fake-model',
+      questions: [
+        {
+          id: 'review:1',
+          text: 'Is the protein panel needed?',
+          type: 'descriptive',
+          cell: 'load',
+          why: 'No cell reads it.'
+        }
+      ]
+    }
+  }
+};
+
 describe('The Check-up section', () => {
   it('is one folded line with no note before the first check-up, and opens on a click', async () => {
     const { model, nb } = benchModel(notebook());
@@ -83,7 +142,7 @@ describe('The Check-up section', () => {
       'olink is made in [2], and no later cell uses it.'
     );
     expect(view.host.textContent).toContain(
-      'No run times yet. Whybook times a cell only while "Questions about the notebook" is on and the notebook is open in it. Run the cells again to time them.'
+      'No run times yet. Whybook times each cell that runs while the notebook is open in it. Run the cells again to time them.'
     );
     // The day of the check-up, kept in the notebook, is the note now.
     expect(checkupMeta(nb).last).toBeTruthy();
@@ -221,31 +280,76 @@ describe('The Check-up section', () => {
     checkupOf(model).dispose();
   });
 
-  it("offers the reviewer's question with Ask, greyed with the reason while no model answers, and the question in another language as not built yet", async () => {
+  it('sends no request when it opens in a notebook with a model', async () => {
     const { model } = benchModel(notebook());
-    checkupOf(model).open();
+    await settle();
+    (model as any).status = CONNECTED;
     const view = await mount(<CheckupSection model={model} />);
-    const cards = Array.from(
-      view.host.querySelectorAll('.jp-Epi-checkup-question')
-    );
-    expect(
-      cards.map(card => card.querySelector('.jp-Epi-next-text')?.textContent)
-    ).toEqual([
-      'Would I get the same results in another language?',
+    const request = jest.spyOn(ServerConnection, 'makeRequest');
+    try {
+      const head = view.host.querySelector('.jp-Epi-checkup-head')!;
+      await step(() => (head as HTMLButtonElement).click());
+      await settle();
+      expect(view.host.querySelector('.jp-Epi-checkup-body')).not.toBeNull();
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      request.mockRestore();
+    }
+    await view.unmount();
+    checkupOf(model).dispose();
+  });
+
+  it('offers the questions that a model answers, each with Ask and what it costs', async () => {
+    const { cards, questions, close } = await openSection(CONNECTED);
+    expect(questions).toEqual([
       'What would a reviewer ask?',
       'Which choices change the results?'
     ]);
-    const other = cards[0].querySelector('button')!;
-    expect(other.disabled).toBe(true);
-    expect(cards[0].textContent).toContain('Not built yet.');
-    const ask = button(cards[1], 'Ask');
-    expect(ask.disabled).toBe(true);
-    expect(cards[1].textContent).toContain(
-      'A model would ask as a reviewer, and none answers: the server did not answer.'
+    expect(button(cards[0], 'Ask').disabled).toBe(false);
+    expect(cards[0].textContent).toContain('needs AI · one call');
+    await close();
+  });
+
+  it('says how to connect a model in place of the questions that need one', async () => {
+    const setup = 'Connect a model in the AI models panel.';
+    const { view, questions, close } = await openSection({
+      claude_available: false,
+      claude: { available: false, reason: 'no key', setup, priced: false },
+      local_models: []
+    });
+    expect(questions).toEqual([]);
+    expect(view.host.textContent).toContain(
+      `An AI model can answer more questions here, such as “Which choices change the results?” ${setup}`
     );
-    expect(cards[1].textContent).toContain('needs AI · one call');
-    await view.unmount();
-    checkupOf(model).dispose();
+    await close();
+  });
+
+  it('offers no question that needs a model on a page without a server', async () => {
+    const { view, questions, close } = await openSection(null);
+    expect(questions).toEqual([]);
+    expect(view.host.textContent).not.toContain('AI model');
+    await close();
+  });
+
+  it("shows the reviewer's questions that the notebook keeps without Ask while no model is connected", async () => {
+    const { cards, questions, close } = await openSection(null, KEPT_REVIEW);
+    expect(questions).toEqual(['What would a reviewer ask?']);
+    expect(cards[0].textContent).toContain('Is the protein panel needed?');
+    expect(cards[0].querySelector('button')).toBeNull();
+    await close();
+  });
+
+  it("greys the reviewer's question, with the reason, while the analyst has More questions off", async () => {
+    const { cards, close } = await openSection(
+      CONNECTED,
+      {},
+      { questions: 'off' }
+    );
+    expect(button(cards[0], 'Ask').disabled).toBe(true);
+    expect(cards[0].textContent).toContain(
+      'A model would ask as a reviewer, and none answers: AI is off for More questions in the AI models panel.'
+    );
+    await close();
   });
 
   it("shows the reviewer's questions under its card, each with the cell it is about and Ask, which asks it as the view's questions are asked", async () => {

@@ -857,13 +857,13 @@ describe('chips of a drawing', () => {
 });
 
 describe('the speed of the Check-up', () => {
-  it('says that the view times cells only while the Check-up is on', () => {
+  it('says which cells get a time while it has none', () => {
     const { note } = speedFindings(
       [{ id: 'a', label: '[1]', source: 'x = 1' } as any],
       new Map()
     );
     expect(note).toBe(
-      'No run times yet. Whybook times a cell only while "Questions about the notebook" is on and the notebook is open in it. Run the cells again to time them.'
+      'No run times yet. Whybook times each cell that runs while the notebook is open in it. Run the cells again to time them.'
     );
   });
 });

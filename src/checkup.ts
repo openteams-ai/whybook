@@ -86,9 +86,9 @@ function CheckupBlock(props: {
 }
 
 /**
- * Questions about the notebook itself, a prototype of design iterations
- * 1.67 to 1.70, as a plugin of its own: with the plugin gone, or its
- * setting "Questions about the notebook" off, the view is as it was.
+ * Questions about the notebook itself (design iterations 1.67 to 1.70), as a
+ * plugin of its own: with the plugin gone, or its setting "Questions about
+ * the notebook" off, the view is as it was.
  *
  * - A folded Check-up section at the end of the Exploration panel (1.68, D):
  *   the rules of "Does it run from the top?", "What makes it slow?", the
@@ -114,7 +114,7 @@ export const checkupPlugin: JupyterFrontEndPlugin<void> = {
     settingRegistry: ISettingRegistry | null,
     notebooks: INotebookTracker | null
   ): void => {
-    // Off until the settings say otherwise: the Check-up is off by default.
+    // Off until the settings load: the Check-up must not flash where the analyst turned it off.
     let enabled = false;
     let tabQuestion: TabQuestion = 'off';
 

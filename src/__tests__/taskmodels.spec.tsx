@@ -22,6 +22,7 @@ import {
   PICK_MODEL,
   readModels,
   remoteChoice,
+  reviewTask,
   shownChoice
 } from '../model/models';
 import { requestAPI, streamAPI } from '../request';
@@ -185,6 +186,17 @@ describe('The choice of a task', () => {
     // A choice that the analyst saved stays.
     expect(readModels({ questions: 'remote' }).questions).toBe('remote');
   });
+
+  it("is the model of Cells and answers for the reviewer's question of the Check-up", () => {
+    expect(reviewTask(DEFAULT_MODELS)).toBe('cells');
+  });
+
+  it.each(['remote', 'remote:fastest', 'gemma-4-e2b', 'off'])(
+    "stays %s for the reviewer's question once the analyst chose it for More questions",
+    questions => {
+      expect(reviewTask(readModels({ questions }))).toBe('questions');
+    }
+  );
 
   it('shows a tier that the provider has no model of as the connected model, which answers it', () => {
     const none = statusOf('anthropic', { fast: [], fastest: [] });

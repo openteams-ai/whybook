@@ -141,16 +141,7 @@ async function current(page: IJupyterLabPageFixture): Promise<string | null> {
   );
 }
 
-// The question "Would I get the same results in R?" is in the Check-up,
-// which is off by default; the kernel menu below works with it off.
-test.describe('with the Check-up on', () => {
-  test.use({
-    mockSettings: {
-      ...galata.DEFAULT_SETTINGS,
-      'whybook:checkup': { enabled: true }
-    }
-  });
-
+test.describe('the question in the Check-up', () => {
   test('the agent makes an R notebook beside the first, runs a cell there, and brings back the comparison', async ({
     page,
     tmpPath

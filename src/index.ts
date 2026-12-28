@@ -713,8 +713,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
   }
 };
 
-// The check-up of a notebook is a prototype in a plugin of its own, so that
-// it can go without a trace (design iteration 1.70). So is the agent's work
+// The check-up of a notebook is in a plugin of its own, so that it can go
+// without a trace (design iteration 1.70). So is the agent's work
 // in another notebook, with the trial menu of the kernel (1.68, 1.69), the
 // launcher's section with a card for each kernel (1.72), and the screen
 // "Three ways to use models" (1.131).

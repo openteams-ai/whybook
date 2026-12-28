@@ -16,10 +16,8 @@ import {
   checkupFindings,
   checkupMeta,
   checkupNote,
-  checkupQuestions,
   fitsInLoop,
   gapFindings,
-  otherLanguage,
   parameterNames,
   pythonsDiffer,
   reproduceFindings,
@@ -284,7 +282,7 @@ describe('What makes it slow?', () => {
     );
     expect(speedFindings(cells, new Map())).toEqual({
       findings: [],
-      note: 'No run times yet. Whybook times a cell only while "Questions about the notebook" is on and the notebook is open in it. Run the cells again to time them.'
+      note: 'No run times yet. Whybook times each cell that runs while the notebook is open in it. Run the cells again to time them.'
     });
   });
 
@@ -1035,7 +1033,7 @@ describe('The check-up of a view', () => {
     checkup.dispose();
   });
 
-  it("asks the model of More questions once, with the cells, their outputs and the rules' findings, and keeps its questions", async () => {
+  it("asks the model of Cells and answers once, with the cells, their outputs and the rules' findings, and keeps its questions", async () => {
     const { model, nb } = benchModel(notebook());
     connected(model);
     const checkup = new Checkup(model, { now: () => NOW });
@@ -1072,8 +1070,7 @@ describe('The check-up of a view', () => {
     };
     await checkup.askReviewer();
     expect(bodies).toHaveLength(1);
-    // The default of More questions: the fast model of the connected provider.
-    expect(bodies[0].model).toBe('remote:fast');
+    expect(bodies[0].model).toBe('remote');
     expect(bodies[0].cells).toEqual([
       {
         id: 'load',
@@ -1126,6 +1123,50 @@ describe('The check-up of a view', () => {
     again.dispose();
   });
 
+  /** The reviewer's questions, as the notebook keeps them. */
+  const KEPT = {
+    checkup: {
+      review: {
+        at: '2026-09-30T11:00:00.000Z',
+        by: null,
+        questions: [
+          {
+            id: 'review:1',
+            text: 'Is olink needed?',
+            type: 'descriptive',
+            cell: 'load',
+            why: 'No cell reads it.'
+          }
+        ]
+      }
+    }
+  };
+
+  it("shows the reviewer's questions that the notebook keeps when its file loads after its tab opens", () => {
+    const { model, nb } = benchModel([], { loading: true });
+    const checkup = new Checkup(model, { now: () => NOW });
+    expect(checkup.review.questions).toEqual([]);
+    nb.fromJSON(notebook(KEPT));
+    expect(checkup.review.questions.map(option => option.text)).toEqual([
+      'Is olink needed?'
+    ]);
+    checkup.dispose();
+  });
+
+  it("still shows the reviewer's earlier questions after a repeated call failed", async () => {
+    const { model } = benchModel(notebook(KEPT));
+    connected(model);
+    const checkup = new Checkup(model, { now: () => NOW });
+    (model.api as any).reviewQuestions = async (
+      _body: unknown,
+      onEvent: (event: any) => void
+    ) => onEvent({ type: 'error', message: 'overloaded' });
+    await checkup.askReviewer();
+    expect(checkup.review.status).toBe('failed');
+    expect(checkup.review.questions).toHaveLength(1);
+    checkup.dispose();
+  });
+
   it('gives the reviewer the steps that changed the rows with their cell, and not as findings', () => {
     const kept = notebook();
     kept.cells[0].metadata.whybook.analysis.rows = [LOST];
@@ -1156,18 +1197,5 @@ describe('The check-up of a view', () => {
     checkup.open();
     expect(checkup.note().text).toBe('last on 30 Sep');
     checkup.dispose();
-  });
-
-  it('keeps a place for the question in another language, which the agent of 1.69 fills', () => {
-    const question = checkupQuestions.get('other-language')!;
-    expect(question.group).toBe('reproduce');
-    expect(question.ask).toBeNull();
-    const { model } = benchModel(notebook());
-    expect(question.text(model)).toBe(
-      'Would I get the same results in another language?'
-    );
-    expect(otherLanguage('python')).toBe('R');
-    expect(otherLanguage('R')).toBe('Python');
-    expect(otherLanguage('sas')).toBe('Python');
   });
 });

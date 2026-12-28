@@ -9,20 +9,12 @@
  * calls that a model would make.
  */
 import type { IJupyterLabPageFixture } from '@jupyterlab/galata';
-import { galata } from '@jupyterlab/galata';
 import type { Locator } from '@playwright/test';
 
 import { expect, test } from './fixtures';
 
 // Each test starts two Python kernels.
 test.describe.configure({ timeout: 180000 });
-
-test.use({
-  mockSettings: {
-    ...galata.DEFAULT_SETTINGS,
-    'whybook:checkup': { enabled: true }
-  }
-});
 
 const REVIEW = 'visits.review.ipynb';
 

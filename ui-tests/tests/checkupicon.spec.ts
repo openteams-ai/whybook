@@ -181,15 +181,6 @@ async function pressIcon(
   await page.mouse.up();
 }
 
-// The Check-up is off by default ("Questions about the notebook"): the
-// tests of this file turn it on.
-test.use({
-  mockSettings: {
-    ...galata.DEFAULT_SETTINGS,
-    'whybook:checkup': { enabled: true }
-  }
-});
-
 test("turns the tab's icon into the icon of the Check-up's head while the pointer is on the tab, with the label still", async ({
   page,
   tmpPath
@@ -315,7 +306,7 @@ test.describe("With the icon on every notebook's tab", () => {
   test.use({
     mockSettings: {
       ...galata.DEFAULT_SETTINGS,
-      'whybook:checkup': { enabled: true, tabQuestion: 'notebooks' }
+      'whybook:checkup': { tabQuestion: 'notebooks' }
     }
   });
 

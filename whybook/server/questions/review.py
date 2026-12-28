@@ -1,4 +1,4 @@
-"""What a reviewer would ask about a whole notebook: one call to the model of More questions.
+"""What a reviewer would ask about a whole notebook: one call to the model that writes cells and answers.
 
 The Check-up section of the Exploration panel asks it when the analyst
 presses Ask on "What would a reviewer ask?", never by itself (design

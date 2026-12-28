@@ -543,9 +543,9 @@ export class Api {
   }
 
   /**
-   * What a reviewer would ask about the whole notebook, from the model chosen
-   * for More questions: a result event with `questions`, each with the label
-   * of its cell. The check-up asks it (src/model/checkup.ts).
+   * What a reviewer would ask about the whole notebook, from the model that
+   * writes cells and answers: a result event with `questions`, each with the
+   * label of its cell. The check-up asks it (src/model/checkup.ts).
    */
   reviewQuestions(
     body: unknown,

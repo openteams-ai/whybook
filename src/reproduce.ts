@@ -257,7 +257,7 @@ export const reproducePlugin: JupyterFrontEndPlugin<void> = {
     // the notebooks that the kernel's question is offered for.
     const addQuestions = () => {
       for (const id of [...checkupQuestions.keys()]) {
-        if (id === 'other-language' || id.startsWith('reproduce:')) {
+        if (id.startsWith('reproduce:')) {
           checkupQuestions.delete(id);
         }
       }

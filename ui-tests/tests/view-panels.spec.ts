@@ -602,7 +602,7 @@ test('notes where a file goes next to the pointer while it is over a card', asyn
   );
 });
 
-test('shows the Check-up in an open view when its setting turns on, and says that Speed times cells only while it is on', async ({
+test('hides the Check-up in an open notebook while its setting is off, with no reload of the page', async ({
   page,
   tmpPath
 }) => {
@@ -610,27 +610,19 @@ test('shows the Check-up in an open view when its setting turns on, and says tha
   await writeNotebook(page, file, [code('a', 'x = 1')]);
   await openAndRun(page, file, 1);
   await page.sidebar.openTab('epi-exploration');
+  await expect(page.locator('.jp-Epi-checkup-head')).toBeVisible();
+  // Settings > Settings Editor > "Questions about the notebook".
+  const set = (enabled: boolean) =>
+    page.evaluate(async (value: boolean) => {
+      const registry = await (window as any).galata.getPlugin(
+        '@jupyterlab/apputils-extension:settings'
+      );
+      await registry.set('whybook:checkup', 'enabled', value);
+    }, enabled);
+  await set(false);
   await expect(page.locator('.jp-Epi-checkup')).toHaveCount(0);
-  // Settings > Settings Editor > "Questions about the notebook", ticked.
-  await page.evaluate(async () => {
-    const registry = await (window as any).galata.getPlugin(
-      '@jupyterlab/apputils-extension:settings'
-    );
-    await registry.set('whybook:checkup', 'enabled', true);
-  });
-  const head = page.locator('.jp-Epi-checkup-head');
-  await expect(head).toBeVisible();
-  await head.click();
-  await expect(page.locator('.jp-Epi-checkup')).toContainText(
-    'No run times yet. Whybook times a cell only while "Questions about the notebook" is on and the notebook is open in it. Run the cells again to time them.'
-  );
-  await page.evaluate(async () => {
-    const registry = await (window as any).galata.getPlugin(
-      '@jupyterlab/apputils-extension:settings'
-    );
-    await registry.set('whybook:checkup', 'enabled', false);
-  });
-  await expect(page.locator('.jp-Epi-checkup')).toHaveCount(0);
+  await set(true);
+  await expect(page.locator('.jp-Epi-checkup-head')).toBeVisible();
 });
 
 test('shows no chip for the values that shape a plot, and keeps the chip of cov_type', async ({

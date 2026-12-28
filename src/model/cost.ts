@@ -48,9 +48,9 @@ export const ROUTE_KINDS: Record<string, CostKind> = {
   'decision/values': 'questions',
   // The library defaults that can change a result, from the same model ("Find more defaults with AI").
   'defaults/ask': 'questions',
-  // What a reviewer would ask, from the same model: the check-up's question.
+  // What a reviewer would ask: the check-up's question, from the model of cells and answers.
   'questions/review': 'questions',
-  // The questions of the branches of a user question, from the same model.
+  // The questions of the branches of a user question, from the model of More questions.
   'questions/split': 'questions',
   'questions/sort': 'other',
   'dependencies/claude': 'other'

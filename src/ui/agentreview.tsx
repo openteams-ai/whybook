@@ -38,37 +38,44 @@ function progressText(run: IAgentRun, seconds: number | null): string {
  * "Which choices change the results?" in the Check-up (design iteration
  * 1.179): an agent runs other analyses in a notebook of its own. Its findings
  * show here, those that change a result first, each with the number under
- * both choices. The notebook keeps the findings of the last review.
+ * both choices. The notebook keeps the findings of the last review, which
+ * are all that shows without a model.
  */
-export function ReviewByAgent(props: { model: EpiModel }): JSX.Element {
+export function ReviewByAgent(props: { model: EpiModel }): JSX.Element | null {
   const { model } = props;
   useModel(model);
   const run = reviewRun(model);
   const busy = run?.state === 'starting' || run?.state === 'working';
   const seconds = useSeconds(run?.started, busy);
   const last = model.lastReview();
-  const off = aiOffReason(model) ?? model.reviewOff();
+  const noModel = aiOffReason(model) !== null;
+  const off = model.reviewOff();
   const made = run?.notebooks?.[0]?.path;
+  if (noModel && !run && !last?.review) {
+    return null;
+  }
   return (
     <div className="jp-Epi-next jp-Epi-checkup-question">
       <div className="jp-Epi-next-text">{REVIEW_QUESTION}</div>
-      <div className="jp-Epi-next-foot">
-        <span className="jp-Epi-next-why">
-          An agent makes the choices of this notebook another way, in a notebook
-          of its own, and shows which results change
-          <span className="jp-Epi-needs"> · needs AI · an agent</span>
-        </span>
-        <Button
-          small
-          className="jp-Epi-button jp-mod-styled jp-mod-accept"
-          disabled={!!off || busy}
-          title={off ? `Not available: ${off}` : undefined}
-          onClick={() => void model.askReview()}
-        >
-          {last ? 'Ask again' : 'Ask'}
-        </Button>
-      </div>
-      {off && !busy && (
+      {!noModel && (
+        <div className="jp-Epi-next-foot">
+          <span className="jp-Epi-next-why">
+            An agent makes the choices of this notebook another way, in a
+            notebook of its own, and shows which results change
+            <span className="jp-Epi-needs"> · needs AI · an agent</span>
+          </span>
+          <Button
+            small
+            className="jp-Epi-button jp-mod-styled jp-mod-accept"
+            disabled={!!off || busy}
+            title={off ? `Not available: ${off}` : undefined}
+            onClick={() => void model.askReview()}
+          >
+            {last ? 'Ask again' : 'Ask'}
+          </Button>
+        </div>
+      )}
+      {!noModel && off && !busy && (
         <div className="jp-Epi-caption">Not available: {off}.</div>
       )}
       {run && busy && (

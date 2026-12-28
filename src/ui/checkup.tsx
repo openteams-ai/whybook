@@ -1,7 +1,7 @@
 /**
- * The Check-up section at the end of the Exploration panel: a prototype of
- * design iterations 1.67, 1.68 (D) and 1.70, which the plugin of
- * ../checkup.ts adds to the view.
+ * The Check-up section at the end of the Exploration panel (design iterations
+ * 1.67, 1.68 (D) and 1.70), which the plugin of ../checkup.ts adds to the
+ * view.
  */
 import {
   Button,
@@ -11,6 +11,7 @@ import {
 import * as React from 'react';
 
 import { checkupIcon } from '../icons';
+import { REVIEW_QUESTION } from '../model/agentreview';
 import type {
   Checkup,
   ICheckupFinding,
@@ -30,7 +31,8 @@ import {
   scrollBehavior,
   stageText,
   useModel,
-  useSeconds
+  useSeconds,
+  withPanelLink
 } from './common';
 
 /** Draw again when the check-up changes. */
@@ -144,6 +146,7 @@ function CheckupBody(props: { checkup: Checkup }): JSX.Element {
               <>
                 <ReviewerQuestion checkup={checkup} />
                 <ReviewByAgent model={model} />
+                <NeedsModel model={model} />
               </>
             )}
           </section>
@@ -183,7 +186,25 @@ function Findings(props: {
   );
 }
 
-/** A question of the check-up that a model or an agent answers: what answers it, what it costs, and Ask. */
+/**
+ * In place of the questions that need an AI model, while none is connected:
+ * how to connect one. A page with no Whybook server has nothing to connect.
+ */
+function NeedsModel(props: { model: EpiModel }): JSX.Element | null {
+  const { model } = props;
+  const setup = model.aiOff()?.setup;
+  return setup ? (
+    <div className="jp-Epi-caption">
+      An AI model can answer more questions here, such as “{REVIEW_QUESTION}”{' '}
+      {withPanelLink(model, setup)}
+    </div>
+  ) : null;
+}
+
+/**
+ * A question of the check-up that a model or an agent answers: what answers
+ * it, what it costs, and Ask. With `onAsk` null, its last answer alone shows.
+ */
 function QuestionCard(props: {
   text: string;
   how: string;
@@ -202,24 +223,26 @@ function QuestionCard(props: {
       <div className="jp-Epi-next-text">
         <CodeText text={props.text} />
       </div>
-      <div className="jp-Epi-next-foot">
-        <span className="jp-Epi-next-why">
-          {props.how}
-          <span className={props.needsAI ? 'jp-Epi-needs' : undefined}>
-            {' '}
-            · {props.cost}
+      {props.onAsk && (
+        <div className="jp-Epi-next-foot">
+          <span className="jp-Epi-next-why">
+            {props.how}
+            <span className={props.needsAI ? 'jp-Epi-needs' : undefined}>
+              {' '}
+              · {props.cost}
+            </span>
           </span>
-        </span>
-        <Button
-          small
-          className="jp-Epi-button jp-mod-styled jp-mod-accept"
-          disabled={!!off || !props.onAsk}
-          title={off ?? undefined}
-          onClick={() => props.onAsk?.()}
-        >
-          {props.askLabel ?? 'Ask'}
-        </Button>
-      </div>
+          <Button
+            small
+            className="jp-Epi-button jp-mod-styled jp-mod-accept"
+            disabled={!!off}
+            title={off ?? undefined}
+            onClick={props.onAsk}
+          >
+            {props.askLabel ?? 'Ask'}
+          </Button>
+        </div>
+      )}
       {props.children}
     </div>
   );
@@ -228,42 +251,40 @@ function QuestionCard(props: {
 /**
  * A question that another part of the view answers, such as "Would I get
  * the same results in R?", which the agent of 1.69 answers in a notebook of
- * its own. Until that part fills it in, it shows, and Ask is off.
+ * its own. One that needs AI does not show without a model.
  */
 function AddedQuestion(props: {
   model: EpiModel;
   question: ICheckupQuestion;
 }): JSX.Element | null {
   const { model, question } = props;
-  const ask = question.ask;
   // A question without words for this notebook does not show: "Would I get
   // the same results in R?" shows in the notebooks it is offered for.
   const text = question.text(model);
-  if (!text) {
+  if (!text || (question.needsAI && aiOffReason(model))) {
     return null;
   }
-  // A question that needs AI is off, with the reason, without a model.
-  const off = question.needsAI ? aiOffReason(model) : null;
   return (
     <QuestionCard
       text={text}
       how={question.how}
       cost={question.cost}
       needsAI={question.needsAI}
-      off={ask ? (off ? `Needs an AI model: ${off}` : null) : 'Not built yet'}
-      onAsk={ask ? () => ask(model) : null}
-    >
-      {!ask && <div className="jp-Epi-caption">Not built yet.</div>}
-    </QuestionCard>
+      off={null}
+      onAsk={() => question.ask(model)}
+    />
   );
 }
 
+const REVIEWER_QUESTION = 'What would a reviewer ask?';
+
 /**
- * "What would a reviewer ask?": one call to the model of More questions,
- * when the analyst presses Ask. Its questions show under it, each asked
- * with one click as other questions of the view are.
+ * "What would a reviewer ask?": one call to the model that writes cells and
+ * answers, when the analyst presses Ask. Its questions show under it, each
+ * asked with one click as other questions of the view are. Without a model,
+ * only the questions that the notebook keeps show.
  */
-function ReviewerQuestion(props: { checkup: Checkup }): JSX.Element {
+function ReviewerQuestion(props: { checkup: Checkup }): JSX.Element | null {
   const { checkup } = props;
   const model = checkup.model;
   const review = checkup.review;
@@ -271,9 +292,13 @@ function ReviewerQuestion(props: { checkup: Checkup }): JSX.Element {
   const seconds = useSeconds(review.started ?? undefined, asking);
   const off = asking ? 'The model is asking' : checkup.reviewOff();
   const local = model.keepDataLocal;
+  const noModel = !asking && !!checkup.reviewModelOff() && !!aiOffReason(model);
+  if (noModel && !review.questions.length) {
+    return null;
+  }
   return (
     <QuestionCard
-      text="What would a reviewer ask?"
+      text={REVIEWER_QUESTION}
       how={
         local
           ? 'A model reads the code and the titles of the cells; the outputs stay on this machine'
@@ -282,7 +307,7 @@ function ReviewerQuestion(props: { checkup: Checkup }): JSX.Element {
       cost="needs AI · one call"
       needsAI
       off={off}
-      onAsk={() => void checkup.askReviewer()}
+      onAsk={noModel ? null : () => void checkup.askReviewer()}
       askLabel={review.status === 'done' ? 'Ask again' : 'Ask'}
     >
       {asking && (
@@ -293,7 +318,9 @@ function ReviewerQuestion(props: { checkup: Checkup }): JSX.Element {
           </span>
         </div>
       )}
-      {!asking && off && <div className="jp-Epi-caption">{off}</div>}
+      {!asking && !noModel && off && (
+        <div className="jp-Epi-caption">{off}</div>
+      )}
       {review.status === 'failed' && review.error && review.error !== off && (
         <div className="jp-Epi-error">{review.error}</div>
       )}
@@ -316,7 +343,7 @@ function ReviewerQuestion(props: { checkup: Checkup }): JSX.Element {
 /**
  * A question that the model asked as a reviewer: its words with the AI tag,
  * the cell it is about and why, and Ask, which asks it as the view's other
- * questions are asked. Without a model, Ask is off, with the reason.
+ * questions are asked. Without a model, it has no Ask.
  */
 function ReviewRow(props: { model: EpiModel; option: IOption }): JSX.Element {
   const { model, option } = props;
@@ -337,17 +364,17 @@ function ReviewRow(props: { model: EpiModel; option: IOption }): JSX.Element {
           {cell ? `About ${cell.label}. ` : ''}
           {option.effect}
         </span>
-        <Button
-          small
-          minimal
-          className="jp-Epi-button"
-          disabled={!!off}
-          title={off ? `Needs an AI model: ${off}` : undefined}
-          aria-label={`Ask: ${plainText(option.text)}`}
-          onClick={() => void model.apply(option)}
-        >
-          Ask
-        </Button>
+        {!off && (
+          <Button
+            small
+            minimal
+            className="jp-Epi-button"
+            aria-label={`Ask: ${plainText(option.text)}`}
+            onClick={() => void model.apply(option)}
+          >
+            Ask
+          </Button>
+        )}
       </span>
     </li>
   );

@@ -1,14 +1,14 @@
 /**
- * Questions about the notebook itself, a prototype of design iterations
- * 1.67 to 1.70: the check-up of a notebook, about once a week.
+ * Questions about the notebook itself (design iterations 1.67 to 1.70): the
+ * check-up of a notebook, about once a week.
  *
  * The rules answer three questions with no model, from the kernel's
  * analysis of the cells, the notebook and the run times that the view
  * recorded (./runtimes.ts): "Does it run from the top?", "What makes it
  * slow?", and the points of a review and the gaps that code can find. They
  * run when the analyst opens the Check-up section, and they run no cell.
- * "What would a reviewer ask?" is one call to the model chosen for More
- * questions, when the analyst presses Ask, never by itself.
+ * "What would a reviewer ask?" is one call to the model of cells and answers
+ * (reviewTask in ./models.ts), when the analyst presses Ask, never by itself.
  *
  * The notebook's metadata keeps the date of the last check-up, what the
  * rules found, the run times and the reviewer's questions, so the notebook
@@ -36,7 +36,7 @@ import type {
 import { QUESTION_TYPES } from '../tokens';
 import type { EpiModel } from './epimodel';
 import { describeError } from './epimodel';
-import { choiceOf, isRemote } from './models';
+import { choiceOf, isRemote, reviewTask } from './models';
 import {
   notebookMeta,
   outputKind,
@@ -65,7 +65,7 @@ export const CHECKUP_GROUPS: { id: CheckupGroup; label: string }[] = [
  * A question about the notebook that another part of the view answers,
  * such as "Would I get the same results in R?", which the agent of 1.69
  * answers in a notebook of its own. Its row shows in its group of the
- * section; with no `ask`, it shows as not built yet.
+ * section.
  */
 export interface ICheckupQuestion {
   id: string;
@@ -77,35 +77,12 @@ export interface ICheckupQuestion {
   /** What it costs, as the row says it: "needs AI · an agent". */
   cost: string;
   needsAI: boolean;
-  /** Opens its flow for the notebook; null while it is not built. */
-  ask: ((model: EpiModel) => void) | null;
+  /** Opens its flow for the notebook. */
+  ask: (model: EpiModel) => void;
 }
 
-/**
- * The questions that other parts of the view add, by id. The agent that
- * works in another notebook (1.69) sets `ask` of 'other-language'.
- */
+/** The questions that other parts of the view add, by id (../reproduce.ts). */
 export const checkupQuestions = new Map<string, ICheckupQuestion>();
-
-/** The other language of the question, for the kernel's language: R for Python. */
-export function otherLanguage(language: string | null | undefined): string {
-  const name = (language ?? '').toLowerCase();
-  return name === 'python' ? 'R' : name ? 'Python' : 'another language';
-}
-
-checkupQuestions.set('other-language', {
-  id: 'other-language',
-  group: 'reproduce',
-  text: model =>
-    `Would I get the same results in ${otherLanguage(
-      model.bridge.languageName ??
-        model.notebook.getMetadata('kernelspec')?.language
-    )}?`,
-  how: 'An agent writes the cells in a new notebook with the other kernel, and compares the estimates',
-  cost: 'needs AI · an agent',
-  needsAI: true,
-  ask: null
-});
 
 /** One thing that a rule found. */
 export interface ICheckupFinding {
@@ -472,7 +449,7 @@ export function speedFindings(
       findings: [],
       // The view times the runs that it sees while the Check-up is on: a Run
       // all before the setting turned on left no time (design iteration 1.83).
-      note: 'No run times yet. Whybook times a cell only while "Questions about the notebook" is on and the notebook is open in it. Run the cells again to time them.'
+      note: 'No run times yet. Whybook times each cell that runs while the notebook is open in it. Run the cells again to time them.'
     };
   }
   const total = timed.reduce((sum, cell) => sum + seconds.get(cell.id)!, 0);
@@ -1171,14 +1148,19 @@ export class Checkup implements IDisposable {
     this.times.changed.connect(this._onTimes, this);
     // A document of a test may have no save signal.
     model.context.saveState?.connect(this._onSave, this);
-    this.review = this._keptReview();
   }
 
   /** The run times of the cells that the view sees run. */
   readonly times: RunTimes;
 
-  /** The reviewer's question: its call, and the questions it asked. */
-  review: IReviewState;
+  /**
+   * The reviewer's question: its call while it runs or after it failed, or
+   * the questions that the notebook keeps, read anew each time: a tab opens
+   * before its file has loaded.
+   */
+  get review(): IReviewState {
+    return this._call ?? this._keptReview();
+  }
 
   get model(): EpiModel {
     return this._model;
@@ -1304,23 +1286,31 @@ export class Checkup implements IDisposable {
   }
 
   /**
-   * Why "What would a reviewer ask?" cannot be asked now, or null: the model
-   * of More questions does not run, or the notebook's cap holds it.
+   * Why no model can ask as a reviewer, or null: the settings turn its task
+   * off, or its model does not run.
+   */
+  reviewModelOff(): string | null {
+    return this._model.taskOff(reviewTask(this._model.settings.models));
+  }
+
+  /**
+   * Why "What would a reviewer ask?" cannot be asked now, or null: its model
+   * does not run, or the notebook's cap holds it.
    */
   reviewOff(): string | null {
-    const off = this._model.taskOff('questions');
+    const off = this.reviewModelOff();
     if (off) {
       return `A model would ask as a reviewer, and none answers: ${off}.`;
     }
-    if (this._model.capHolds('questions')) {
+    if (this._model.capHolds(reviewTask(this._model.settings.models))) {
       return "A model would ask as a reviewer, and the notebook's AI answers reached its cap.";
     }
     return null;
   }
 
   /**
-   * Ask the model chosen for More questions what a reviewer would ask: one
-   * call, which reads the code of the cells, their titles, what their
+   * Ask the model of cells and answers what a reviewer would ask: one call,
+   * which reads the code of the cells, their titles, what their
    * outputs show and what the rules found. With the data kept on this
    * machine, a model elsewhere gets no output text: the server cuts it.
    * The questions are kept in the notebook, and each is asked as other
@@ -1332,13 +1322,14 @@ export class Checkup implements IDisposable {
     }
     const off = this.reviewOff();
     if (off) {
-      this.review = { ...this.review, status: 'failed', error: off };
+      this._call = { ...this.review, status: 'failed', error: off };
       this._changed.emit();
       return;
     }
     const model = this._model;
-    const choice = choiceOf(model.settings.models, 'questions');
-    this.review = {
+    const { models } = model.settings;
+    const choice = choiceOf(models, reviewTask(models));
+    this._call = {
       status: 'asking',
       stage: 'starting',
       started: Date.now(),
@@ -1363,7 +1354,7 @@ export class Checkup implements IDisposable {
         this.reviewBody(choice),
         (event: StreamEvent) => {
           if (event.type === 'progress') {
-            this.review = { ...this.review, stage: event.stage };
+            this._call = { ...this.review, stage: event.stage };
             this._changed.emit();
           } else if (event.type === 'result') {
             got.by = writtenBy(choice, event.model, event.file);
@@ -1386,17 +1377,10 @@ export class Checkup implements IDisposable {
       setCheckupMeta(model.notebook, {
         review: { questions: got.questions, by: got.by, at }
       });
-      this.review = {
-        status: 'done',
-        stage: null,
-        started: null,
-        questions: this._options(got.questions, got.by),
-        by: got.by,
-        error: null
-      };
+      this._call = null;
     } else {
-      this.review = {
-        ...this.review,
+      this._call = {
+        ...this._keptReview(),
         status: 'failed',
         stage: null,
         error: `The AI model did not ask: ${(got.failure ?? 'it gave no answer').replace(/\.$/, '')}.`
@@ -1575,6 +1559,7 @@ export class Checkup implements IDisposable {
     }
   }
 
+  private _call: IReviewState | null = null;
   private _model: EpiModel;
   private _now: () => number;
   private _open = false;

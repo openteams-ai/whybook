@@ -1,19 +1,19 @@
 /**
- * Questions about the notebook itself, a prototype of design iterations
- * 1.67 to 1.70 in the plugin `whybook:checkup`, against the built
- * extension.
+ * Questions about the notebook itself (design iterations 1.67 to 1.70) in
+ * the plugin `whybook:checkup`, against the built extension.
  *
  * - The Check-up line at the end of the Exploration panel (1.68, D): folded,
  *   with no note before the first check-up; open, what the rules find, with
  *   no model and no run; then the day of the check-up.
- * - "What would a reviewer ask?": one call to the model of More questions,
- *   only on Ask, whose questions are answered as the view's others are.
+ * - With a connected model, no request for the Check-up until Ask.
+ * - "What would a reviewer ask?": one call to the model of Cells and
+ *   answers, only on Ask, whose questions are answered as the view's others
+ *   are.
  * - "Compare with statsmodels" in the menu of a cell that calls
  *   scikit-learn (1.68, C2): a branch that a model writes.
  * - The setting "Questions about the notebook" takes all of it away.
  * - The Check-up's icon on a notebook's tab (1.68, A3), on the tabs of
- *   Whybook views by default while the Check-up is on; the Check-up
- *   itself is off by default. checkupicon.spec.ts checks the icon itself,
+ *   Whybook views by default. checkupicon.spec.ts checks the icon itself,
  *   and the outline of the Check-up that the tab opens.
  *
  * No model is called: each test answers the model's routes itself, or the
@@ -23,7 +23,7 @@ import type { IJupyterLabPageFixture } from '@jupyterlab/galata';
 import { galata } from '@jupyterlab/galata';
 import type { Locator, Route } from '@playwright/test';
 
-import { expect, test } from './fixtures';
+import { expect, MODEL_ROUTES, test } from './fixtures';
 
 const KERNELSPEC = {
   display_name: 'Python 3 (ipykernel)',
@@ -35,7 +35,8 @@ const KERNELSPEC = {
 async function newNotebook(
   page: IJupyterLabPageFixture,
   file: string,
-  code: string[]
+  code: string[],
+  whybook?: Record<string, unknown>
 ): Promise<void> {
   const notebook = {
     cells: code.map((source, index) => ({
@@ -46,7 +47,7 @@ async function newNotebook(
       outputs: [],
       source
     })),
-    metadata: { kernelspec: KERNELSPEC },
+    metadata: { kernelspec: KERNELSPEC, ...(whybook ? { whybook } : {}) },
     nbformat: 4,
     nbformat_minor: 5
   };
@@ -235,34 +236,6 @@ const ANALYSIS = [
   'model_data = visits.merge(patients[["patient_id", "age", "height"]], on="patient_id", how="left")\nfit = smf.ols("pain ~ week + age", data=model_data).fit()\nfit.params'
 ];
 
-// The Check-up is off by default ("Questions about the notebook"): the
-// tests of this file turn it on, and those of a describe that sets its own
-// settings turn it on again there.
-test.use({
-  mockSettings: {
-    ...galata.DEFAULT_SETTINGS,
-    'whybook:checkup': { enabled: true }
-  }
-});
-
-test.describe('By default', () => {
-  test.use({ mockSettings: galata.DEFAULT_SETTINGS });
-
-  test('shows no Check-up and puts no icon on any tab', async ({
-    page,
-    tmpPath
-  }) => {
-    const file = `${tmpPath}/plain.ipynb`;
-    await newNotebook(page, file, ['x = 1']);
-    await open(page, file);
-    await expect(page.locator('.jp-Epi-exploration')).toBeVisible();
-    await expect(checkup(page)).toHaveCount(0);
-    await expect(page.locator('.lm-TabBar-tab[data-whybook-ask]')).toHaveCount(
-      0
-    );
-  });
-});
-
 test('folds the Check-up at the end of the Exploration panel, with no note before the first; open, it shows what the rules find, and keeps the day', async ({
   page,
   tmpPath
@@ -327,7 +300,7 @@ test('folds the Check-up at the end of the Exploration panel, with no note befor
   await expect(found).toContainText([
     '[6] ran after 3 cells below it, such as [3].',
     '[4] changed after it ran: its outputs come from older code.',
-    /^The last runs of 4 of the 5 cells took \d+\.\d s\. \[[13]\] .+ took \d+\.\d s of it \(\d+%\)\.$/,
+    /^The last runs of 4 of the 5 cells took [\d.]+ s\. \[[13]\] .+ took [\d.]+ s of it \(\d+%\)\.$/,
     '[5] fits fit, a linear model, and no cell reads its residuals.',
     'panel is made in [6], and no later cell uses it.'
   ]);
@@ -372,12 +345,67 @@ test('folds the Check-up at the end of the Exploration panel, with no note befor
   );
 });
 
+test('sends a connected model no request before Ask, in a notebook that opens for the first time', async ({
+  page,
+  tmpPath
+}) => {
+  await connected(page);
+  const sent: string[] = [];
+  page.on('request', request => {
+    const route = new URL(request.url()).pathname.split('/whybook/')[1];
+    if (MODEL_ROUTES.includes(route) && request.method() === 'POST') {
+      sent.push(route);
+    }
+  });
+  const file = `${tmpPath}/first.ipynb`;
+  await newNotebook(page, file, ANALYSIS);
+  await open(page, file);
+  await tab(page, 'first.ipynb').hover();
+  await checkup(page).locator('.jp-Epi-checkup-head').click();
+  const card = checkup(page).locator('.jp-Epi-checkup-question', {
+    hasText: 'What would a reviewer ask?'
+  });
+  // The first request is the one of the click; the fixture aborts it.
+  await card.getByRole('button', { name: 'Ask', exact: true }).click();
+  await expect(card.locator('.jp-Epi-error')).toBeVisible();
+  expect(sent).toEqual(['questions/review']);
+});
+
+test('shows the questions that a reviewer asked in a notebook that was closed since', async ({
+  page,
+  tmpPath
+}) => {
+  const file = `${tmpPath}/again.ipynb`;
+  await newNotebook(page, file, ['x = 1'], {
+    checkup: {
+      last: '2026-09-30T11:00:00.000Z',
+      review: {
+        at: '2026-09-30T11:00:00.000Z',
+        by: null,
+        questions: [
+          {
+            id: 'review:1',
+            text: 'Is one value enough?',
+            type: 'quality',
+            cell: 'cell-0',
+            why: 'Nothing varies.'
+          }
+        ]
+      }
+    }
+  });
+  await open(page, file);
+  await checkup(page).locator('.jp-Epi-checkup-head').click();
+  await expect(
+    checkup(page).locator('.jp-Epi-checkup-asked-text')
+  ).toContainText(['Is one value enough?']);
+});
+
 test.describe('With answers of one cell, a reviewer', () => {
   test.use({
     mockSettings: {
       ...galata.DEFAULT_SETTINGS,
-      'whybook:plugin': { answers: 'cell' },
-      'whybook:checkup': { enabled: true }
+      'whybook:plugin': { answers: 'cell' }
     }
   });
 
@@ -446,8 +474,8 @@ test.describe('With answers of one cell, a reviewer', () => {
     ).toBeVisible();
     expect(review.requests).toHaveLength(1);
     const sent = review.requests[0];
-    // The default of More questions: the fast model of the connected provider.
-    expect(sent.model).toBe('remote:fast');
+    // The connected model, as for cells and answers.
+    expect(sent.model).toBe('remote');
     expect(sent.cells.map((cell: any) => cell.label)).toEqual([
       '[1]',
       '[2]',
@@ -482,8 +510,7 @@ test.describe('With answers of one cell', () => {
   test.use({
     mockSettings: {
       ...galata.DEFAULT_SETTINGS,
-      'whybook:plugin': { answers: 'cell' },
-      'whybook:checkup': { enabled: true }
+      'whybook:plugin': { answers: 'cell' }
     }
   });
 
@@ -598,7 +625,7 @@ function askOpacity(icon: Locator): Promise<string> {
   return icon.evaluate(node => getComputedStyle(node, '::after').opacity);
 }
 
-test("with the Check-up on, puts its icon on the tab of a Whybook view, the setting's default, and not on JupyterLab's notebook view", async ({
+test("by default, puts its icon on the tab of a Whybook view, and not on JupyterLab's notebook view", async ({
   page,
   tmpPath
 }) => {
@@ -622,7 +649,7 @@ test.describe("With the Check-up's icon on the tab off", () => {
   test.use({
     mockSettings: {
       ...galata.DEFAULT_SETTINGS,
-      'whybook:checkup': { enabled: true, tabQuestion: 'off' }
+      'whybook:checkup': { tabQuestion: 'off' }
     }
   });
 
@@ -641,7 +668,7 @@ test.describe("With the Check-up's icon on the tabs of Whybook views", () => {
   test.use({
     mockSettings: {
       ...galata.DEFAULT_SETTINGS,
-      'whybook:checkup': { enabled: true, tabQuestion: 'whybook' }
+      'whybook:checkup': { tabQuestion: 'whybook' }
     }
   });
 
@@ -694,7 +721,7 @@ test.describe("With the Check-up's icon on every notebook's tab", () => {
   test.use({
     mockSettings: {
       ...galata.DEFAULT_SETTINGS,
-      'whybook:checkup': { enabled: true, tabQuestion: 'notebooks' }
+      'whybook:checkup': { tabQuestion: 'notebooks' }
     }
   });
 

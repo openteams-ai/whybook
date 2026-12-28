@@ -66,6 +66,7 @@ import {
   modelAvailable,
   modelName,
   otherProviderReason,
+  TASKS,
   withDataPolicy
 } from './models';
 import { modelGate } from './gate';
@@ -4257,7 +4258,8 @@ export class EpiModel implements IDisposable {
     }
     const choice = choiceOf(this.settings.models, task);
     if (choice === 'off') {
-      return 'AI is off for this task in the AI models panel';
+      const label = TASKS.find(item => item.id === task)?.label;
+      return `AI is off for ${label} in the AI models panel`;
     }
     if (isRemote(choice)) {
       return (

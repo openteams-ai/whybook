@@ -783,7 +783,7 @@ export function AIOffNote(props: { model: EpiModel }): JSX.Element | null {
  * A text with each "the AI models panel" in it as a link that opens the
  * panel of the notebook's toolbar.
  */
-function withPanelLink(model: EpiModel, text: string): React.ReactNode {
+export function withPanelLink(model: EpiModel, text: string): React.ReactNode {
   // The words are kept between the other parts, at the odd indexes.
   return text.split(/(the AI models panel)/i).map((part, index) =>
     index % 2 ? (
