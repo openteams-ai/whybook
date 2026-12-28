@@ -5,6 +5,7 @@
 ### Changed
 
 - The Check-up shows by default, at the end of the Exploration panel. It finds what stops a notebook when it runs from the top, slow cells and gaps, and calls an AI model only when you press Ask. Turn it off with "Questions about the notebook" in the Settings Editor.
+- "What would a reviewer ask?" reads every code cell and asks up to 15 questions, the most important first. Use "Review depth" to choose how long the model thinks.
 - Opening the Check-up no longer changes the notebook. The notebook keeps the day of a check-up only once one of its questions has an answer.
 
 ### Fixed

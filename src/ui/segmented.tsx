@@ -27,6 +27,8 @@ export function Segmented<T extends string>(props: {
   label: string;
   toolbar?: boolean;
   className?: string;
+  /** Shows the choice, and does not take another. */
+  disabled?: boolean;
 }): JSX.Element {
   const { value, options, onChange } = props;
   const buttons = React.useRef<(HTMLButtonElement | null)[]>([]);
@@ -82,6 +84,7 @@ export function Segmented<T extends string>(props: {
             // In a toolbar, the toolbar sets which item Tab reaches.
             tabIndex={props.toolbar ? undefined : checked ? 0 : -1}
             title={option.title}
+            disabled={props.disabled}
             data-value={option.value}
             className={`jp-Epi-segment${option.label ? '' : ' jp-mod-icon'}`}
             onClick={() => onChange(option.value)}

@@ -315,6 +315,20 @@ describe('choicesFor', () => {
     expect(remote.label).toBe('Remote AI model: opus');
     expect(remote.note).toMatch(/leave the machine$/);
   });
+
+  it('says that the printed text of all cells leaves the machine for a review', () => {
+    expect(choicesFor(STATUS, 'cells')[0].note).toMatch(
+      /for a review in the Check-up the code of all cells and their printed text leave the machine$/
+    );
+  });
+
+  it('leaves the printed text out of what leaves the machine for a review while the data stays on it', () => {
+    expect(
+      choicesFor({ ...STATUS, keep_data_local: true }, 'cells')[0].note
+    ).toMatch(
+      /for a review in the Check-up the code of all cells leave the machine$/
+    );
+  });
 });
 
 describe('local decision models', () => {

@@ -9,7 +9,7 @@ import { CommandRegistry } from '@lumino/commands';
 import { Signal } from '@lumino/signaling';
 
 import { checkupPlugin } from '../checkup';
-import { speedFindings } from '../model/checkup';
+import { checkupOf, checkupSettings, speedFindings } from '../model/checkup';
 import { attributed, withoutDrawing } from '../model/decisions';
 import type { Ask } from '../model/epimodel';
 import {
@@ -868,31 +868,79 @@ describe('the speed of the Check-up', () => {
   });
 });
 
+/** The plugin of the Check-up in a fake application, with these settings. */
+async function checkupWith(composite: Record<string, unknown>) {
+  const settings = {
+    composite,
+    changed: new Signal<unknown, void>({}),
+    set: jest.fn(async () => undefined)
+  };
+  const app = {
+    shell: {
+      widgets: () => [],
+      currentWidget: null,
+      activateById: () => undefined
+    },
+    docRegistry: { getWidgetFactory: () => undefined },
+    restored: Promise.resolve(),
+    commands: new CommandRegistry(),
+    contextMenu: { addItem: () => undefined },
+    contextMenuHitTest: () => null
+  };
+  // The plugin reads its settings, and settle() lets that finish.
+  void checkupPlugin.activate(
+    app as any,
+    { load: async () => settings } as any,
+    null
+  );
+  await settle();
+  return settings;
+}
+
+describe('the review depth in the settings of the Check-up', () => {
+  afterEach(() => {
+    Object.assign(checkupSettings, { reviewDepth: 'thorough', save: null });
+    viewExtensions.exploration.delete('whybook:checkup');
+  });
+
+  it('is the one that the next review takes', async () => {
+    await checkupWith({ enabled: true, reviewDepth: 'max' });
+    expect(checkupSettings.reviewDepth).toBe('max');
+  });
+
+  it('changes with the choice of the analyst on the card', async () => {
+    const settings = await checkupWith({ enabled: true });
+    checkupSettings.save?.('reviewDepth', 'quick');
+    expect(settings.set.mock.calls).toEqual([['reviewDepth', 'quick']]);
+  });
+
+  it('shows on the card of a view that is open', async () => {
+    const settings = await checkupWith({ enabled: true });
+    const { model } = benchModel([{ id: 'a', source: 'x = 1', count: 1 }]);
+    // The status request of the fake server fails first.
+    await settle();
+    (model as any).status = {
+      claude_available: true,
+      claude: { available: true, reason: null, setup: null, priced: true },
+      local_models: []
+    };
+    checkupOf(model).open();
+    const view = await mount(<RightPanel model={model} width={260} />);
+    settings.composite = { enabled: true, reviewDepth: 'max' };
+    await step(() => settings.changed.emit());
+    const chosen = view.host.querySelector(
+      '[aria-label="Review depth"] [aria-checked="true"]'
+    );
+    expect(chosen?.textContent).toBe('Max');
+    await view.unmount();
+    checkupOf(model).dispose();
+    model.dispose();
+  });
+});
+
 describe('the Check-up turned on in the settings', () => {
   it('shows in a view that is open, with no reload of the page', async () => {
-    const settings = {
-      composite: { enabled: false } as Record<string, unknown>,
-      changed: new Signal<unknown, void>({})
-    };
-    const app = {
-      shell: {
-        widgets: () => [],
-        currentWidget: null,
-        activateById: () => undefined
-      },
-      docRegistry: { getWidgetFactory: () => undefined },
-      restored: Promise.resolve(),
-      commands: new CommandRegistry(),
-      contextMenu: { addItem: () => undefined },
-      contextMenuHitTest: () => null
-    };
-    // The plugin reads its settings, and settle() lets that finish.
-    void checkupPlugin.activate(
-      app as any,
-      { load: async () => settings } as any,
-      null
-    );
-    await settle();
+    const settings = await checkupWith({ enabled: false });
     const { model } = benchModel([{ id: 'a', source: 'x = 1', count: 1 }]);
     const view = await mount(<RightPanel model={model} width={260} />);
     try {

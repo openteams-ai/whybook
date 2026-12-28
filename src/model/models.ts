@@ -220,7 +220,7 @@ function tierChoices(
   }
   const info = TASKS.find(entry => entry.id === task)!;
   // What the task sends, after what was measured of the model, if anything.
-  const sends = remoteSends(status, info.sends);
+  const sends = remoteSends(status, info);
   const provider = status?.claude?.provider ?? '';
   const name = providerName(provider);
   const tiers: IModelChoice[] = [];
@@ -281,6 +281,8 @@ export const TASKS: {
   help: string;
   /** What the task sends to the remote model. */
   sends: string;
+  /** What it sends too, unless the data stays on this machine. */
+  sendsData?: string;
   /** Whether a local model can do it: then the server's own and the models of the settings can. */
   local: boolean;
   /**
@@ -294,13 +296,14 @@ export const TASKS: {
     label: 'Cells and answers',
     help: 'Writes a cell when no template answers a question: an option marked "needs AI", or a question typed in a "Your own question" box. The cell comes with its summary, assumptions and follow-up questions. It also answers "What would a reviewer ask?" in the Check-up when you press Ask, unless you choose a model for More questions. Only the remote model can do this; with Off, those questions stay unanswered.',
     sends:
-      'the question, the code of nearby cells and summaries of the variables',
+      'the question, the code of nearby cells and summaries of the variables, and for a review in the Check-up the code of all cells',
+    sendsData: 'their printed text',
     local: false
   },
   {
     id: 'questions',
     label: 'More questions',
-    help: 'Writes more questions about what you dropped or clicked when you press "More questions from AI", and, with "Questions from a model" at always, the default, next to the templates each time you drag or click. Suggests other values of a constant whose kind no rule knows, from its chip. With "Find more defaults with AI" on, picks the library defaults that can change a cell\'s result, from the signatures of the functions it calls, for its chips. A model that you choose here in place of the default also answers "What would a reviewer ask?" in the Check-up. With "Explore in parallel" ticked under a "Your own question" box, writes the question of each branch. The questions that templates offer, and the values of a count of days or a threshold, need no model.',
+    help: 'Writes more questions about what you dropped or clicked when you press "More questions from AI", and, with "Questions from a model" at always, the default, next to the templates each time you drag or click. Suggests other values for a constant when you click its chip and Whybook has no rule for it. With "Find more defaults with AI" on, picks the library defaults that can change a cell\'s result, from the signatures of the functions it calls, for its chips. A model that you choose here in place of the default also answers "What would a reviewer ask?" in the Check-up. With "Explore in parallel" ticked under a "Your own question" box, writes the question of each branch. The questions that templates offer, and the values of a count of days or a threshold, need no model.',
     sends:
       'what the questions are about, with summaries of the variables, the name and code of a constant, the signatures of library functions, and a question that you type with the code of its cell',
     local: true,
@@ -555,10 +558,17 @@ export function remoteLabel(status: IServerStatus | null): string {
 }
 
 /** Where what the connected model reads goes: off the machine, unless the model runs on it. */
-function remoteSends(status: IServerStatus | null, sends: string): string {
-  return status?.claude?.local
-    ? `${sends} stay on this machine`
-    : `${sends} leave the machine`;
+function remoteSends(
+  status: IServerStatus | null,
+  task: { sends: string; sendsData?: string }
+): string {
+  const here = !!status?.claude?.local;
+  const withData = here || !status?.keep_data_local;
+  const sends =
+    task.sendsData && withData
+      ? `${task.sends} and ${task.sendsData}`
+      : task.sends;
+  return here ? `${sends} stay on this machine` : `${sends} leave the machine`;
 }
 
 /**
@@ -742,7 +752,7 @@ function rankingChoices(
   const remote: IModelChoice = {
     id: 'remote',
     label: remoteLabel(status),
-    note: `asked which question you will ask next: on 300 cells of public notebooks, asked again by dragging the variables they use, the first question had the type of the analyst's next question for 48% of them with Claude Opus 5.5, and 45% to 47% with GPT-6 Astra, Grok 4.7 and MiMo-V2.6-Pro, against 57% with the rules, built in; ${remoteSends(status, info.sends)}`,
+    note: `asked which question you will ask next: on 300 cells of public notebooks, asked again by dragging the variables they use, the first question had the type of the analyst's next question for 48% of them with Claude Opus 5.5, and 45% to 47% with GPT-6 Astra, Grok 4.7 and MiMo-V2.6-Pro, against 57% with the rules, built in; ${remoteSends(status, info)}`,
     available: reason === null,
     reason,
     download: null,
@@ -807,7 +817,7 @@ export function choicesFor(
   const remote: IModelChoice = {
     id: 'remote',
     label: remoteLabel(status),
-    note: remoteSends(status, info.sends),
+    note: remoteSends(status, info),
     available: reason === null,
     reason,
     download: null,

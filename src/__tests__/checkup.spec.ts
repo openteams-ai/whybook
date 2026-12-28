@@ -7,20 +7,24 @@
  */
 import './fakes/quiet';
 
+import type { ICodeCellModel } from '@jupyterlab/cells';
 import { NotebookModel } from '@jupyterlab/notebook';
 import { Signal } from '@lumino/signaling';
 
+import schema from '../../schema/checkup.json';
 import type { ICheckupCell } from '../model/checkup';
 import {
   Checkup,
   checkupFindings,
   checkupMeta,
   checkupNote,
+  checkupSettings,
   fitsInLoop,
   gapFindings,
   parameterNames,
   pythonsDiffer,
   reproduceFindings,
+  reviewDepthOf,
   reviewFindings,
   runSeconds,
   speedFindings,
@@ -891,6 +895,10 @@ describe('Another library for a cell', () => {
 describe('The check-up of a view', () => {
   const NOW = Date.parse('2026-09-30T12:00:00Z');
 
+  afterEach(() => {
+    Object.assign(checkupSettings, { reviewDepth: 'thorough', save: null });
+  });
+
   function notebook(extra: Record<string, unknown> = {}) {
     const source = 'olink = load_olink()';
     return {
@@ -1271,6 +1279,229 @@ describe('The check-up of a view', () => {
     await checkup.askReviewer();
     expect(checkup.review.status).toBe('failed');
     expect(checkup.review.questions).toHaveLength(1);
+    checkup.dispose();
+  });
+
+  /** What the reviewer reads of a notebook whose code cells all hold this code and print this text. */
+  function reviewed(count: number, source: string, printed: string): any[] {
+    const kept = notebook();
+    kept.cells = Array.from({ length: count }, (_, index) => ({
+      cell_type: 'code',
+      id: `cell-${index + 1}`,
+      source,
+      metadata: {},
+      execution_count: index + 1,
+      outputs: [{ output_type: 'stream', name: 'stdout', text: printed }]
+    }));
+    const { model } = benchModel(kept);
+    const checkup = new Checkup(model, { now: () => NOW });
+    const body = checkup.reviewBody('remote') as any;
+    checkup.dispose();
+    return body.cells;
+  }
+
+  it('gives the reviewer every code cell of a long notebook', () => {
+    expect(reviewed(60, 'x = 1', 'one').map(sent => sent.label)).toEqual(
+      Array.from({ length: 60 }, (_, index) => `[${index + 1}]`)
+    );
+  });
+
+  it('gives the reviewer up to 20,000 characters of the code of a cell', () => {
+    expect(reviewed(1, 'x'.repeat(25000), '')[0].code).toBe('x'.repeat(20000));
+  });
+
+  it('gives the reviewer up to 20,000 characters of what a cell prints', () => {
+    expect(reviewed(1, 'x = 1', '1'.repeat(25000))[0].text).toBe(
+      '1'.repeat(20000)
+    );
+  });
+
+  /** The bodies that the reviewer's calls get, each answered with this many questions. */
+  function reviewer(model: any, count = 1): any[] {
+    const bodies: any[] = [];
+    model.api.reviewQuestions = async (
+      body: unknown,
+      onEvent: (event: any) => void
+    ) => {
+      bodies.push(body);
+      onEvent({
+        type: 'result',
+        elapsed: 1,
+        model: 'fake-model',
+        questions: Array.from({ length: count }, (_, index) => ({
+          id: `review:${index + 1}`,
+          text: `Question ${index + 1}?`,
+          type: 'model',
+          cell: '[3]',
+          why: 'It matters.'
+        }))
+      });
+    };
+    return bodies;
+  }
+
+  /** A local model, which More questions has for the review too. */
+  function local(model: any): void {
+    connected(model);
+    model.status.local_models = [
+      { id: 'small', label: 'Small', available: true, reason: null }
+    ];
+    model.settings.models = { ...model.settings.models, questions: 'small' };
+  }
+
+  it('asks the reviewer at the review depth that the analyst chose', async () => {
+    const { model } = benchModel(notebook());
+    connected(model);
+    const bodies = reviewer(model);
+    const checkup = new Checkup(model, { now: () => NOW });
+    checkup.setReviewDepth('max');
+    await checkup.askReviewer();
+    expect(bodies.map(body => body.depth)).toEqual(['max']);
+    checkup.dispose();
+  });
+
+  it('asks a local reviewer with no review depth', async () => {
+    const { model } = benchModel(notebook());
+    local(model);
+    const bodies = reviewer(model);
+    const checkup = new Checkup(model, { now: () => NOW });
+    await checkup.askReviewer();
+    expect(bodies[0].model).toBe('small');
+    expect(bodies[0]).not.toHaveProperty('depth');
+    checkup.dispose();
+  });
+
+  it('keeps up to 15 questions of the reviewer', async () => {
+    const { model, nb } = benchModel(notebook());
+    connected(model);
+    reviewer(model, 20);
+    const checkup = new Checkup(model, { now: () => NOW });
+    await checkup.askReviewer();
+    expect(
+      checkupMeta(nb).review?.questions.map(question => question.text)
+    ).toEqual(
+      Array.from({ length: 15 }, (_, index) => `Question ${index + 1}?`)
+    );
+    checkup.dispose();
+  });
+
+  it("keeps the review depth with the reviewer's questions", async () => {
+    const { model, nb } = benchModel(notebook());
+    connected(model);
+    reviewer(model);
+    const checkup = new Checkup(model, { now: () => NOW });
+    checkup.setReviewDepth('quick');
+    await checkup.askReviewer();
+    expect(checkupMeta(nb).review?.depth).toBe('quick');
+    checkup.dispose();
+  });
+
+  it("keeps no review depth with a local reviewer's questions", async () => {
+    const { model, nb } = benchModel(notebook());
+    local(model);
+    reviewer(model);
+    const checkup = new Checkup(model, { now: () => NOW });
+    await checkup.askReviewer();
+    expect(checkupMeta(nb).review?.questions).toHaveLength(1);
+    expect(checkupMeta(nb).review).not.toHaveProperty('depth');
+    checkup.dispose();
+  });
+
+  it('keeps a question with the cell that the model read when the cells run again during the call', async () => {
+    const { model, nb } = benchModel(notebook());
+    connected(model);
+    reviewer(model);
+    const answer = model.api.reviewQuestions;
+    (model.api as any).reviewQuestions = async (body: any, onEvent: any) => {
+      // The question is about [3], which is another cell's label now.
+      [3, 4].forEach((count, index) => {
+        (nb.cells.get(index) as ICodeCellModel).executionCount = count;
+      });
+      expect(model.codeCells().map(shown => shown.label)).toEqual([
+        '[3]',
+        '[4]'
+      ]);
+      await answer.call(model.api, body, onEvent);
+    };
+    const checkup = new Checkup(model, { now: () => NOW });
+    await checkup.askReviewer();
+    expect(
+      checkupMeta(nb).review?.questions.map(question => question.cell)
+    ).toEqual(['fit']);
+    checkup.dispose();
+  });
+
+  it('saves the review depth that the analyst chose', () => {
+    const { model } = benchModel(notebook());
+    connected(model);
+    const save = jest.fn();
+    checkupSettings.save = save;
+    const checkup = new Checkup(model, { now: () => NOW });
+    checkup.setReviewDepth('max');
+    expect(save.mock.calls).toEqual([['reviewDepth', 'max']]);
+    checkup.dispose();
+  });
+
+  it('does not change the review depth while a call works', async () => {
+    const { model } = benchModel(notebook());
+    connected(model);
+    const save = jest.fn();
+    checkupSettings.save = save;
+    const checkup = new Checkup(model, { now: () => NOW });
+    (model.api as any).reviewQuestions = async () => {
+      checkup.setReviewDepth('max');
+    };
+    await checkup.askReviewer();
+    expect(checkup.reviewDepth).toBe('thorough');
+    expect(save).not.toHaveBeenCalled();
+    checkup.dispose();
+  });
+
+  it("keeps the call's review depth with its questions when another view changes the setting", async () => {
+    const { model, nb } = benchModel(notebook());
+    connected(model);
+    reviewer(model);
+    const answer = model.api.reviewQuestions;
+    (model.api as any).reviewQuestions = async (body: any, onEvent: any) => {
+      checkupSettings.reviewDepth = 'quick';
+      await answer.call(model.api, body, onEvent);
+    };
+    const checkup = new Checkup(model, { now: () => NOW });
+    await checkup.askReviewer();
+    expect(checkupMeta(nb).review?.depth).toBe('thorough');
+    checkup.dispose();
+  });
+
+  it.each(['deep', '', null, undefined, 3])(
+    'reads the saved review depth %p as thorough',
+    value => {
+      expect(reviewDepthOf(value)).toBe('thorough');
+    }
+  );
+
+  it('reads each choice of the setting "Review depth" as saved', () => {
+    const choices = schema.properties.reviewDepth.oneOf.map(
+      choice => choice.const
+    );
+    expect(choices.map(reviewDepthOf)).toEqual(choices);
+  });
+
+  it('has the default of the setting "Review depth" before the settings load', () => {
+    expect(checkupSettings.reviewDepth).toBe(
+      schema.properties.reviewDepth.default
+    );
+  });
+
+  it("folds the reviewer's questions after the first ones when the analyst asks again", async () => {
+    const { model } = benchModel(notebook());
+    connected(model);
+    reviewer(model, 15);
+    const checkup = new Checkup(model, { now: () => NOW });
+    await checkup.askReviewer();
+    checkup.toggleReview();
+    expect(checkup.isReviewUnfolded).toBe(true);
+    await checkup.askReviewer();
+    expect(checkup.isReviewUnfolded).toBe(false);
     checkup.dispose();
   });
 

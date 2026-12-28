@@ -60,7 +60,10 @@ class Whybook(Configurable):
     question_effort = Enum(
         EFFORT_LEVELS,
         default_value="low",
-        help="Effort level when Claude suggests questions.",
+        help=(
+            "Effort level when Claude suggests questions. 'What would a reviewer ask?' takes"
+            " its effort from Review depth, which the analyst chooses."
+        ),
     ).tag(config=True)
 
     solve_effort = Enum(
@@ -161,6 +164,21 @@ class Whybook(Configurable):
         ),
     )
 
+    budget_setting = Enum(
+        ["claude_budget_usd", "review_budget_usd"],
+        default_value="claude_budget_usd",
+        help=(
+            "The setting that caps the cost of the calls of one request: a copy of this config"
+            " names another one for a call with a cap of its own (questions/review.py). Not a"
+            " setting of the server."
+        ),
+    )
+
+    @property
+    def call_budget_usd(self) -> float:
+        """The cap on the cost of one call to a model, in US dollars, from the setting that holds for the request."""
+        return getattr(self, self.budget_setting)
+
     huggingface_client_id = Unicode(
         help=(
             "The client id of Whybook's Hugging Face OAuth app, a public app (no secret) with"
@@ -199,6 +217,15 @@ class Whybook(Configurable):
         help=(
             "Stop an agent run when its cost passes this many US dollars. A run makes"
             " several calls, so it has a cap of its own, above claude_budget_usd."
+        ),
+    ).tag(config=True)
+
+    review_budget_usd = Float(
+        3.0,
+        help=(
+            "Stop the call for 'What would a reviewer ask?' when its cost passes this many"
+            " US dollars. The model reads every code cell and thinks for longer than in the"
+            " other calls, so it has a cap of its own, above claude_budget_usd."
         ),
     ).tag(config=True)
 

@@ -12,7 +12,12 @@ import * as React from 'react';
 
 import { addCellItem, cellUnderMenu } from './cellmenu';
 import { checkupIcon } from './icons';
-import { checkupOf, existingCheckup } from './model/checkup';
+import {
+  checkupOf,
+  checkupSettings,
+  existingCheckup,
+  reviewDepthOf
+} from './model/checkup';
 import type { EpiModel } from './model/epimodel';
 import type { ICellAlternative } from './model/libraries';
 import {
@@ -368,16 +373,21 @@ export const checkupPlugin: JupyterFrontEndPlugin<void> = {
             const composite = settings.composite as {
               enabled?: unknown;
               tabQuestion?: unknown;
+              reviewDepth?: unknown;
             };
             enabled = composite.enabled === true;
             const tab = composite.tabQuestion;
             tabQuestion =
               tab === 'whybook' || tab === 'notebooks' ? tab : 'off';
+            checkupSettings.reviewDepth = reviewDepthOf(composite.reviewDepth);
             apply();
             switched.emit();
           };
           read();
           settings.changed.connect(read);
+          checkupSettings.save = (key, value) => {
+            void settings.set(key, value);
+          };
         })
         .catch(reason =>
           console.error('Failed to load the settings of the check-up.', reason)

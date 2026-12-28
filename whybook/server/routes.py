@@ -605,7 +605,8 @@ class ReviewQuestionsHandler(BaseHandler):
     """What a reviewer would ask about the whole notebook, from the model that writes cells and answers.
 
     The Check-up section of the view asks it when the analyst presses Ask
-    (design iteration 1.67): ``{"model", "cells", "findings", "context"}``.
+    (design iteration 1.67): ``{"model", "cells", "findings", "context", "depth"}``,
+    with a step of "Review depth" (``review.DEPTHS``).
     """
 
     @tornado.web.authenticated

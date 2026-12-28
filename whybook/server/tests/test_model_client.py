@@ -45,9 +45,9 @@ def replies(*answers, thought="I read the variables.\nA mean per arm answers it.
     return FunctionModel(reply, stream_function=stream, model_name="qwen3:8b")
 
 
-async def events_of(model, monkeypatch, connection=OLLAMA, key="a-key", **options):
+async def events_of(model, monkeypatch, connection=OLLAMA, key="a-key", schema=SCHEMA, config=None, **options):
     monkeypatch.setattr(model_client, "build_model", lambda chosen, key: model)
-    call = model_client.structured_call(connection, key, "prompt", schema=SCHEMA, system_prompt="s", config=Whybook(), effort="low", **options)
+    call = model_client.structured_call(connection, key, "prompt", schema=schema, system_prompt="s", config=config or Whybook(), effort="low", **options)
     return [event async for event in call]
 
 
@@ -68,6 +68,14 @@ async def test_three_answers_that_break_the_schema_end_in_an_error(monkeypatch):
     wrong = {"code": "x", "kind": "chart"}
     events = await events_of(replies(wrong, wrong, wrong, wrong), monkeypatch)
     assert events[-1]["type"] == "error"
+
+
+async def test_a_list_that_came_as_json_text_takes_no_second_request(monkeypatch):
+    answer = {"assumptions": ["the means are per patient"]}
+    schema = {"type": "object", "properties": {"assumptions": {"type": "array", "items": {"type": "string"}}}, "required": ["assumptions"]}
+    # The model has one reply: a second request would end in an error.
+    events = await events_of(replies({"assumptions": json.dumps(answer)}), monkeypatch, schema=schema)
+    assert (events[-1]["type"], events[-1].get("output")) == ("result", answer)
 
 
 async def test_a_refused_key_is_worded_plainly(monkeypatch):
@@ -131,13 +139,24 @@ def test_each_provider_gets_its_model_class_and_settings():
     # Zero data retention on OpenRouter by default, and thinking only for models Pydantic AI knows by name.
     # A request that turns it off (connection.for_request) gets every provider.
     assert model_client.model_settings(Connection(provider="openrouter", model="a/b"), config, "high") == {"thinking": "high", "openrouter_provider": {"zdr": True}}
-    assert model_client.model_settings(Connection(provider="openrouter", model="a/b"), Whybook(zero_data_retention=False), "max") == {"thinking": "xhigh"}
+    assert model_client.model_settings(Connection(provider="openrouter", model="a/b"), Whybook(zero_data_retention=False), "xhigh") == {"thinking": "xhigh"}
     assert model_client.model_settings(OLLAMA, config, "high") == {}
     assert model_client.model_settings(Connection(provider="anthropic", model="claude-sonnet-5"), config, "low") == {"thinking": "low"}
     assert model_client.model_settings(Connection(provider="huggingface", model="Qwen/Qwen3.8-27B:ovhcloud"), config, "high") == {}
     assert model_client.cost_limit(OLLAMA, 0.5) is None and model_client.cost_limit(Connection(provider="openrouter", model="a/b"), 0.5) == 0.5
     assert model_client.cost_limit(Connection(provider="google", model="gemini-3-pro"), 0.5) == 0.5
     assert model_client.cost_limit(Connection(provider="huggingface", model="Qwen/Qwen3.8-27B:ovhcloud"), 0.5) is None
+
+
+def test_the_effort_max_reaches_openrouter_as_it_is():
+    settings = model_client.model_settings(Connection(provider="openrouter", model="a/b"), Whybook(), "max")
+    assert settings["openrouter_reasoning"] == {"effort": "max", "enabled": True}
+
+
+@pytest.mark.parametrize("effort", ["high", "xhigh", "max"])
+def test_a_long_thought_leaves_room_for_the_answer_on_anthropic_s_api(effort):
+    settings = model_client.model_settings(Connection(provider="anthropic", model="claude-sonnet-5"), Whybook(), effort)
+    assert settings["max_tokens"] == 64_000
 
 
 def test_a_model_of_hugging_faces_router_gets_the_profile_of_its_family():
@@ -315,6 +334,17 @@ async def test_a_call_that_fails_after_a_priced_response_says_what_it_cost(monke
     events = await events_of(replies(bad, bad, bad), monkeypatch, connection=openrouter)
     assert "cost cap" in events[-1]["message"]
     assert events[-1]["cost_usd"] == pytest.approx(0.6)
+
+
+async def test_a_call_with_a_cap_of_its_own_stops_at_it(monkeypatch):
+    # Each answer costs $0.30 and breaks the schema: the second passes $0.40, and the third is not asked for.
+    priced_responses(monkeypatch, "0.3")
+    config = Whybook(claude_budget_usd=5.0, review_budget_usd=0.4)
+    config.budget_setting = "review_budget_usd"
+    sonnet = Connection(provider="openrouter", model="anthropic/claude-sonnet-5")
+    bad = {"code": "x", "kind": "chart"}
+    events = await events_of(replies(bad, bad, bad), monkeypatch, connection=sonnet, config=config)
+    assert events[-1]["message"].startswith("the call reached its cost cap (c.Whybook.review_budget_usd, $0.40")
 
 
 def test_the_schema_check_reads_numbers_and_flags():

@@ -15,7 +15,7 @@ import * as React from 'react';
 import { ServerConnection } from '@jupyterlab/services';
 
 import { checkupIcon } from '../icons';
-import { checkupOf } from '../model/checkup';
+import { checkupOf, checkupSettings } from '../model/checkup';
 import { storedAnalysis } from '../model/restore';
 import { CheckupSection } from '../ui/checkup';
 import { ExplorationPanel } from '../ui/exploration';
@@ -121,6 +121,50 @@ const KEPT_REVIEW = {
     }
   }
 };
+
+/** This many questions of a reviewer, as the notebook keeps them. */
+function keptReview(count: number): Record<string, unknown> {
+  const [question] = KEPT_REVIEW.checkup.review.questions;
+  const questions = Array.from({ length: count }, (_, index) => ({
+    ...question,
+    id: `review:${index + 1}`,
+    text: `Question ${index + 1}?`
+  }));
+  return { checkup: { review: { ...KEPT_REVIEW.checkup.review, questions } } };
+}
+
+/** A local model of the Jupyter server, and the choice that has it ask as a reviewer. */
+const LOCAL_MODEL = {
+  ...CONNECTED,
+  local_models: [{ id: 'small', label: 'Small', available: true, reason: null }]
+};
+const LOCAL_CHOICE = { questions: 'small' };
+
+/** The steps of "Review depth" on a card, and which one is chosen. */
+function depths(card: Element): HTMLButtonElement[] {
+  return Array.from(
+    card.querySelectorAll<HTMLButtonElement>(
+      '[role="radiogroup"][aria-label="Review depth"] [role="radio"]'
+    )
+  );
+}
+function chosenDepth(card: Element): (string | null)[] {
+  return depths(card)
+    .filter(step => step.getAttribute('aria-checked') === 'true')
+    .map(step => step.textContent);
+}
+
+/** The words of the reviewer's questions that show on a card. */
+function askedOn(card: Element): (string | undefined)[] {
+  return Array.from(card.querySelectorAll('.jp-Epi-checkup-asked-text')).map(
+    node => node.textContent?.replace(/ AI$/, '')
+  );
+}
+const numbered = (from: number, to: number) =>
+  Array.from(
+    { length: to - from + 1 },
+    (_, index) => `Question ${from + index}?`
+  );
 
 describe('The Check-up section', () => {
   it('is one folded line with no note before the first check-up, and opens on a click', async () => {
@@ -405,6 +449,242 @@ describe('The Check-up section', () => {
     ]);
     await view.unmount();
     checkup.dispose();
+  });
+});
+
+describe('The review depth on the card of the reviewer', () => {
+  const KEPT_HERE = { ...CONNECTED, keep_data_local: true };
+
+  afterEach(() => {
+    Object.assign(checkupSettings, { reviewDepth: 'thorough', save: null });
+  });
+
+  it('is one of three named steps', async () => {
+    const { cards, close } = await openSection(CONNECTED);
+    expect(depths(cards[0]).map(step => step.textContent)).toEqual([
+      'Quick',
+      'Thorough',
+      'Max'
+    ]);
+    await close();
+  });
+
+  it('is Thorough by default', async () => {
+    const { cards, close } = await openSection(CONNECTED);
+    expect(chosenDepth(cards[0])).toEqual(['Thorough']);
+    await close();
+  });
+
+  it('changes with a click on a step', async () => {
+    const { cards, close } = await openSection(CONNECTED);
+    await step(() => button(cards[0], 'Max').click());
+    expect(chosenDepth(cards[0])).toEqual(['Max']);
+    await close();
+  });
+
+  it.each([
+    ['quick', 'Thinks briefly and asks up to 5 questions'],
+    ['thorough', 'Thinks longer and asks up to 15 questions'],
+    ['max', 'Thinks longest, reads more output and asks up to 15 questions']
+  ] as const)(
+    'gives the words of the step %s beside Ask',
+    async (depth, does) => {
+      checkupSettings.reviewDepth = depth;
+      const { cards, close } = await openSection(CONNECTED);
+      const words = button(cards[0], 'Ask').parentElement!.querySelector(
+        '.jp-Epi-next-why'
+      )!.textContent!;
+      expect(words.split(' · ')).toEqual([
+        does,
+        expect.stringMatching(/\d s$|minute/)
+      ]);
+      await close();
+    }
+  );
+
+  it('leaves the outputs out of the words of Max while they stay on this machine', async () => {
+    checkupSettings.reviewDepth = 'max';
+    const { cards, close } = await openSection(KEPT_HERE);
+    expect(cards[0].querySelector('.jp-Epi-next-foot')?.textContent).toContain(
+      'Thinks longest and asks up to 15 questions'
+    );
+    await close();
+  });
+
+  it.each([
+    [
+      'the model reads the outputs',
+      CONNECTED,
+      'How long the model thinks, how many questions it asks, and how much of the outputs it reads.'
+    ],
+    [
+      'the outputs stay on this machine',
+      KEPT_HERE,
+      'How long the model thinks, and how many questions it asks.'
+    ]
+  ])(
+    'says on a click on its help icon what it changes while %s',
+    async (_, status, words) => {
+      const { cards, close } = await openSection(status);
+      const help = cards[0].querySelector<HTMLButtonElement>('.jp-Epi-help')!;
+      await step(() => help.click());
+      expect(cards[0].querySelector('.jp-Epi-help-text')?.textContent).toBe(
+        words
+      );
+      await close();
+    }
+  );
+
+  it('cannot be changed while a call works', async () => {
+    const { model, cards, close } = await openSection(CONNECTED);
+    (model.api as any).reviewQuestions = () => new Promise(() => undefined);
+    await step(() => button(cards[0], 'Ask').click());
+    expect(depths(cards[0]).map(step => step.disabled)).toEqual([
+      true,
+      true,
+      true
+    ]);
+    await close();
+  });
+
+  it('is the one of the call while the call works', async () => {
+    const { model, cards, close } = await openSection(CONNECTED);
+    (model.api as any).reviewQuestions = () => new Promise(() => undefined);
+    await step(() => button(cards[0], 'Ask').click());
+    // Another view changes the setting, and this one draws again.
+    checkupSettings.reviewDepth = 'quick';
+    await step(() => checkupOf(model).exported());
+    expect(chosenDepth(cards[0])).toEqual(['Thorough']);
+    await close();
+  });
+
+  it('does not show for a local model', async () => {
+    const { cards, close } = await openSection(LOCAL_MODEL, {}, LOCAL_CHOICE);
+    expect(button(cards[0], 'Ask').disabled).toBe(false);
+    expect(depths(cards[0]).length).toBe(0);
+    await close();
+  });
+
+  it.each([
+    ['More questions is off', 'off'],
+    ['the model chosen is of another provider', 'remote:openai:gpt-5.6']
+  ])('does not show while %s', async (_, questions) => {
+    const status = {
+      ...CONNECTED,
+      claude: { ...CONNECTED.claude, provider: 'openrouter' }
+    };
+    const { cards, close } = await openSection(status, {}, { questions });
+    expect(button(cards[0], 'Ask').disabled).toBe(true);
+    expect(depths(cards[0]).length).toBe(0);
+    await close();
+  });
+});
+
+describe('What the card of the reviewer says that a model reads', () => {
+  it.each([
+    [
+      'a connected model',
+      CONNECTED,
+      {},
+      'A model reads the code and the titles of all code cells, and what they print; long outputs are cut'
+    ],
+    [
+      'a connected model, with the data kept on this machine',
+      { ...CONNECTED, keep_data_local: true },
+      {},
+      'A model reads the code and the titles of all code cells; the outputs stay on this machine'
+    ],
+    [
+      'a model server on this machine, with the data kept on it',
+      {
+        ...CONNECTED,
+        claude: { ...CONNECTED.claude, local: true },
+        keep_data_local: true
+      },
+      {},
+      'A model on this machine reads the code and the titles of all code cells, and what they print; long outputs are cut'
+    ],
+    [
+      'a local model',
+      LOCAL_MODEL,
+      LOCAL_CHOICE,
+      'A model on this machine reads the last 12 code cells: their titles, and the start of their code and of what they print'
+    ]
+  ])('%s', async (_, status, models, words) => {
+    const { cards, close } = await openSection(status, {}, models);
+    expect(cards[0].querySelector('.jp-Epi-next-why')?.textContent).toBe(
+      `${words} · needs AI · one call`
+    );
+    await close();
+  });
+});
+
+describe('The questions of a reviewer on their card', () => {
+  it('are the first five before a click', async () => {
+    const { cards, close } = await openSection(CONNECTED, keptReview(15));
+    expect(askedOn(cards[0])).toEqual(numbered(1, 5));
+    await close();
+  });
+
+  it.each([
+    [15, 'Show 10 more questions'],
+    [6, 'Show 1 more question']
+  ])('of %i have a button that says "%s"', async (count, words) => {
+    const { cards, close } = await openSection(CONNECTED, keptReview(count));
+    expect(cards[0].querySelector('.jp-Epi-checkup-more')?.textContent).toBe(
+      words
+    );
+    await close();
+  });
+
+  it('have no button when they are five', async () => {
+    const { cards, close } = await openSection(CONNECTED, keptReview(5));
+    expect(askedOn(cards[0])).toEqual(numbered(1, 5));
+    expect(cards[0].querySelectorAll('.jp-Epi-checkup-more').length).toBe(0);
+    await close();
+  });
+
+  it('all show after a click on the button', async () => {
+    const { cards, close } = await openSection(CONNECTED, keptReview(15));
+    await step(() => button(cards[0], 'Show 10 more questions').click());
+    expect(askedOn(cards[0])).toEqual(numbered(1, 15));
+    await close();
+  });
+
+  it('are the first five again after a second click', async () => {
+    const { cards, close } = await openSection(CONNECTED, keptReview(15));
+    await step(() => button(cards[0], 'Show 10 more questions').click());
+    await step(() => button(cards[0], 'Hide 10 questions').click());
+    expect(askedOn(cards[0])).toEqual(numbered(1, 5));
+    await close();
+  });
+
+  it('have a button that tells a screen reader whether all show', async () => {
+    const { cards, close } = await openSection(CONNECTED, keptReview(15));
+    const more = cards[0].querySelector<HTMLElement>('.jp-Epi-checkup-more')!;
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    await step(() => more.click());
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    await close();
+  });
+
+  it('still all show when the panel is drawn again', async () => {
+    const { model, view, cards, close } = await openSection(
+      CONNECTED,
+      keptReview(15)
+    );
+    await step(() => button(cards[0], 'Show 10 more questions').click());
+    await view.render(<div />);
+    await view.render(<CheckupSection model={model} />);
+    expect(askedOn(view.host)).toEqual(numbered(1, 15));
+    await close();
+  });
+
+  it('all show on a click of a reader without a model', async () => {
+    const { cards, close } = await openSection(null, keptReview(15));
+    await step(() => button(cards[0], 'Show 10 more questions').click());
+    expect(askedOn(cards[0])).toEqual(numbered(1, 15));
+    await close();
   });
 });
 

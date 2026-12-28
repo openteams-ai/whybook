@@ -50,6 +50,10 @@ PRICED = ("openrouter", "anthropic", "openai", "google", "mistral")
 PLAN = ("chatgpt",)
 # The SDK that a provider's calls need, besides pydantic-ai-slim; the others need openai.
 SDKS = {"anthropic": "anthropic", "google": "google.genai", "mistral": "mistralai"}
+# Efforts at which a model of Anthropic's API can think past the 4,096 tokens that Pydantic AI allows an answer, thinking included.
+LONG_THOUGHT = ("high", "xhigh", "max")
+# The most that Claude Haiku 4.5 allows an answer: every other model of that API allows as many.
+ANTHROPIC_MAX_TOKENS = 64_000
 # How often the thought line may change, in seconds.
 THOUGHT_EVERY = 0.4
 
@@ -229,6 +233,11 @@ def model_settings(connection: Any, config: Whybook, effort: str | None, ignore:
     settings: dict[str, Any] = {}
     if effort and connection.provider in KNOWN_MODELS:
         settings["thinking"] = THINKING.get(effort, "medium")
+    if connection.provider == "anthropic" and effort in LONG_THOUGHT:
+        settings["max_tokens"] = ANTHROPIC_MAX_TOKENS
+    if connection.provider == "openrouter" and effort == "max":
+        # Pydantic AI sends OpenRouter "high" for each effort above it. OpenRouter takes "max", and lowers it for a model without it.
+        settings["openrouter_reasoning"] = {"effort": "max", "enabled": True}
     if connection.provider == "openrouter" and config.zdr:
         # Only the providers that keep no prompt or answer (research/model-access.md):
         # the server's lock, or the setting of the view that sent the request.
@@ -490,6 +499,7 @@ async def structured_call(
     broken: list[str] = []
 
     def check(value: Any) -> Any:
+        value = claude.read_lists(value, schema)
         problems = claude.matches(value, schema)
         if problems:
             broken[:] = problems[:3]
@@ -517,9 +527,9 @@ async def structured_call(
                 usage=usage,
                 usage_limits=UsageLimits(
                     request_limit=4,
-                    cost_limit=cost_limit(connection, config.claude_budget_usd),
+                    cost_limit=cost_limit(connection, config.call_budget_usd),
                     # Without a price of genai-prices, the cap holds as a number of tokens.
-                    total_tokens_limit=token_cap(price, config.claude_budget_usd),
+                    total_tokens_limit=token_cap(price, config.call_budget_usd),
                 ),
             ) as events:
                 async for event in events:
@@ -777,8 +787,9 @@ def reason(message: str, label: str, url: str | None, config: Whybook | None, si
     lowered = message.lower()
     # A cap that Pydantic AI holds as a cost, or as the tokens it pays for at a list price (token_cap).
     if "cost_limit" in lowered or "cost limit" in lowered or "total_tokens_limit" in lowered:
-        budget = getattr(config, "claude_budget_usd", 0.5)
-        return f"the call reached its cost cap (c.Whybook.claude_budget_usd, ${budget:.2f}, or c.Whybook.agent_budget_usd for an agent)."
+        setting = getattr(config, "budget_setting", "claude_budget_usd")
+        budget = getattr(config, setting, 0.5)
+        return f"the call reached its cost cap (c.Whybook.{setting}, ${budget:.2f}, or c.Whybook.agent_budget_usd for an agent)."
     if "request_limit" in lowered or "request limit" in lowered:
         return "the model did not answer in the form asked for within the calls allowed."
     if "data policy" in lowered or "zero data retention" in lowered or "zdr" in lowered:

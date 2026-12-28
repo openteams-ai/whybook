@@ -15,7 +15,8 @@ import { REVIEW_QUESTION } from '../model/agentreview';
 import type {
   Checkup,
   ICheckupFinding,
-  ICheckupQuestion
+  ICheckupQuestion,
+  ReviewDepth
 } from '../model/checkup';
 import { CHECKUP_GROUPS, checkupOf, checkupQuestions } from '../model/checkup';
 import type { EpiModel } from '../model/epimodel';
@@ -25,6 +26,7 @@ import { ReviewByAgent } from './agentreview';
 import {
   AITag,
   CodeText,
+  HelpButton,
   ProgressBar,
   aiOffReason,
   flash,
@@ -34,6 +36,7 @@ import {
   useSeconds,
   withPanelLink
 } from './common';
+import { Segmented } from './segmented';
 
 /** Draw again when the check-up changes. */
 function useCheckup(checkup: Checkup): void {
@@ -215,33 +218,46 @@ function QuestionCard(props: {
   onAsk: (() => void) | null;
   /** The words of the button: Ask, or Ask again once it answered. */
   askLabel?: string;
+  /** What the analyst chooses for the call: its control, and what the choice does, beside Ask. */
+  choice?: { control: JSX.Element; does: string } | null;
   children?: React.ReactNode;
 }): JSX.Element {
-  const { off } = props;
+  const { off, choice } = props;
+  const how = (
+    <span className="jp-Epi-next-why">
+      {props.how}
+      <span className={props.needsAI ? 'jp-Epi-needs' : undefined}>
+        {' '}
+        · {props.cost}
+      </span>
+    </span>
+  );
   return (
     <div className="jp-Epi-next jp-Epi-checkup-question">
       <div className="jp-Epi-next-text">
         <CodeText text={props.text} />
       </div>
       {props.onAsk && (
-        <div className="jp-Epi-next-foot">
-          <span className="jp-Epi-next-why">
-            {props.how}
-            <span className={props.needsAI ? 'jp-Epi-needs' : undefined}>
-              {' '}
-              · {props.cost}
-            </span>
-          </span>
-          <Button
-            small
-            className="jp-Epi-button jp-mod-styled jp-mod-accept"
-            disabled={!!off}
-            title={off ?? undefined}
-            onClick={props.onAsk}
-          >
-            {props.askLabel ?? 'Ask'}
-          </Button>
-        </div>
+        <>
+          {choice && how}
+          {choice?.control}
+          <div className="jp-Epi-next-foot">
+            {choice ? (
+              <span className="jp-Epi-next-why">{choice.does}</span>
+            ) : (
+              how
+            )}
+            <Button
+              small
+              className="jp-Epi-button jp-mod-styled jp-mod-accept"
+              disabled={!!off}
+              title={off ?? undefined}
+              onClick={props.onAsk}
+            >
+              {props.askLabel ?? 'Ask'}
+            </Button>
+          </div>
+        </>
       )}
       {props.children}
     </div>
@@ -278,11 +294,113 @@ function AddedQuestion(props: {
 
 const REVIEWER_QUESTION = 'What would a reviewer ask?';
 
+const REVIEW_DEPTH = 'Review depth';
+
+interface IReviewStep {
+  value: ReviewDepth;
+  label: string;
+  does: string;
+  /** What it does when the model reads the outputs, if that differs. */
+  doesWithOutputs?: string;
+  time: string;
+}
+
+/** The steps of "Review depth" (design iteration 1.183): what each does, and how long it takes. */
+const REVIEW_STEPS: IReviewStep[] = [
+  {
+    value: 'quick',
+    label: 'Quick',
+    does: 'Thinks briefly and asks up to 5 questions',
+    time: 'about 10 s'
+  },
+  {
+    value: 'thorough',
+    label: 'Thorough',
+    does: 'Thinks longer and asks up to 15 questions',
+    time: 'about 20 s'
+  },
+  {
+    value: 'max',
+    label: 'Max',
+    does: 'Thinks longest and asks up to 15 questions',
+    doesWithOutputs:
+      'Thinks longest, reads more output and asks up to 15 questions',
+    time: 'about 10 minutes'
+  }
+];
+
+function stepWords(step: IReviewStep, outputs: boolean): string {
+  const does = (outputs && step.doesWithOutputs) || step.does;
+  return `${does} · ${step.time}`;
+}
+
+/**
+ * "Review depth": one of the three steps, for the next call. While a call
+ * works, its step shows and does not change.
+ */
+function ReviewDepthChoice(props: {
+  checkup: Checkup;
+  depth: ReviewDepth;
+  outputs: boolean;
+}): JSX.Element {
+  const { checkup, depth, outputs } = props;
+  const [help, setHelp] = React.useState(false);
+  const helpText = outputs
+    ? 'How long the model thinks, how many questions it asks, and how much of the outputs it reads.'
+    : 'How long the model thinks, and how many questions it asks.';
+  return (
+    <>
+      <div className="jp-Epi-checkup-choice">
+        <span className="jp-Epi-tasklabel">
+          {REVIEW_DEPTH}
+          <HelpButton
+            label={REVIEW_DEPTH}
+            text={helpText}
+            open={help}
+            onToggle={() => setHelp(!help)}
+          />
+        </span>
+        <Segmented
+          label={REVIEW_DEPTH}
+          value={depth}
+          options={REVIEW_STEPS.map(step => ({
+            value: step.value,
+            label: step.label,
+            title: stepWords(step, outputs)
+          }))}
+          disabled={checkup.review.status === 'asking'}
+          onChange={value => checkup.setReviewDepth(value)}
+        />
+      </div>
+      {help && <div className="jp-Epi-help-text">{helpText}</div>}
+    </>
+  );
+}
+
+/** The last code cells that a local model reads: LOCAL_CELLS of whybook/server/questions/review.py. */
+const LOCAL_REVIEW_CELLS = 12;
+
+/**
+ * What the model of the reviewer's question reads. The outputs stay on this
+ * machine when the data does, unless the connected model runs here too.
+ */
+function reviewReads(checkup: Checkup, outputs: boolean): string {
+  if (checkup.hasLocalReviewer) {
+    return `A model on this machine reads the last ${LOCAL_REVIEW_CELLS} code cells: their titles, and the start of their code and of what they print`;
+  }
+  if (!outputs) {
+    return 'A model reads the code and the titles of all code cells; the outputs stay on this machine';
+  }
+  const here = checkup.model.status?.claude?.local ? ' on this machine' : '';
+  return `A model${here} reads the code and the titles of all code cells, and what they print; long outputs are cut`;
+}
+
 /**
  * "What would a reviewer ask?": one call to the model that writes cells and
- * answers, when the analyst presses Ask. Its questions show under it, each
- * asked with one click as other questions of the view are. Without a model,
- * only the questions that the notebook keeps show.
+ * answers, when the analyst presses Ask, at the review depth chosen beside
+ * it. Its questions show under it, each asked with one click as other
+ * questions of the view are. Without a model, only the questions that the
+ * notebook keeps show.
  */
 function ReviewerQuestion(props: { checkup: Checkup }): JSX.Element | null {
   const { checkup } = props;
@@ -291,24 +409,33 @@ function ReviewerQuestion(props: { checkup: Checkup }): JSX.Element | null {
   const asking = review.status === 'asking';
   const seconds = useSeconds(review.started ?? undefined, asking);
   const off = asking ? 'The model is asking' : checkup.reviewOff();
-  const local = model.keepDataLocal;
   const noModel = !asking && !!checkup.reviewModelOff() && !!aiOffReason(model);
   if (noModel && !review.questions.length) {
     return null;
   }
+  const outputs = !model.keepDataLocal || !!model.status?.claude?.local;
+  const step = REVIEW_STEPS.find(item => item.value === checkup.reviewDepth);
   return (
     <QuestionCard
       text={REVIEWER_QUESTION}
-      how={
-        local
-          ? 'A model reads the code and the titles of the cells; the outputs stay on this machine'
-          : 'A model reads the code of the cells, their titles and what their outputs show'
-      }
+      how={reviewReads(checkup, outputs)}
       cost="needs AI · one call"
       needsAI
       off={off}
       onAsk={noModel ? null : () => void checkup.askReviewer()}
       askLabel={review.status === 'done' ? 'Ask again' : 'Ask'}
+      choice={
+        step && {
+          control: (
+            <ReviewDepthChoice
+              checkup={checkup}
+              depth={step.value}
+              outputs={outputs}
+            />
+          ),
+          does: stepWords(step, outputs)
+        }
+      }
     >
       {asking && (
         <div className="jp-Epi-checkup-asking" role="status">
@@ -330,13 +457,49 @@ function ReviewerQuestion(props: { checkup: Checkup }): JSX.Element | null {
         </div>
       )}
       {review.questions.length > 0 && (
-        <ul className="jp-Epi-checkup-review">
-          {review.questions.map(option => (
-            <ReviewRow key={option.id} model={model} option={option} />
-          ))}
-        </ul>
+        <ReviewList checkup={checkup} questions={review.questions} />
       )}
     </QuestionCard>
+  );
+}
+
+/** The reviewer's questions that show before a click. */
+const FIRST_QUESTIONS = 5;
+
+/** The questions that a model asked as a reviewer: the first ones, and the others on a click. */
+function ReviewList(props: {
+  checkup: Checkup;
+  questions: IOption[];
+}): JSX.Element {
+  const { checkup, questions } = props;
+  const others = questions.slice(FIRST_QUESTIONS);
+  const open = checkup.isReviewUnfolded;
+  const Icon = open ? caretDownIcon : caretRightIcon;
+  const rows = (options: IOption[]) => (
+    <ul className="jp-Epi-checkup-review">
+      {options.map(option => (
+        <ReviewRow key={option.id} model={checkup.model} option={option} />
+      ))}
+    </ul>
+  );
+  return (
+    <>
+      {rows(questions.slice(0, FIRST_QUESTIONS))}
+      {others.length > 0 && (
+        <button
+          type="button"
+          className="jp-Epi-checkup-more"
+          title="The model puts the most important questions first"
+          aria-expanded={open}
+          onClick={() => checkup.toggleReview()}
+        >
+          <Icon.react tag="span" className="jp-Epi-checkup-caret" />
+          {open ? 'Hide' : 'Show'} {others.length}
+          {open ? '' : ' more'} question{others.length === 1 ? '' : 's'}
+        </button>
+      )}
+      {others.length > 0 && open && rows(others)}
+    </>
   );
 }
 

@@ -8,7 +8,8 @@
  * slow?", and the points of a review and the gaps that code can find. They
  * run when the analyst opens the Check-up section, and they run no cell.
  * "What would a reviewer ask?" is one call to the model of cells and answers
- * (reviewTask in ./models.ts), when the analyst presses Ask, never by itself.
+ * (reviewTask in ./models.ts), when the analyst presses Ask, never by itself,
+ * at the review depth that the analyst chose (design iteration 1.183).
  *
  * Opening the section does not change the notebook. Once one of the
  * check-up's questions has an answer, the notebook's metadata keeps the date,
@@ -1004,6 +1005,33 @@ export interface IReviewQuestion {
   cell: string | null;
 }
 
+/**
+ * How long the model thinks for "What would a reviewer ask?", how many
+ * questions it asks, and how much of the outputs it reads: the request names
+ * the step, and the server holds its limits (DEPTHS in
+ * whybook/server/questions/review.py).
+ */
+export type ReviewDepth = 'quick' | 'thorough' | 'max';
+
+export const DEFAULT_REVIEW_DEPTH: ReviewDepth = 'thorough';
+
+/** The review depth of a saved setting, with the default for any other value. */
+export function reviewDepthOf(value: unknown): ReviewDepth {
+  return value === 'quick' || value === 'thorough' || value === 'max'
+    ? value
+    : DEFAULT_REVIEW_DEPTH;
+}
+
+/**
+ * The settings that the check-ups of all views share. The plugin of
+ * ../checkup.ts reads them from JupyterLab's settings, and saves a change of
+ * the analyst there.
+ */
+export const checkupSettings: {
+  reviewDepth: ReviewDepth;
+  save: ((key: 'reviewDepth', value: ReviewDepth) => void) | null;
+} = { reviewDepth: DEFAULT_REVIEW_DEPTH, save: null };
+
 /** What the notebook keeps of the check-up, under `whybook.checkup`. */
 export interface ICheckupMeta {
   /** When a question of the check-up last had an answer: an ISO date and time. */
@@ -1013,7 +1041,13 @@ export interface ICheckupMeta {
   /** Each cell's last run time then, with a hash of its code. */
   times?: Record<string, { seconds: number; code: string }>;
   /** The questions that a model last asked as a reviewer. */
-  review?: { questions: IReviewQuestion[]; by: IWrittenBy | null; at: string };
+  review?: {
+    questions: IReviewQuestion[];
+    by: IWrittenBy | null;
+    at: string;
+    /** The review depth they were asked at: a local model has none. */
+    depth?: ReviewDepth;
+  };
 }
 
 /** The notebook's metadata with the check-up's key, which only this module reads. */
@@ -1128,15 +1162,19 @@ export interface IReviewState {
   /** The stage of the call, while it works. */
   stage: string | null;
   started: number | null;
+  /** The review depth of the call, while it works: a local model has none. */
+  depth: ReviewDepth | null;
   questions: IOption[];
   by: IWrittenBy | null;
   error: string | null;
 }
 
-/** At most this many code cells, and this much of each, go to the reviewer. */
-export const REVIEW_CELLS = 40;
-export const REVIEW_CODE_CHARS = 1500;
-export const REVIEW_TEXT_CHARS = 600;
+/** This much of each cell's code, and of what it prints, goes to the server, which cuts it to the review depth. */
+export const REVIEW_CODE_CHARS = 20000;
+export const REVIEW_TEXT_CHARS = 20000;
+
+/** The most questions that a review depth asks for. */
+export const REVIEW_QUESTIONS = 15;
 
 /** What the outputs of a cell show, as text: printed text and plain results, cut. */
 function outputsText(cell: ICheckupCell & { outputs: string[] }): string {
@@ -1169,6 +1207,45 @@ export class Checkup implements IDisposable {
    */
   get review(): IReviewState {
     return this._call ?? this._keptReview();
+  }
+
+  /** Whether a local model asks as a reviewer: it has no review depth, and reads the last cells alone. */
+  get hasLocalReviewer(): boolean {
+    const choice = this._reviewChoice();
+    return choice !== 'off' && !isRemote(choice);
+  }
+
+  /**
+   * The review depth of the call that goes on, or of the next one. Null for
+   * a local model, and while no model can ask as a reviewer.
+   */
+  get reviewDepth(): ReviewDepth | null {
+    if (this._call?.status === 'asking') {
+      return this._call.depth;
+    }
+    return isRemote(this._reviewChoice()) && !this.reviewModelOff()
+      ? checkupSettings.reviewDepth
+      : null;
+  }
+
+  /** The analyst chose a review depth, for every notebook. The call that goes on keeps its own. */
+  setReviewDepth(depth: ReviewDepth): void {
+    if (this.review.status === 'asking') {
+      return;
+    }
+    checkupSettings.reviewDepth = depth;
+    checkupSettings.save?.('reviewDepth', depth);
+    this._changed.emit();
+  }
+
+  /** Whether the reviewer's questions after the first ones show too: until the next Ask. */
+  get isReviewUnfolded(): boolean {
+    return this._reviewUnfolded;
+  }
+
+  toggleReview(): void {
+    this._reviewUnfolded = !this._reviewUnfolded;
+    this._changed.emit();
   }
 
   get model(): EpiModel {
@@ -1320,10 +1397,10 @@ export class Checkup implements IDisposable {
   }
 
   /**
-   * Ask the model of cells and answers what a reviewer would ask: one call,
-   * which reads the code of the cells, their titles, what their
-   * outputs show and what the rules found. With the data kept on this
-   * machine, a model elsewhere gets no output text: the server cuts it.
+   * Ask the model of cells and answers what a reviewer would ask: one call
+   * at the review depth, which reads the code of all code cells, their
+   * titles, what they print and what the rules found. With the data kept on
+   * this machine, a model elsewhere gets no output text: the server cuts it.
    * The questions are kept in the notebook, and each is asked as other
    * questions of the view are, with one click.
    */
@@ -1338,12 +1415,16 @@ export class Checkup implements IDisposable {
       return;
     }
     const model = this._model;
-    const { models } = model.settings;
-    const choice = choiceOf(models, reviewTask(models));
+    const choice = this._reviewChoice();
+    // Taken now: the setting can change during the call, and a cell that runs gets another label.
+    const depth = this.reviewDepth;
+    const read = model.codeCells().map(({ id, label }) => ({ id, label }));
+    this._reviewUnfolded = false;
     this._call = {
       status: 'asking',
       stage: 'starting',
       started: Date.now(),
+      depth,
       questions: [],
       by: null,
       error: null
@@ -1362,14 +1443,14 @@ export class Checkup implements IDisposable {
     };
     try {
       await model.api.reviewQuestions(
-        this.reviewBody(choice),
+        this.reviewBody(choice, depth),
         (event: StreamEvent) => {
           if (event.type === 'progress') {
             this._call = { ...this.review, stage: event.stage };
             this._changed.emit();
           } else if (event.type === 'result') {
             got.by = writtenBy(choice, event.model, event.file);
-            got.questions = this._fromServer(event.questions);
+            got.questions = this._fromServer(event.questions, read);
           } else if (event.type === 'error') {
             got.failure = event.message;
           }
@@ -1385,7 +1466,10 @@ export class Checkup implements IDisposable {
     this._stop = null;
     if (got.questions) {
       const at = new Date(this._now()).toISOString();
-      this._keep({ review: { questions: got.questions, by: got.by, at } });
+      const { questions, by } = got;
+      this._keep({
+        review: { questions, by, at, ...(depth ? { depth } : {}) }
+      });
       this._call = null;
     } else {
       this._call = {
@@ -1398,13 +1482,19 @@ export class Checkup implements IDisposable {
     this._changed.emit();
   }
 
-  /** What the reviewer reads: the code cells, what the rules found, and the notebook's context. */
-  reviewBody(choice: string): Record<string, unknown> {
-    const cells = this._cells().slice(-REVIEW_CELLS);
+  /**
+   * What the reviewer reads: the code cells, what the rules found, and the
+   * notebook's context, with the review depth of a connected model.
+   */
+  reviewBody(
+    choice: string,
+    depth: ReviewDepth | null = null
+  ): Record<string, unknown> {
     const found = this.findings();
     return {
       model: choice,
-      cells: cells.map(cell => ({
+      ...(depth ? { depth } : {}),
+      cells: this._cells().map(cell => ({
         id: cell.id,
         label: cell.label,
         title: cell.title,
@@ -1432,6 +1522,12 @@ export class Checkup implements IDisposable {
     this._model.context.saveState?.disconnect(this._onSave, this);
     this.times.dispose();
     Signal.clearData(this);
+  }
+
+  /** The model that asks as a reviewer, as the settings choose it. */
+  private _reviewChoice(): string {
+    const { models } = this._model.settings;
+    return choiceOf(models, reviewTask(models));
   }
 
   /** The code cells as the rules read them, with the kinds and text of their outputs. */
@@ -1463,16 +1559,18 @@ export class Checkup implements IDisposable {
     });
   }
 
-  /** The reviewer's questions as the server sends them, each with the id of its cell. */
-  private _fromServer(questions: unknown): IReviewQuestion[] {
-    const cells = this._model.codeCells();
+  /** The reviewer's questions as the server sends them, each with the id of its cell among those that the model read. */
+  private _fromServer(
+    questions: unknown,
+    cells: { id: string; label: string }[]
+  ): IReviewQuestion[] {
     const kinds = new Set(QUESTION_TYPES.map(type => type.id));
     return (Array.isArray(questions) ? questions : [])
       .filter(
         (item): item is Record<string, unknown> =>
           !!item && typeof item === 'object' && typeof item.text === 'string'
       )
-      .slice(0, 5)
+      .slice(0, REVIEW_QUESTIONS)
       .map((item, index) => {
         const label = typeof item.cell === 'string' ? item.cell : null;
         return {
@@ -1522,6 +1620,7 @@ export class Checkup implements IDisposable {
       status: kept ? 'done' : 'idle',
       stage: null,
       started: null,
+      depth: null,
       questions: kept ? this._options(kept.questions, kept.by) : [],
       by: kept?.by ?? null,
       error: null
@@ -1607,6 +1706,7 @@ export class Checkup implements IDisposable {
   }
 
   private _call: IReviewState | null = null;
+  private _reviewUnfolded = false;
   private _model: EpiModel;
   private _now: () => number;
   private _open = false;

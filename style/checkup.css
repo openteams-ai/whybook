@@ -126,6 +126,15 @@ button.jp-Epi-checkup-line:hover {
   text-decoration: underline;
 }
 
+/* "Review depth": in a narrow panel, its steps go under its name. */
+.jp-Epi-checkup-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  align-items: center;
+  font-size: var(--jp-ui-font-size0);
+}
+
 /* The questions that a model asked as a reviewer, under its card. */
 .jp-Epi-checkup-review {
   display: flex;

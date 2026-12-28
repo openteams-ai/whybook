@@ -1,14 +1,21 @@
 """The structured Claude call, with a fake Agent SDK: no call reaches Claude."""
 
+import json
 import sys
 import types
 from dataclasses import dataclass, field
+
+import pytest
 
 from whybook.server import claude
 from whybook.server.config import Whybook
 from whybook.server.solve import SCHEMA, SYSTEM_PROMPT
 
 CELL = {"summary": "Pain by week", "code": "x = 1", "assumptions": ["modelling: means"], "follow_up": []}
+# An answer whose one key is a list, as of questions.
+QUESTION = {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"], "additionalProperties": False}
+LIST_SCHEMA = {"type": "object", "properties": {"questions": {"type": "array", "items": QUESTION}}, "required": ["questions"], "additionalProperties": False}
+LIST = {"questions": [{"text": "Does pain fall with week?"}, {"text": 'Is the "arm" effect real?'}]}
 
 
 class FakeSDKError(Exception):
@@ -41,6 +48,12 @@ class AssistantMessage:
     content: list
 
 
+@dataclass
+class HookMatcher:
+    matcher: str | None = None
+    hooks: list = field(default_factory=list)
+
+
 def fake_sdk(replies):
     """An SDK whose query() answers with the next reply: a ResultMessage or an exception."""
     module = types.ModuleType("claude_agent_sdk")
@@ -68,6 +81,7 @@ def fake_sdk(replies):
     module.ThinkingBlock = ThinkingBlock
     module.TextBlock = TextBlock
     module.ResultMessage = ResultMessage
+    module.HookMatcher = HookMatcher
     module.query = query
     return module
 
@@ -92,6 +106,43 @@ def test_schema_check_reports_an_item_sent_instead_of_the_object():
     assert claude.matches(CELL, SCHEMA) == []
     # The lists hold strings: an assumption is never an object to send in place of the answer.
     assert SCHEMA["properties"]["assumptions"]["items"] == {"type": "string"}
+
+
+@pytest.mark.parametrize("text", [json.dumps(LIST), json.dumps(LIST["questions"])], ids=["the whole answer once more", "the list alone"])
+def test_a_list_that_came_as_json_text_is_read(text):
+    assert claude.read_lists({"questions": text}, LIST_SCHEMA) == LIST
+
+
+@pytest.mark.parametrize("text", ["Does pain fall with week?", '[{"text": 1}]', '{"questions": "[]"}', '{"answers": []}', '"[]"'])
+def test_a_text_that_holds_no_list_of_the_schema_stays_as_it_came(text):
+    answer = {"questions": text}
+    assert claude.read_lists(answer, LIST_SCHEMA) is answer
+
+
+def test_an_answer_that_fits_the_schema_keeps_its_text():
+    # The code of a cell can be a JSON text itself.
+    answer = {**CELL, "code": '["A", "B"]'}
+    assert claude.read_lists(answer, SCHEMA) is answer
+
+
+async def before_the_check(monkeypatch, answer):
+    """What the hook of a structured call tells the CLI to check in place of this answer, or None for the answer itself."""
+    sdk = fake_sdk([ResultMessage(structured_output=LIST)])
+    monkeypatch.setitem(sys.modules, "claude_agent_sdk", sdk)
+    [event async for event in claude.structured_call("{}", schema=LIST_SCHEMA, system_prompt="s", config=Whybook(), effort="low")]
+    [matcher] = sdk.options[0].hooks["PreToolUse"]
+    assert matcher.matcher == "StructuredOutput"
+    reply = await matcher.hooks[0]({"tool_name": "StructuredOutput", "tool_input": answer}, "toolu_1", {"signal": None})
+    return reply["hookSpecificOutput"]["updatedInput"] if reply else None
+
+
+async def test_the_cli_checks_the_list_that_came_as_text_once_it_is_read(monkeypatch):
+    assert await before_the_check(monkeypatch, {"questions": json.dumps(LIST)}) == LIST
+
+
+@pytest.mark.parametrize("answer", [LIST, {"questions": "no list"}], ids=["fits the schema", "holds no list"])
+async def test_the_cli_checks_any_other_answer_as_it_came(monkeypatch, answer):
+    assert await before_the_check(monkeypatch, answer) is None
 
 
 async def test_a_structured_output_failure_retries_as_plain_json(monkeypatch):
@@ -146,6 +197,24 @@ async def test_a_retry_stopped_by_the_cost_cap_says_so_in_short(monkeypatch):
         "the call reached its cost cap of $0.50 (c.Whybook.claude_budget_usd)."
     )
 
+
+
+def with_a_cap_of_its_own():
+    """The config of a call that review_budget_usd caps, and not claude_budget_usd."""
+    config = Whybook(review_budget_usd=2.5)
+    config.budget_setting = "review_budget_usd"
+    return config
+
+
+async def test_the_cli_stops_a_call_at_the_cap_of_its_setting(monkeypatch):
+    sdk = fake_sdk([ResultMessage(structured_output=CELL)])
+    monkeypatch.setitem(sys.modules, "claude_agent_sdk", sdk)
+    [event async for event in claude.structured_call("{}", schema=SCHEMA, system_prompt="s", config=with_a_cap_of_its_own(), effort="low")]
+    assert sdk.options[0].max_budget_usd == 2.5
+
+
+def test_a_call_over_its_cap_names_the_setting_that_an_administrator_changes():
+    assert claude.reason("Reached maximum budget ($2.5)", with_a_cap_of_its_own()) == "the call reached its cost cap of $2.50 (c.Whybook.review_budget_usd)."
 
 
 async def test_the_models_thinking_goes_to_the_view_as_it_comes(monkeypatch):

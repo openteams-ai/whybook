@@ -8,8 +8,9 @@
  *   check-up.
  * - With a connected model, no request for the Check-up until Ask.
  * - "What would a reviewer ask?": one call to the model of Cells and
- *   answers, only on Ask, whose questions are answered as the view's others
- *   are.
+ *   answers, only on Ask, at the review depth chosen on its card (1.183).
+ *   The first five questions show, and a button shows the others. They are
+ *   answered as the view's others are.
  * - "Compare with statsmodels" in the menu of a cell that calls
  *   scikit-learn (1.68, C2): a branch that a model writes.
  * - The setting "Questions about the notebook" takes all of it away.
@@ -403,6 +404,57 @@ test('shows the questions that a reviewer asked in a notebook that was closed si
   ).toContainText(['Is one value enough?']);
 });
 
+test('asks at the review depth that the analyst chose, and shows the first five of its questions until a click shows the others', async ({
+  page,
+  tmpPath
+}) => {
+  await connected(page);
+  const review = await answer(page, /\/whybook\/questions\/review(\?|$)/, [
+    {
+      type: 'result',
+      elapsed: 1.2,
+      model: 'fake/model',
+      questions: Array.from({ length: 15 }, (_, index) => ({
+        id: `review:${index + 1}`,
+        text: `Is value ${index + 1} enough?`,
+        type: 'quality',
+        cell: null,
+        why: 'Nothing varies.'
+      }))
+    }
+  ]);
+  const file = `${tmpPath}/depth.ipynb`;
+  await newNotebook(page, file, ['x = 1']);
+  await open(page, file);
+  await checkup(page).locator('.jp-Epi-checkup-head').click();
+  const card = checkup(page).locator('.jp-Epi-checkup-question', {
+    hasText: 'What would a reviewer ask?'
+  });
+  const depth = card.getByRole('radiogroup', { name: 'Review depth' });
+  await expect(depth.getByRole('radio', { name: 'Thorough' })).toBeChecked();
+  await depth.getByRole('radio', { name: 'Max' }).click();
+  await expect(depth.getByRole('radio', { name: 'Max' })).toBeChecked();
+  // JupyterLab's settings keep the choice.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async () =>
+          (
+            await (window as any).jupyterapp.serviceManager.settings.fetch(
+              'whybook:checkup'
+            )
+          ).raw
+      )
+    )
+    .toContain('"reviewDepth": "max"');
+  await card.getByRole('button', { name: 'Ask', exact: true }).click();
+  const questions = card.locator('.jp-Epi-checkup-asked');
+  await expect(questions).toHaveCount(5);
+  expect(review.requests.map(request => request.depth)).toEqual(['max']);
+  await card.getByRole('button', { name: 'Show 10 more questions' }).click();
+  await expect(questions).toHaveCount(15);
+});
+
 test.describe('With answers of one cell, a reviewer', () => {
   test.use({
     mockSettings: {
@@ -458,7 +510,7 @@ test.describe('With answers of one cell, a reviewer', () => {
       hasText: 'What would a reviewer ask?'
     });
     await expect(card).toContainText(
-      'A model reads the code of the cells, their titles and what their outputs show'
+      'A model reads the code and the titles of all code cells, and what they print; long outputs are cut'
     );
     // Opening the check-up asks no model.
     expect(review.requests).toEqual([]);

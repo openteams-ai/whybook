@@ -2,12 +2,15 @@
 
 The Check-up section of the Exploration panel asks it when the analyst
 presses Ask on "What would a reviewer ask?", never by itself (design
-iteration 1.67). The model reads the code of the code cells, their titles,
+iteration 1.67). The model reads the code of every code cell, their titles,
 the kinds of their outputs and what the outputs print, with what the view's
-rules found already, and asks at most five questions, each about one cell.
-The view lists the questions under the reviewer's card, each with the cell
-it is about, such as "About [5]", and a click asks it as the view's other
-questions are asked.
+rules found already, and asks questions, each about one cell. The view lists
+the questions under the reviewer's card, each with the cell it is about, such
+as "About [5]", and a click asks it as the view's other questions are asked.
+
+The step that the analyst chose as "Review depth" (``DEPTHS``) sets the effort
+of the model, how many questions it asks, and how much of each cell's outputs
+it reads. A local model has no depth.
 
 With each cell go the steps of its last run that changed the rows of a table,
 as the kernel counted them: a join that repeats some rows prints nothing.
@@ -20,22 +23,24 @@ table does. A model on this machine reads it all.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
-from dataclasses import dataclass
-from typing import Any, AsyncIterator
+from dataclasses import dataclass, replace
+from typing import Any, AsyncIterator, Callable
 
-from .. import claude, connection, local_models
+from .. import claude, connection, guard, local_models
 from ..config import Whybook
 from .claude_questions import frames_state
 from .models import TYPES, Context, InvalidRequest
 
-SYSTEM_PROMPT = """\
+# Both forms, with and without ORDER, were measured word for word: a change of a word needs a new measurement.
+INSTRUCTIONS = """\
 You review a data analysis in a Jupyter notebook, as a careful reviewer of a paper would. You
 never answer the questions.
 
-Ask at most 5 questions that a reviewer would ask about this analysis: about the design, the
-data, the models, the checks that were not run, and the claims that the outputs support. Each
+Ask at most {questions} questions that a reviewer would ask about this analysis: about the design, the
+data, the models, the checks that were not run, and the claims that the outputs support. {order}Each
 question is about one cell, which "cell" names by its label, such as "[5]", and can be answered
 with the notebook's data. Each question has at most 20 words, and names the variables and the
 columns as the code names them.
@@ -54,6 +59,9 @@ why is one sentence of at most 20 words.
 
 Answer once, with one JSON object whose only key is "questions": a list of objects, each with
 "text", "type", "cell" and "why". Never send one question on its own."""
+ORDER = """\
+Put
+them in the order of their importance for the main result, the most important first. """
 
 QUESTION = {
     "type": "object",
@@ -74,19 +82,45 @@ SCHEMA = {
     "additionalProperties": False,
 }
 
-# How much of the notebook the model reads.
-MAX_CELLS = 40
-CODE_CHARS = 1500
-TEXT_CHARS = 600
+
+@dataclass(frozen=True)
+class Depth:
+    """A step of "Review depth"."""
+
+    effort: str
+    # At most this many questions, the most important first when they are ranked.
+    questions: int
+    ranked: bool
+    # How much of what a cell's outputs print the model reads.
+    text_chars: int
+
+    @property
+    def system_prompt(self) -> str:
+        return INSTRUCTIONS.format(questions=self.questions, order=ORDER if self.ranked else "")
+
+
+DEPTHS = {
+    "quick": Depth(effort="low", questions=5, ranked=False, text_chars=4_000),
+    "thorough": Depth(effort="high", questions=15, ranked=True, text_chars=4_000),
+    "max": Depth(effort="max", questions=15, ranked=True, text_chars=20_000),
+}
+DEFAULT_DEPTH = "thorough"
+
+# How much of the notebook the model reads: every code cell.
+CODE_CHARS = 20_000
 MAX_FINDINGS = 20
 FINDING_CHARS = 300
 MAX_ROW_LINES = 6
 ROW_LINE_CHARS = 300
-MAX_QUESTIONS = 5
+# A longer prompt gets the code and the outputs of every cell cut shorter.
+MAX_PROMPT_CHARS = 400_000
 # A local model's context is 4,096 tokens: it reads the last cells, shorter.
 LOCAL_CELLS = 12
 LOCAL_CODE_CHARS = 400
 LOCAL_TEXT_CHARS = 200
+LOCAL_QUESTIONS = 5
+# The last cells whose labels its grammar holds.
+LOCAL_LABELS = 40
 # The kinds of outputs that the view names (OutputKind in src/model/notebook.ts).
 OUTPUT_KINDS = frozenset({"plot", "chart", "widget", "image", "table", "log", "text", "error", "progress"})
 
@@ -110,6 +144,7 @@ class ReviewRequest:
     cells: tuple[ReviewCell, ...]
     findings: tuple[str, ...]
     context: Context
+    depth: Depth
 
     @property
     def labels(self) -> frozenset[str]:
@@ -117,14 +152,18 @@ class ReviewRequest:
 
 
 def request_from_json(body: Any) -> ReviewRequest:
-    """The request as the view sends it: the code cells, what the rules found, and the notebook's context."""
+    """The request as the view sends it: the code cells, what the rules found, the notebook's context, and the review depth."""
     if not isinstance(body, dict):
         raise InvalidRequest("the body must be an object")
     cells = body.get("cells")
     if not isinstance(cells, list) or not cells:
         raise InvalidRequest("the review needs the notebook's code cells")
+    name = body.get("depth", DEFAULT_DEPTH)
+    if not isinstance(name, str) or name not in DEPTHS:
+        raise InvalidRequest(f"the review depth is one of {', '.join(DEPTHS)}")
+    depth = DEPTHS[name]
     read: list[ReviewCell] = []
-    for item in cells[-MAX_CELLS:]:
+    for item in cells:
         if not isinstance(item, dict) or not isinstance(item.get("code"), str) or not isinstance(item.get("label"), str):
             raise InvalidRequest("each cell needs a label and its code")
         outputs = item.get("outputs") if isinstance(item.get("outputs"), list) else []
@@ -136,7 +175,7 @@ def request_from_json(body: Any) -> ReviewRequest:
                 title=str(item.get("title") or "")[:160],
                 code=item["code"][:CODE_CHARS],
                 outputs=tuple(str(kind) for kind in outputs if str(kind) in OUTPUT_KINDS),
-                text=str(item.get("text") or "")[:TEXT_CHARS],
+                text=str(item.get("text") or "")[: depth.text_chars],
                 rows=tuple(str(line)[:ROW_LINE_CHARS] for line in rows[:MAX_ROW_LINES]),
             )
         )
@@ -146,6 +185,7 @@ def request_from_json(body: Any) -> ReviewRequest:
         cells=tuple(read),
         findings=tuple(str(finding)[:FINDING_CHARS] for finding in findings[:MAX_FINDINGS]),
         context=Context.from_json(body.get("context")),
+        depth=depth,
     )
 
 
@@ -174,8 +214,19 @@ def state_of(request: ReviewRequest, keep_local: bool) -> dict[str, Any]:
     return state
 
 
-def _questions(output: dict, request: ReviewRequest, origin: str) -> list[dict[str, Any]]:
-    """The model's questions, at most five, each with the label of a cell that the request holds, or null."""
+def prompt_of(request: ReviewRequest, keep_local: bool) -> str:
+    """What the model reads, as JSON. The limits of a long prompt go down until it has at most MAX_PROMPT_CHARS."""
+    code_chars, text_chars = CODE_CHARS, request.depth.text_chars
+    prompt = json.dumps(state_of(request, keep_local), indent=1)
+    while len(prompt) > MAX_PROMPT_CHARS and code_chars:
+        code_chars, text_chars = int(code_chars * 0.9), int(text_chars * 0.8)
+        cells = tuple(replace(cell, code=cell.code[:code_chars], text=cell.text[:text_chars]) for cell in request.cells)
+        prompt = json.dumps(state_of(replace(request, cells=cells), keep_local), indent=1)
+    return prompt
+
+
+def _questions(output: dict, request: ReviewRequest, origin: str, most: int) -> list[dict[str, Any]]:
+    """The model's first questions, at most ``most``, each with the label of a cell that the request holds, or null."""
     asked = {question.text.strip().lower() for question in request.context.asked}
     labels = request.labels
     questions = []
@@ -195,7 +246,7 @@ def _questions(output: dict, request: ReviewRequest, origin: str) -> list[dict[s
                 "origin": origin,
             }
         )
-        if len(questions) == MAX_QUESTIONS:
+        if len(questions) == most:
             break
     return questions
 
@@ -206,28 +257,35 @@ def _misfit(problems: list[str]) -> dict:
 
 async def generate(request: ReviewRequest, config: Whybook, keep_local: bool = False) -> AsyncIterator[claude.Event]:
     """Stream progress events, then a result event with the reviewer's questions."""
-    prompt = json.dumps(state_of(request, keep_local), indent=1)
-    async for event in connection.structured_call(
-        prompt,
-        schema=SCHEMA,
-        system_prompt=SYSTEM_PROMPT,
-        config=config,
-        effort=config.question_effort,
-    ):
+    config = copy.copy(config)
+    config.budget_setting = "review_budget_usd"
+
+    async def ask(emit: Callable[[claude.Event], None]) -> None:
+        async for event in connection.structured_call(
+            prompt_of(request, keep_local),
+            schema=SCHEMA,
+            system_prompt=request.depth.system_prompt,
+            config=config,
+            effort=request.depth.effort,
+        ):
+            emit(event)
+
+    # With pings while the model thinks: a proxy can close a stream that is silent for a minute.
+    async for event in guard.events(ask, []):
         if event["type"] == "result":
             output = event.pop("output")
             problems = claude.matches(output, SCHEMA)
             if problems:
                 yield _misfit(problems)
                 return
-            event["questions"] = _questions(output, request, "claude")
+            event["questions"] = _questions(output, request, "claude", request.depth.questions)
         yield event
 
 
 # A local model gets a grammar that holds each question to the schema and to
 # a length, and reads fewer cells, shorter.
 WORD = local_models.WORD
-LOCAL_SYSTEM_PROMPT = SYSTEM_PROMPT
+LOCAL_SYSTEM_PROMPT = INSTRUCTIONS.format(questions=LOCAL_QUESTIONS, order="")
 
 
 def local_schema(labels: frozenset[str]) -> dict[str, Any]:
@@ -238,7 +296,7 @@ def local_schema(labels: frozenset[str]) -> dict[str, Any]:
             "questions": {
                 "type": "array",
                 "minItems": 1,
-                "maxItems": MAX_QUESTIONS,
+                "maxItems": LOCAL_QUESTIONS,
                 "items": {
                     "type": "object",
                     "properties": {
@@ -269,6 +327,7 @@ def local_state(request: ReviewRequest) -> dict[str, Any]:
 
 async def generate_local(request: ReviewRequest, threads: int, check: str = "fast") -> AsyncIterator[dict]:
     """Stream progress events, then a result event with a local model's questions."""
+    request = replace(request, cells=request.cells[-LOCAL_LABELS:])
     async for event in local_models.ask_json(
         request.model, LOCAL_SYSTEM_PROMPT, local_state(request), local_schema(request.labels), 500, threads, "reading the notebook", check
     ):
@@ -278,5 +337,5 @@ async def generate_local(request: ReviewRequest, threads: int, check: str = "fas
             if problems:
                 yield _misfit(problems)
                 return
-            event["questions"] = _questions(output, request, "local")
+            event["questions"] = _questions(output, request, "local", LOCAL_QUESTIONS)
         yield event

@@ -356,7 +356,8 @@
   align-items: center;
 }
 
-.jp-Epi-where .jp-Epi-segmented {
+.jp-Epi-where .jp-Epi-segmented,
+.jp-Epi-checkup-choice .jp-Epi-segmented {
   flex-wrap: wrap;
   flex-shrink: 1;
 }
@@ -966,6 +967,16 @@
 .jp-Epi-segment:focus-visible {
   outline: var(--jp-focus-outline-width) solid var(--jp-focus-outline-color);
   outline-offset: 0;
+}
+
+/* A choice that cannot change now: the chosen segment stays as clear as before. */
+.jp-Epi-segment:disabled {
+  cursor: default;
+}
+
+.jp-Epi-segment:disabled[aria-checked='false'] {
+  opacity: 0.55;
+  color: var(--jp-ui-font-color2);
 }
 
 .jp-Epi-segment.jp-mod-icon {
@@ -3980,7 +3991,8 @@ button.jp-Epi-textoutput:hover,
   cursor: help;
 }
 
-.jp-Epi-cost-fold {
+.jp-Epi-cost-fold,
+.jp-Epi-checkup-more {
   display: flex;
   gap: 4px;
   align-items: center;

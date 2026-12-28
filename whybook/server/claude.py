@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import getpass
 import importlib.util
+import json
 import logging
 import math
 import os
@@ -204,16 +205,39 @@ def matches(value: Any, schema: dict[str, Any], path: str = "root") -> list[str]
     return []
 
 
+def read_lists(answer: Any, schema: dict[str, Any]) -> Any:
+    """The answer with the lists that came as JSON text read, or the answer as it came.
+
+    Claude Opus 5.6 often writes its whole answer once more as the text of the
+    list: ``{"questions": "{\\"questions\\": [...]}"}``. Only an answer that breaks
+    the schema changes, and only when it then fits the schema.
+    """
+    if not isinstance(answer, dict) or not matches(answer, schema):
+        return answer
+    read = dict(answer)
+    for key, sub in schema.get("properties", {}).items():
+        if sub.get("type") != "array" or not isinstance(answer.get(key), str):
+            continue
+        try:
+            value = json.loads(answer[key])
+        except ValueError:
+            return answer
+        read.update(value if isinstance(value, dict) else {key: value})
+    return answer if matches(read, schema) else read
+
+
 def json_from_text(text: str) -> Any:
     """The first JSON object in a reply, with or without a code fence."""
-    import json
-
     start = text.find("{")
     if start < 0:
         raise ValueError("the reply holds no JSON object")
     value, _ = json.JSONDecoder().raw_decode(text[start:])
     return value
 
+
+# The tool that takes the answer when a call has an output_format. The CLI checks its input against the schema,
+# and asks the model again when it does not fit.
+OUTPUT_TOOL = "StructuredOutput"
 
 # How much of the model's latest thought the view shows while it waits.
 THOUGHT_CHARS = 160
@@ -287,6 +311,13 @@ async def structured_call(
     def with_cost(event: Event) -> Event:
         return {**event, "cost_usd": state["cost"]} if state["cost"] is not None else event
 
+    async def before_the_check(call: dict[str, Any], tool_use_id: str | None, context: Any) -> dict[str, Any]:
+        """Hand the CLI an answer with its lists read: it refuses a list that came as text, and asks and pays for a second answer."""
+        read = read_lists(call["tool_input"], schema)
+        if read is call["tool_input"]:
+            return {}
+        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow", "updatedInput": read}}
+
     def options(structured: bool) -> Any:
         return sdk.ClaudeAgentOptions(
             system_prompt=system_prompt,
@@ -296,12 +327,13 @@ async def structured_call(
             skills=[],
             permission_mode="dontAsk",
             max_turns=4,
-            max_budget_usd=config.claude_budget_usd,
+            max_budget_usd=config.call_budget_usd,
             model=config.claude_model,
             cli_path=config.claude_cli_path,
             effort=effort,
             cwd=_workdir(),
             output_format={"type": "json_schema", "schema": schema} if structured else None,
+            hooks={"PreToolUse": [sdk.HookMatcher(matcher=OUTPUT_TOOL, hooks=[before_the_check])]} if structured else None,
             extra_args={"no-session-persistence": None},
             # The prompt holds the notebook's text, and the CLI reads and sends any file that an @path in it names.
             verbatim_prompts=True,
@@ -373,7 +405,7 @@ def reason(message: str, config: Whybook) -> str:
     """Why a call failed, in words the analyst can act on. The server log keeps the message as it came."""
     lowered = message.lower()
     if "maximum budget" in lowered:
-        return f"the call reached its cost cap of ${config.claude_budget_usd:.2f} (c.Whybook.claude_budget_usd)."
+        return f"the call reached its cost cap of ${config.call_budget_usd:.2f} (c.Whybook.{config.budget_setting})."
     # The SDK's message names the CLI and its path; the CLI's own messages for
     # a missing or refused login say "Not logged in · Please run /login" and
     # "Invalid API key · Fix external API key" (Claude Code 2.x).

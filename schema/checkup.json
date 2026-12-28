@@ -33,6 +33,26 @@
         }
       ],
       "default": "whybook"
+    },
+    "reviewDepth": {
+      "title": "Review depth",
+      "description": "For \"What would a reviewer ask?\" in the Check-up: how long the model thinks, how many questions it asks, and how much of the outputs it reads.",
+      "type": "string",
+      "oneOf": [
+        {
+          "const": "quick",
+          "title": "Quick: think briefly, and ask up to 5 questions"
+        },
+        {
+          "const": "thorough",
+          "title": "Thorough: think longer, and ask up to 15 questions"
+        },
+        {
+          "const": "max",
+          "title": "Max: think longest, read more output, and ask up to 15 questions"
+        }
+      ],
+      "default": "thorough"
     }
   },
   "additionalProperties": false
