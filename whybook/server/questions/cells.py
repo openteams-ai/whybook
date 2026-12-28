@@ -243,9 +243,8 @@ def modelled_frames(cells: list[CellInfo], context: Context) -> list[str]:
 
     A cell with a formula of the outcome models the frame that its model call
     names as its data, else each frame that it reads and does not make. The
-    loop of [5] in the Brazil fires notebook fits each formula on ``sub``, a
-    name that the loop sets to ``d`` and to subsets of it, so the frame that
-    the cell reads is ``d``.
+    cell can fit each formula in a loop on ``sub``, a name that the loop sets
+    to ``d`` and to subsets of it: the frame that the cell reads is ``d``.
     """
     found: list[str] = []
     for cell in cells:
@@ -263,9 +262,9 @@ def outcome_frames(context: Context, cells: list[CellInfo] | None = None) -> lis
 
     The frames that the analysis models come first (``modelled_frames``),
     then the others from the smallest, which averages cheapest per unit. A
-    frame with no rows is none of them: the loop of [2] in the Brazil fires
-    notebook leaves ``match`` with the panel's columns and no row, and a
-    model fitted on it failed with a ValueError.
+    frame with no rows is none of them: a loop that looks up a row can leave
+    ``match`` with the panel's columns and no row, and a model fitted on it
+    fails with a ValueError.
     """
     if not context.outcome:
         return []
@@ -1497,9 +1496,9 @@ def next_steps(cells: list[CellInfo], context: Context, groups: dict[str, list[d
 def _association_plan(sources: list[str], column: str, frame: str, context: Context) -> str | None:
     """Code for "How does column relate to the outcome?" on the first of ``sources`` that holds the column or joins it from ``frame``.
 
-    The analysis of the CXCL13 case models ``d_os``, which keeps 6 columns
-    and no key, so a column of the patients' table joins onto ``df``, the
-    frame that ``d_os`` comes from.
+    An analysis can model ``d_os``, which keeps the columns of the outcome and
+    no key, so a column of the patients' table joins onto ``df``, the frame
+    that ``d_os`` comes from.
     """
     result = codegen.identifier(f"{column}_vs_{context.outcome}")
     # A frame with no rows has no value to join.

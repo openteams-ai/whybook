@@ -1,6 +1,6 @@
 /**
  * The dates inside sample IDs, which the server's rule of a date code reads
- * (design iteration 1.170): in PanSeer, six digits of TSH-PL180513004 read
+ * (design iteration 1.170): six digits of TSH-PL180513004 read
  * as a date, in the index of `info` and in the lists of each group.
  */
 import './fakes/quiet';

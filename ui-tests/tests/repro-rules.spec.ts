@@ -14,9 +14,9 @@
  *   the profile shifts most. An ID that numbers mice, such as MouseID, asks
  *   that question in place of how MouseID relates to the outcome.
  * - The layout of a figure shows after the other chips of its card.
- * - Lists of sample IDs with a date inside, one list per group as in
- *   PanSeer, ask whether the date code is confounded with the groups, and
- *   the answer names the groups that share no code.
+ * - Lists of sample IDs with a date inside, one list per group, ask whether
+ *   the date code is confounded with the groups, and the answer names the
+ *   groups that share no code.
  * - A model fitted without the weights of a survey asks whether the weights
  *   change it, and the answer names the term whose p-value crosses 0.05.
  * - Mice of 8 donors, each donor with one diagnosis, modelled row by row,
@@ -25,9 +25,9 @@
  * - The donor dropped onto the diagnosis answers whether the donor is
  *   nested within the diagnosis with no model (design iteration 1.173).
  * - A panel of states over years, whose loops leave frames with its columns,
- *   one of them with no row, as in the Brazil fires notebook, asks once how
- *   a column that no cell uses relates to the outcome, and the answer fits
- *   the frame that the loop of models reads.
+ *   one of them with no row, asks once how a column that no cell uses
+ *   relates to the outcome, and the answer fits the frame that the loop of
+ *   models reads.
  *
  * No model is called: the server has no model connected, and the fixture
  * aborts each request to a model's route.
@@ -59,7 +59,7 @@ const FIGURE = [
   'import matplotlib.pyplot as plt\n\nfig, axes = plt.subplots(2, 1, sharex=True)\nMIN_READS = 100'
 ];
 
-/** Lists of IDs of three groups, as in PanSeer: post samples share the code 181205 with healthy samples, and pre samples share none. */
+/** Lists of IDs of three groups: post samples share the code 181205 with healthy samples, and pre samples share none. */
 const ID_LISTS = [
   'healthy_samples = [f"TSH-PL{d}{i:03d}" for d, n in [("180316", 20), ("181205", 30)] for i in range(1, n + 1)]\npost_samples = [f"TSH-PL{d}{i:03d}" for d, n in [("180510", 25), ("181205", 5)] for i in range(101, 101 + n)]\npre_samples = [f"TSH-PL180513{i:03d}" for i in range(1, 26)]',
   'negative_leavein = healthy_samples[:25]\nlen(negative_leavein)'
@@ -78,9 +78,9 @@ const DONORS = [
 ];
 
 /**
- * 12 states over 12 years, as in the Brazil fires notebook: a loop over the
- * states and their total leaves match with the panel's columns and no row,
- * and a loop of models fits d and a subset of it.
+ * 12 states over 12 years: a loop over the states and their total leaves
+ * match with the panel's columns and no row, and a loop of models fits d and
+ * a subset of it.
  */
 const PANEL = [
   'import numpy as np\nimport pandas as pd\n\nrng = np.random.default_rng(3)\nyears = np.tile(np.arange(2013, 2025), 12)\nd = pd.DataFrame({"state": np.repeat([f"S{i:02d}" for i in range(12)], 12), "year": years, "fires": rng.poisson(300, 144), "hosp": rng.poisson(1000, 144), "post2021": (years >= 2021).astype(int)})\n# The rows of each state, then the total, which matches no state.\nfor row in [*d["state"].unique(), "Total"]:\n    match = d[d["state"] == row]\nlen(match)',

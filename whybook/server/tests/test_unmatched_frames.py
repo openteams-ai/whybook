@@ -7,9 +7,9 @@ its two rows are two ways to compute a variance, not two people. A table of
 results holds neither the outcome nor a key of the outcome's frame, so no
 row of it matches a row of the data.
 
-The Brazil fires notebook (research/paper_reproductions/case-fires-brazil.md)
-checks its panel ``d`` against the sources in loops of [2], which leave
-``sub``, ``match`` and ``q`` with the panel's columns. Worth asking next
+A notebook on fires and hospital admissions checks its panel ``d`` against the
+sources in loops of [2], which leave ``sub``, ``match`` and ``q`` with the
+panel's columns. Worth asking next
 listed "How does post2021_cobertura_metodologia relate to hosp?" once for
 each frame. Asked, the question fitted ``match``, which has no row, and
 failed with "ValueError: zero-size array to reduction operation maximum
@@ -119,7 +119,7 @@ def test_the_answer_fits_the_data_of_the_model_before_a_smaller_frame():
 
 
 def test_a_column_that_the_data_of_the_model_cannot_join_goes_on_the_frame_it_comes_from():
-    # The CXCL13 case: the Cox model reads d_os, outcome columns of df with no key, and the patients' table joins onto df.
+    # The Cox model reads d_os, outcome columns of df with no key, and the patients' table joins onto df.
     cells = [
         CellInfo(
             "c9",

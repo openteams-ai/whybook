@@ -1,6 +1,6 @@
 [
  {
-  "case": "six digits of a date fused with a serial, as in PanSeer",
+  "case": "six digits of a date fused with a serial",
   "ids": [
    "TSH-PL180513004",
    "TSH-PL180513005",

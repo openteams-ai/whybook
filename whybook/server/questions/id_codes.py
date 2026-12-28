@@ -1,8 +1,8 @@
 """The rule of a date inside sample IDs, crossed with the groups that the analysis compares (design iteration 1.170).
 
-In PanSeer (Chen et al. 2020), every sample ID holds six digits that read as
-a date, as 180513 of TSH-PL180513004, and no pre-diagnosis sample shares a
-code with a healthy sample. No column held the code, so the batch rule
+In one analysis, every sample ID holds six digits that read as a date, as
+180513 of TSH-PL180513004, and no pre-diagnosis sample shares a code with a
+healthy sample. No column held the code, so the batch rule
 (1.163) had nothing to ask about. The kernel's listing finds a date inside
 the IDs of a frame's index, of a column of text, and of a list, a tuple, a
 set or an array (``id_date`` in kernel_code/inspect_variables.py). It also

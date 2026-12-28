@@ -2,7 +2,7 @@
 
 Sharon et al. (2019) tested 206 mice where each of 8 donors gave 16 to 37 of
 them, and each donor had one diagnosis; Rackaityte et al. (2020) compared
-samples of which each fetus gave up to seven; a run of data-to-paper joined
+samples of which each fetus gave up to seven; another analysis joined
 the intervals of each worker to the worker's infection, so that the outcome
 repeats on 1 to 6 rows. With no model, Whybook raised none of these. The
 kernel's listing now gives the columns whose values repeat over the rows of a
@@ -183,7 +183,7 @@ def test_a_column_of_groups_that_only_repeats_is_no_unit():
 
 
 def test_a_column_whose_values_mostly_hold_one_row_each_is_no_unit():
-    # PanSeer's checked notebook: the stage of each cancer as text holds 61 rows in 29 values, and one date code each.
+    # The stage of each cancer as text holds 61 rows in 29 values, and one date code each.
     frames = {
         "in_2009": {
             "rows": 61,
@@ -287,7 +287,7 @@ def test_a_name_says_that_it_names_a_unit_when_its_words_name_a_unit_or_its_id(n
 
 
 def test_a_measure_of_a_household_is_no_unit():
-    # The coding agents' benchmark: household_size, 1 to 8 people, beside a model of the outcome on treatment.
+    # household_size, 1 to 8 people, beside a model of the outcome on treatment.
     frames = {
         "df": {
             "rows": 2000,

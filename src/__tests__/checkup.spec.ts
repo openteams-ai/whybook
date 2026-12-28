@@ -351,7 +351,7 @@ describe('The review that code can find', () => {
   });
 
   it('names the cell that fits a model of scikit-learn, not a later cell whose loop makes a name of the same text', () => {
-    // In the glioblastoma notebook, [11] fits m in a loop, and the
+    // [11] fits m in a loop, and the
     // comprehension of [12] loops over modules as m.
     const fit = cell(
       'fit',
@@ -498,9 +498,9 @@ describe('The review that code can find', () => {
   });
 
   it('reads no draw in a comment, nor in the definition and the calls of a function of the notebook', () => {
-    // The glioblastoma notebook seeds its generator in [1], and [9] has a
-    // comment "bootstrap (patients, within cohort)"; survshap-breast's
-    // bootstrap takes its seed from its default.
+    // [1] seeds its generator, [9] has a comment "bootstrap (patients,
+    // within cohort)", and the bootstrap of [10] takes its seed from its
+    // default.
     const findings = reviewFindings(
       [
         cell('a', 1, 'rng = np.random.default_rng(20261014)'),

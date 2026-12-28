@@ -1,10 +1,9 @@
 """The survey rule (design iteration 1.171): a frame that carries a survey design, and a cell that leaves the design out.
 
-The runs of data-to-paper fitted BRFSS 2015 with no weights, and with the
-weights and the clusters the interaction that a paper reported went from
-p = 1.9e-7 to p = 0.069. A frame that holds a survey weight, beside strata
-or primary sampling units, now asks "Does model2 change with the survey
-weights of df?" about a cell that fits a model on it without them, and
+A model of BRFSS fitted without the weights and the clusters can give an
+interaction that the design does not support. A frame that holds a survey
+weight, beside strata or primary sampling units, now asks "Does model2 change
+with the survey weights of df?" about a cell that fits a model on it without them, and
 ``whybook.weighted`` answers with no model. A body weight, such as
 ``Weight_kg``, asks nothing.
 """
@@ -25,13 +24,13 @@ BRFSS_STATS = {
     "_PSU": {"unique": 200000, "min": 2015000001, "max": 2015023000},
 }
 
-# The cells of run A1 of data-to-paper, on a table with the weights.
+# A model by a formula, on a table with the weights.
 A1 = [
     ("load", 'df = pd.read_csv("brfss.csv")'),
     ("table0", "df0 = df.groupby('Diabetes_binary')['PhysActivity'].agg(['mean', 'std'])"),
     ("model2", 'model2 = smf.logit("Diabetes_binary ~ PhysActivity*BMI + Age", data=df).fit()'),
 ]
-# The cells of run A4, a model on arrays made from a cleaned frame.
+# A model on arrays made from a cleaned frame.
 A4 = [
     ("clean", "df_cleaned = df[df.lt(90).all(axis=1)]"),
     (

@@ -2,12 +2,11 @@
 
 BRFSS, NHANES and NHIS sample people with unequal chances, by strata and
 clusters, and give each respondent a weight: the people that the respondent
-stands for. The runs of data-to-paper fitted BRFSS 2015 unweighted, and with
-the weights and the clusters, the interaction that a paper reported went from
-p = 1.9e-7 to p = 0.069. A frame that holds such a design asks "Does [4]
-change with the survey weights of df?" about a cell that fits a model, runs a
-test or takes means on it without the weights, and ``whybook.weighted``
-answers with no model.
+stands for. A model fitted without the weights and the clusters can give an
+interaction that the design does not support. A frame that holds such a design
+asks "Does [4] change with the survey weights of df?" about a cell that fits a
+model, runs a test or takes means on it without the weights, and
+``whybook.weighted`` answers with no model.
 
 The design is found by the parts of the columns' names and by their values,
 never by the name of a survey: a weight, such as ``_LLCPWT``, ``WTMEC2YR`` or

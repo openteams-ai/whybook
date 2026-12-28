@@ -2,7 +2,7 @@
 
 Sharon et al. (2019) tested mice where each of 8 donors gave 16 to 37 of
 them, Rackaityte et al. (2020) compared samples where each fetus gave up to
-three, and a run of data-to-paper joined a table of intervals to one of
+three, and another analysis joined a table of intervals to one of
 infections, so that each worker's outcome repeats on 1 to 6 rows. Each
 analysis counted rows where the unit was larger. The kernel's listing gives,
 for the columns of a frame whose values repeat over its rows, how many rows

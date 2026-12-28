@@ -509,7 +509,7 @@ def test_who_is_in_the_rows_of_a_range_counts_rows_units_and_levels(capsys):
 
 
 def test_the_share_of_a_flag_runs_from_the_first_level_to_the_last_when_the_levels_have_an_order(capsys):
-    # As in the NICU case of data-to-paper: meconium recovered in 29 of 115 infants before the guideline (PrePost 0) and 3 of 106 after (1).
+    # Meconium recovered in 29 of 115 infants before the guideline (PrePost 0) and 3 of 106 after (1).
     nicu = pd.DataFrame({"PrePost": [0] * 115 + [1] * 106, "MeconiumRecovered": [1] * 29 + [0] * 86 + [1] * 3 + [0] * 103})
     explore.cross_table(nicu, "PrePost", "MeconiumRecovered")
     assert capsys.readouterr().out.startswith("MeconiumRecovered 1: from 25% (0) to 3% (1) over the 2 levels of PrePost.\n")

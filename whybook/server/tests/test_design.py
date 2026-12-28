@@ -5,10 +5,10 @@ those that hold every group, as the ENCODE comparison of human and mouse
 tissues needs: 4 of its 5 lanes held one species. ``sample_order`` names the
 place where the profile of a table of samples shifts most, as the fetal gut
 table of Rackaityte et al. needs: after sample 80, 1616L. ``code_in_ids``
-finds a date inside sample IDs and says which groups share no code, as
-PanSeer needs: no pre-diagnosis sample shares a code with a healthy sample.
+finds a date inside sample IDs and says which groups share no code: no
+pre-diagnosis sample shares one with a healthy sample.
 ``weighted`` refits a model with the weights and the clusters of a survey,
-as the BRFSS runs of data-to-paper need. ``unit_repeats`` says how the rows
+as models of BRFSS need. ``unit_repeats`` says how the rows
 repeat a unit and compares the groups on the means of each unit, as the
 mice of 8 donors need. ``nesting`` and ``combinations`` answer whether two
 columns are nested or crossed, and which of their combinations hold rows.
@@ -223,8 +223,8 @@ def test_finds_the_date_inside_the_ids_where_the_kernels_listing_finds_it(case):
     assert ((found.format, found.digits, found.run) if found else None) == ((expected["format"], expected["digits"], expected["run"]) if expected else None)
 
 
-def panseer_lists():
-    """Lists of IDs with the codes of PanSeer's groups and their counts of samples, each code numbering its samples on."""
+def dated_lists():
+    """Lists of IDs of three groups that hold these codes and counts of samples, each code numbering its samples on."""
     groups = {
         "healthy": {"180309": 2, "180316": 48, "180323": 37, "180410": 21, "180417": 31, "180424": 17, "180703": 10, "180706": 13, "181128": 93, "181205": 142},
         "post_diagnosis": {"171221": 11, "180504": 68, "180508": 51, "180510": 83, "181205": 10},
@@ -242,8 +242,8 @@ def panseer_lists():
     return lists
 
 
-def test_says_which_groups_of_panseer_share_no_code(capsys):
-    table = whybook.code_in_ids(panseer_lists())
+def test_says_which_groups_share_no_code(capsys):
+    table = whybook.code_in_ids(dated_lists())
     assert lines(capsys) == [
         "In the 828 IDs, the first 6 of the 9 digits after TSH-PL read as a date, YYMMDD: 17 codes from 2017-12-21 to 2018-12-05.",
         "16 of 17 codes hold one group only.",
@@ -256,7 +256,7 @@ def test_says_which_groups_of_panseer_share_no_code(capsys):
 
 
 def test_names_the_levels_of_the_column_of_a_frame_whose_index_holds_the_ids(capsys):
-    lists = panseer_lists()
+    lists = dated_lists()
     ids = [item for items in lists.values() for item in items]
     info = pd.DataFrame({"Sample Type": ["Healthy"] * 414 + ["Post-Diagnosis"] * 223 + ["Pre-Diagnosis"] * 191}, index=ids)
     table = whybook.code_in_ids(info, "Sample Type")
@@ -265,14 +265,14 @@ def test_names_the_levels_of_the_column_of_a_frame_whose_index_holds_the_ids(cap
 
 
 def test_reads_the_ids_of_a_column(capsys):
-    lists = panseer_lists()
+    lists = dated_lists()
     sheet = pd.DataFrame({"sample": lists["healthy"] + lists["pre_diagnosis"], "group": ["healthy"] * 414 + ["pre"] * 191})
     whybook.code_in_ids(sheet, "group", ids="sample")
     assert lines(capsys)[-1] == "No pre sample shares a code with any healthy sample."
 
 
 def test_counts_a_sample_on_many_rows_of_a_long_table_once(capsys):
-    lists = panseer_lists()
+    lists = dated_lists()
     ids = lists["healthy"] + lists["post_diagnosis"]
     long = pd.DataFrame({"sample": ids * 3, "group": (["healthy"] * 414 + ["post"] * 223) * 3, "gene": ["A"] * 637 + ["B"] * 637 + ["C"] * 637})
     table = whybook.code_in_ids(long, "group", ids="sample")
@@ -294,7 +294,7 @@ def test_finds_no_batch_where_every_code_holds_both_groups_evenly(capsys):
 
 
 def test_leaves_out_the_ids_of_another_form_and_says_how_many(capsys):
-    lists = panseer_lists()
+    lists = dated_lists()
     whybook.code_in_ids({"healthy": lists["healthy"] + [f"BC_Lung_ND{n}" for n in range(1, 9)], "pre_diagnosis": lists["pre_diagnosis"]})
     assert lines(capsys)[:2] == [
         "In 605 IDs, the first 6 of the 9 digits after TSH-PL read as a date, YYMMDD: 13 codes from 2018-01-23 to 2018-12-05.",
