@@ -352,7 +352,7 @@ export const TASKS: {
     label: 'Question order',
     help: 'Orders the questions offered for what you drag or click, for cells, for a text, and under "Worth asking next". The rules score each question at once, from its type, the data and the questions asked so far, and the list shows in their order. A model then scores the questions again, and the list takes its order when the answer comes, with the model named above it. While the pointer is on the list, the questions stay where they are, and the note above them shows the model\'s order on a click. Questions about a table, a plot or a picture keep the rules\' order. With a local model, no data leaves the machine.',
     sends:
-      'the offered questions, the names and sizes of the variables selected, the titles of the last 20 cells and the questions asked so far',
+      'the offered questions, the names and sizes of the variables selected, the titles of up to 20 cells above the question and the questions asked so far',
     local: true,
     notes: {
       'gemma-4-e2b':

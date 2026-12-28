@@ -9,8 +9,8 @@ server (``local_models.rank_questions``), or a decision model
 (``decision_models.py``), with one choice over the questions (``choice_body``).
 
 What each sees: the questions, the names, kinds and sizes of the variables
-selected, the titles of the last 20 cells, the questions already asked, and
-the mode. No data leaves the machine with a local model.
+selected, the titles of up to 20 cells, the asked one last, the questions
+already asked, and the mode. No data leaves the machine with a local model.
 """
 
 from __future__ import annotations
@@ -25,10 +25,12 @@ from .. import connection, decision_models, local_models, privacy, tiers
 from ..config import Whybook
 from ..decision_models import DecisionModel
 from .marks import plain
-from .models import Context, InvalidRequest, Selection
+from .models import Context, InvalidRequest, Selection, titles_around
 
 MAX_QUESTIONS = 30
 MAX_TEXT = 300
+# research/ranking-placement.md measured the order with the titles of 20 cells and none after them.
+MAX_TITLES = 20
 
 # The prediction prompt of research/ranking-placement.md, "Language models as
 # rankers": what the analyst asks next, the default. On 300 drops rebuilt from
@@ -104,8 +106,9 @@ def request_from_json(body: Any) -> dict[str, Any]:
 def state_of(request: dict[str, Any]) -> dict[str, Any]:
     """What the models read of the notebook; with the data on this machine, the selection as names, kinds and sizes."""
     context: Context = request["context"]
+    titles = titles_around([plain(title) for title in context.cells], context.cell_index, so_far=MAX_TITLES, after=0)
     state: dict[str, Any] = {
-        "analysis_so_far": [plain(title) for title in context.cells[-20:]],
+        "analysis_so_far": titles["analysis_so_far"],
         "already_asked": [plain(question.text) for question in context.asked],
         "mode": context.mode,
     }

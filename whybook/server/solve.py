@@ -26,7 +26,7 @@ from typing import Any, AsyncIterator
 from . import claude, codegen, connection, database_urls, databases, languages, privacy
 from .config import Whybook
 from .questions import files, tables
-from .questions.models import TYPES, InvalidRequest, Selection, Variable
+from .questions.models import TYPES, InvalidRequest, Selection, Variable, asked_place, titles_around
 
 MAX_VARIABLES = 25
 MAX_COLUMNS = 30
@@ -307,7 +307,8 @@ class SolveRequest:
     cell: dict[str, str] | None
     variables: list[dict[str, Any]]
     packages: dict[str, Any]
-    cells: list[str]
+    # The titles of the cells around the asked one, by the field of the prompt that holds them.
+    titles: dict[str, Any]
     previous_attempt: dict[str, str] | None
     # Names the notebook's cells define, imports included.
     defined: frozenset[str] = frozenset()
@@ -373,7 +374,7 @@ class SolveRequest:
             cell=cell,
             variables=_trim_variables(data.get("variables") or [], mentioned),
             packages=packages,
-            cells=[str(cell) for cell in cells[-20:]],
+            titles=titles_around([str(cell) for cell in cells], **asked_place(data)),
             previous_attempt=previous,
             defined=frozenset(str(name) for name in (data.get("defined") or [])[:2000]),
             about=str(data["about"])[:500] if data.get("about") else None,
@@ -415,7 +416,7 @@ class SolveRequest:
             "selected": selected,
             "variables": self.variables,
             "packages": self.packages,
-            "analysis_so_far": self.cells,
+            **self.titles,
             "language": self.language,
         }
         if self.cell:

@@ -41,6 +41,9 @@ VISITS = {"visits": {"rows": 1428, "columns": {"patient_id": "id", "week": "int"
 WEEK = {"name": 'visits["week"]', "label": "week", "kind": "numeric", "parent": "visits", "tag": "int"}
 CRP = {"name": 'visits["crp_mg_l"]', "label": "crp_mg_l", "kind": "numeric", "parent": "visits", "tag": "num"}
 
+# The titles of a notebook of 50 cells.
+TITLES = [f"[{number}] Step {number}" for number in range(1, 51)]
+
 # The first answer of the pain diary's agent (pain step 10), as the notebook keeps it.
 NO_ARM = {
     "question": "Does treatment arm B change how pain evolves over the first six months?",
@@ -222,6 +225,12 @@ async def test_the_model_reads_what_agents_found_unless_the_data_stays_here(mode
     assert claude_questions.found_from_json("no list") == []
 
 
+async def test_the_model_reads_the_cells_after_the_asked_one_apart(model):
+    await result_of({"source": WEEK}, {"frames": VISITS, "cells": TITLES, "cell_index": 4})
+    prompt = model.seen[0]["prompt"]
+    assert (prompt["analysis_so_far"], prompt.get("cells_after")) == (TITLES[:5], TITLES[5:])
+
+
 async def test_the_prompt_asks_for_the_columns_of_each_question_and_the_answer_may_leave_them_out(model):
     question = claude_questions.SCHEMA["properties"]["questions"]["items"]
     assert question["properties"]["columns"] == {"type": "array", "items": {"type": "string"}}
@@ -263,6 +272,12 @@ async def test_a_local_model_reads_the_two_newest_findings_and_its_questions_are
     assert [question["text"] for question in events[-1]["questions"]] == ["How many readings per home_id are there"]
     assert [item["question"] for item in seen["user"]["found_so_far"]] == [NO_ARM["question"], "second"]
     assert all(len(item["answer"]) <= 300 for item in seen["user"]["found_so_far"])
+
+
+def test_a_local_model_reads_the_8_cells_that_end_with_the_asked_one():
+    context = Context.from_json({"frames": VISITS, "cells": TITLES, "cell_index": 19})
+    state = claude_questions.local_state(Selection.from_json({"source": WEEK}), context, [])
+    assert [state.get(field) for field in ("analysis_so_far", "cells_after", "cells_left_out")] == [TITLES[12:20], None, None]
 
 
 async def test_a_table_of_a_schema_is_not_used_by_a_question_that_names_the_schema(model):

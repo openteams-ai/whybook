@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Collection, Sequence
 
 from .. import codegen, languages, privacy
 
@@ -334,6 +334,54 @@ def _strings(data: dict[str, Any], key: str) -> list[str]:
     return values
 
 
+# The titles of cells that a model reads with a question: up to the asked cell,
+# after it, and how much of each. A notebook can have hundreds of cells.
+TITLES_SO_FAR = 70
+TITLES_AFTER = 30
+TITLE_CHARS = 300
+
+
+def asked_place(data: dict[str, Any]) -> dict[str, Any]:
+    """Where among its ``cells`` a request is asked: the index of the asked cell, and the cells that make what it uses."""
+    makers = data.get("makers") or []
+    if not isinstance(makers, list) or not all(isinstance(index, int) for index in makers):
+        raise InvalidRequest("makers must be a list of integers")
+    return {"cell_index": _optional_int(data, "cell_index"), "makers": frozenset(makers)}
+
+
+def titles_around(
+    titles: Sequence[str],
+    cell_index: int | None,
+    makers: Collection[int] = (),
+    so_far: int = TITLES_SO_FAR,
+    after: int = TITLES_AFTER,
+) -> dict[str, Any]:
+    """The titles of the cells around the asked one, as the fields of a request to a model.
+
+    ``analysis_so_far`` ends with the asked cell, whose index is -1 for a
+    question above the first cell and None for one at the end of the notebook.
+    ``cells_after`` holds the cells that come next, and ``cells_left_out``
+    counts the cells in neither list; each is absent when it is empty. The
+    ``makers``, the cells that make what the asked cell uses, stay however
+    far above it they are.
+    """
+    last = len(titles) - 1
+    asked = last if cell_index is None else min(max(cell_index, -1), last)
+    above, below = asked + 1, last - asked
+    # Room that one side does not use goes to the other.
+    shown_after = min(below, max(after, so_far + after - above))
+    shown_above = min(above, so_far + after - shown_after)
+    stay = {asked, *makers}
+    nearest = sorted(range(above), key=lambda index: (index not in stay, -index))
+    left_out = len(titles) - shown_above - shown_after
+    fields: dict[str, Any] = {"analysis_so_far": [titles[index][:TITLE_CHARS] for index in sorted(nearest[:shown_above])]}
+    if shown_after:
+        fields["cells_after"] = [title[:TITLE_CHARS] for title in titles[above : above + shown_after]]
+    if left_out:
+        fields["cells_left_out"] = left_out
+    return fields
+
+
 @dataclass(frozen=True)
 class Context:
     """What the notebook already contains.
@@ -348,6 +396,9 @@ class Context:
     asked: tuple[AskedQuestion, ...] = ()
     used: frozenset[str] = frozenset()
     cells: tuple[str, ...] = ()
+    # Where among the cells a question is asked (``titles_around``).
+    cell_index: int | None = None
+    makers: frozenset[int] = frozenset()
     outcome: str | None = None
     unit: str | None = None
     mode: str = "wonder"
@@ -486,6 +537,7 @@ class Context:
             asked=tuple(AskedQuestion.from_json(item) for item in asked),
             used=frozenset(_strings(data, "used")),
             cells=tuple(_strings(data, "cells")),
+            **asked_place(data),
             outcome=column_of(outcome or (outcomes[0] if outcomes else None)),
             unit=column_of(unit or (units[0] if units else None)),
             mode=mode,

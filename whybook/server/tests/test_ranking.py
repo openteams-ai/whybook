@@ -40,6 +40,13 @@ def test_a_request_needs_a_model_and_questions():
     assert "Mode: wonder" in ranking.state_text(ranking.state_of(request))
 
 
+def test_the_state_holds_the_titles_of_the_20_cells_that_end_with_the_asked_one():
+    titles = [f"[ ] Step {number}" for number in range(1, 51)]
+    request = ranking.request_from_json({"model": "remote", "questions": QUESTIONS, "context": {"cells": titles, "cell_index": 29}})
+    # No other field: the order was measured with these three.
+    assert ranking.state_of(request) == {"analysis_so_far": titles[10:30], "already_asked": [], "mode": "wonder"}
+
+
 async def events(request, config, fetch=None):
     return [event async for event in ranking.rank_events(request, config, fetch)]
 

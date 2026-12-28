@@ -659,11 +659,14 @@ def local_state(
     cell: dict[str, str] | None = None,
     found: list[dict[str, str]] | None = None,
 ) -> dict:
-    """What a local model reads: the selection, the cell it was dropped onto, the last 8 cells, 15 questions asked and the 2 newest findings of agents."""
+    """What a local model reads: the selection, the cell it was dropped onto, the 8 cells up to the asked one, 15 questions asked and the 2 newest findings of agents."""
     state = model_state(selection, context)
     if cell is not None:
         state["dropped_onto"] = {**cell, "code": cell["code"][:600]}
     state["analysis_so_far"] = [str(cell)[:300] for cell in state["analysis_so_far"][-8:]]
+    # A local model's context is short: it reads no cell after the asked one.
+    for field in ("cells_after", "cells_left_out"):
+        state.pop(field, None)
     state["already_asked"] = state["already_asked"][-15:]
     # Without the marks of names and values, as the local models were measured.
     state["already_suggested"] = [plain(c.text) for c in suggested]

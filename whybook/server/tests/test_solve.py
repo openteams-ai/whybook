@@ -54,6 +54,43 @@ def test_the_model_gets_a_short_list_of_variables_the_question_names_first():
     assert len(request.prompt()) < 12000
 
 
+def steps(first, last):
+    """The titles of these cells of a notebook that never ran: they share the label, so only their place tells them apart."""
+    return [f"[ ] Step {number}" for number in range(first, last + 1)]
+
+
+def titles_sent(cells, **place):
+    """The fields of the prompt with the titles of a notebook of this many cells: up to the asked one, after it, and the count left out."""
+    prompt = json.loads(SolveRequest.from_json({"question": ADD, "cells": steps(1, cells), **place}).prompt())
+    return prompt["analysis_so_far"], prompt.get("cells_after"), prompt.get("cells_left_out")
+
+
+@pytest.mark.parametrize(
+    "cells, place, so_far, after, left_out",
+    [
+        pytest.param(50, {"cell_index": 4}, steps(1, 5), steps(6, 50), None, id="cell 5 of 50"),
+        pytest.param(50, {"cell_index": 49}, steps(1, 50), None, None, id="the last cell of 50"),
+        pytest.param(500, {"cell_index": 0}, steps(1, 1), steps(2, 100), 400, id="the first cell of 500"),
+        pytest.param(500, {"cell_index": 249}, steps(181, 250), steps(251, 280), 400, id="cell 250 of 500"),
+        pytest.param(500, {"cell_index": -1}, [], steps(1, 100), 400, id="a text above the first cell of 500"),
+        pytest.param(500, {}, steps(401, 500), None, 400, id="a page that sends no index"),
+    ],
+)
+def test_the_model_reads_the_titles_of_the_cells_around_the_asked_one(cells, place, so_far, after, left_out):
+    assert titles_sent(cells, **place) == (so_far, after, left_out)
+
+
+def test_a_cell_that_makes_what_the_asked_cell_uses_stays_however_far_above_it():
+    so_far, _, _ = titles_sent(500, cell_index=249, makers=[2])
+    # It takes the place of the farthest title, so the request does not grow.
+    assert so_far == steps(3, 3) + steps(182, 250)
+
+
+def test_a_long_title_of_a_cell_is_cut():
+    prompt = json.loads(SolveRequest.from_json({"question": ADD, "cells": ["x" * 1000]}).prompt())
+    assert prompt["analysis_so_far"] == ["x" * 300]
+
+
 def test_prefixed_assumptions_and_follow_ups_become_the_objects_the_view_keeps():
     cell = complete_cell(
         {

@@ -189,7 +189,7 @@ import {
 import { type IImageAsk, imageRequest } from './imageask';
 import type { IOrdered, IQuestionOrder } from './questionorder';
 import { needsAI, orderByScores } from './questionorder';
-import { importsName } from './datalinks';
+import { dataLinks, importsName } from './datalinks';
 import type {
   GuardAnswer,
   GuardMode,
@@ -2923,7 +2923,11 @@ export class EpiModel implements IDisposable {
     };
   }
 
-  serverContext(): Record<string, unknown> {
+  /**
+   * What the server reads of the notebook. `askedAt` is the cell that a
+   * question is asked at, for the requests that send titles to a model.
+   */
+  serverContext(askedAt: string | null = null): Record<string, unknown> {
     // The outcome and the unit set by hand, or those inferred, with every
     // one that the view knows (./inferred.ts).
     const inferred = contextOf(this.inferred());
@@ -2973,12 +2977,60 @@ export class EpiModel implements IDisposable {
         ...question,
         text: this.questionText(question)
       })),
-      cells: this.codeCells().map(cell => `${cell.label} ${cell.title}`),
+      ...this._cellTitles(askedAt),
       // The templates' code is Python: in another language the server sends
       // their questions without code, and a model writes the cells.
       language: (this.languageName() ?? 'python').toLowerCase(),
       ...(ids ? { ids } : {})
     };
+  }
+
+  /**
+   * The titles of the code cells, and where among them a question is asked:
+   * the server gives a model those around that place. Labels do not tell the
+   * place, since the cells that never ran share one.
+   */
+  private _cellTitles(askedAt: string | null): Record<string, unknown> {
+    const cells = this.codeCells();
+    const titles = cells.map(cell => `${cell.label} ${cell.title}`);
+    const asked = askedAt ? this.cell(askedAt) : null;
+    if (!asked) {
+      return { cells: titles };
+    }
+    const makers = dataLinks(this, asked)
+      .uses.filter(link => !link.imported)
+      .flatMap(link => link.cells.map(cell => cell.id));
+    return {
+      cells: titles,
+      // For a text, the last code cell above it, or -1.
+      cell_index: cells.filter(cell => cell.index <= asked.index).length - 1,
+      makers: cells.flatMap((cell, index) =>
+        makers.includes(cell.id) ? [index] : []
+      )
+    };
+  }
+
+  /**
+   * The cell that a request is asked at: the one that it is about, the
+   * lowest of several, or else the one that its answer goes after. Null
+   * without either, for the end of the notebook.
+   */
+  private _askedAt(ask: Ask | null): string | null {
+    if (ask?.kind === 'cells') {
+      return ask.cells.reduce<string | null>(
+        (lowest, id) => this._lower(lowest, id),
+        null
+      );
+    }
+    if (ask?.kind !== 'drop') {
+      return ask?.cellId ?? null;
+    }
+    if (ask.target.cellId) {
+      return ask.target.cellId;
+    }
+    const home = this._modelHome(ask);
+    const place = home?.kind === 'new' ? this._newPlacement(home, null) : home;
+    return place?.cell ?? null;
   }
 
   // Refreshing from the kernel.
@@ -4006,7 +4058,8 @@ export class EpiModel implements IDisposable {
         {
           source: this.itemJSON(source),
           target: target.item ? this.itemJSON(target.item) : null
-        }
+        },
+        this._askedAt(ask)
       );
       // The model writes questions in the background, next to the templates'.
       this._askModelToo(ask);
@@ -4378,7 +4431,8 @@ export class EpiModel implements IDisposable {
         sorted => {
           ask.options = sorted;
         },
-        null
+        null,
+        this._askedAt(ask)
       );
     } catch (error) {
       ask.error = describeError(error);
@@ -4430,7 +4484,8 @@ export class EpiModel implements IDisposable {
         sorted => {
           ask.options = sorted;
         },
-        null
+        null,
+        this._askedAt(ask)
       );
     } catch (error) {
       ask.error = describeError(error);
@@ -4842,7 +4897,7 @@ export class EpiModel implements IDisposable {
                 }
               }
             : {}),
-          context: this.serverContext(),
+          context: this.serverContext(this._askedAt(ask)),
           model: choice,
           offered: (ask.result?.options ?? []).map(option => ({
             id: option.id,
@@ -6642,7 +6697,7 @@ export class EpiModel implements IDisposable {
           }))
         })),
       packages: snapshot?.packages ?? {},
-      cells: this.codeCells().map(cell => `${cell.label} ${cell.title}`),
+      ...this._cellTitles(target?.id ?? this._askedAt(ask)),
       // What the notebook defines and imports: the server adds the rest.
       defined: [
         ...new Set(this.codeCells().flatMap(cell => cell.analysis?.defs ?? []))
@@ -10273,7 +10328,8 @@ export class EpiModel implements IDisposable {
     list: IOrdered,
     options: () => IOption[],
     apply: (sorted: IOption[]) => void,
-    selection: unknown
+    selection: unknown,
+    askedAt: string | null = null
   ): Promise<void> {
     const choice = choiceOf(this.settings.models, 'ranking');
     const offered = options();
@@ -10304,7 +10360,7 @@ export class EpiModel implements IDisposable {
             type: option.type
           })),
           ...(selection ? { selection } : {}),
-          context: this.serverContext(),
+          context: this.serverContext(askedAt),
           ...(this.settings.rankingPrompt === 'should'
             ? { prompt: 'should' }
             : {})
