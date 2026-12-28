@@ -168,7 +168,8 @@ class LocalModel:
     note: str
     tier: str = "recommended"
     # The commit of the repository and the SHA-256 of the file: the download
-    # takes that commit, and deletes a file whose SHA-256 differs.
+    # takes that commit, and deletes a file whose SHA-256 differs. Hugging
+    # Face's API gives the SHA-256 as `lfs.oid`; `xetHash` is another hash.
     revision: str | None = None
     sha256: str | None = None
     # A chat template that thinks unless told otherwise is rendered with
@@ -213,7 +214,7 @@ MODELS = {
             2841,
             "descriptions right for 25 of 32 test tables, headlines for 25, none false; about 10 s a table on 4 CPU threads",
             revision="b4243c156154b6dca9324415f8c7ccc098b4aed1",
-            sha256="424921f1fc149888b7a368d73e95af5fea8c94c0e7d065711965e5fd50ac40ce",
+            sha256="8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52",
         ),
         LocalModel(
             "qwen3.5-4b",

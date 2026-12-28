@@ -14,6 +14,7 @@
 
 ### Fixed
 
+- The download of Gemma 4 E2B no longer fails. Whybook compared the file with a wrong checksum, and then deleted it.
 - In a long notebook, "More questions from AI" reads the titles of up to 100 cells around the one you ask about, and no longer only the last 20 titles.
 - Where agents' runs show as cards, an answer that added no cell shows too.
 - The questions of "What would a reviewer ask?" show again after you close and reopen the notebook.

@@ -424,6 +424,14 @@ async def test_a_downloaded_file_whose_sha256_differs_is_deleted(fake, fake_hub)
     assert local_models.model_path(QWEN) is None
 
 
+def test_gemma_4_e2b_is_pinned_by_the_sha256_of_its_file():
+    # The `lfs.oid` of the file at this commit; its `xetHash` is 424921f1...
+    assert (GEMMA.revision, GEMMA.sha256) == (
+        "b4243c156154b6dca9324415f8c7ccc098b4aed1",
+        "8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52",
+    )
+
+
 async def test_without_huggingface_hub_no_download_is_offered(fake, monkeypatch):
     monkeypatch.setattr(local_models, "hub_available", lambda: False)
     assert {entry["downloadable"] for entry in local_models.status()} == {False}
