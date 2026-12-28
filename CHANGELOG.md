@@ -13,6 +13,7 @@
 ### Fixed
 
 - In a long notebook, "More questions from AI" reads the titles of up to 100 cells around the one you ask about, and no longer only the last 20 titles.
+- Where agents' runs show as cards, an answer that added no cell shows too.
 - The questions of "What would a reviewer ask?" show again after you close and reopen the notebook.
 - The Check-up no longer says that a cell "changed after it ran" when a branch ran at the same time.
 - "What if" of a value given by position, such as the 11 in `rolling(11)`, no longer gives the value twice.

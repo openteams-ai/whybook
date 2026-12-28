@@ -478,13 +478,18 @@ export function ResultStrip(props: {
   }
   if (strip.agent) {
     // An agent's run: in the strip, or a line that says where it shows. Only
-    // the bench draws cards, so elsewhere a run for a card shows in its strip.
+    // the bench draws cards, each over the cells of its run (groupByRun), so
+    // elsewhere and without a cell a run for a card shows in its strip.
     const place = model.settings.agentView;
+    const id = strip.agent.id;
+    const hasCard =
+      model.view === 'bench' &&
+      model.cells().some(cell => cell.meta.agent?.run === id);
     // A run opened again from the history shows in its strip: the sidebar
     // shows the newest run (1.73).
     const inStrip =
       place === 'strip' ||
-      (place === 'card' && model.view !== 'bench') ||
+      (place === 'card' && !hasCard) ||
       (place === 'sidebar' && !!strip.agent.past);
     // The guess before the result asks while the agent works, as it does
     // while one cell is written.

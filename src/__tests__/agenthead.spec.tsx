@@ -4,12 +4,16 @@
  * in the card. The run's state stays on one line beside it. In the sidebar
  * the whole question shows.
  */
+import './fakes/quiet';
+
 import * as fs from 'fs';
 import * as path from 'path';
 import * as React from 'react';
 
 import type { IAgentRun } from '../model/agent';
+import type { IStrip } from '../model/epimodel';
 import { AgentElsewhere, AgentPointer, AgentRunView } from '../ui/agent';
+import { ResultStrip } from '../ui/bench';
 import { benchModel } from './fakes/bench-fake';
 import { mount, settle } from './fakes/bench-render';
 
@@ -162,5 +166,39 @@ describe('the question in the head of an agent’s run', () => {
       style.remove();
       model.dispose();
     }
+  });
+});
+
+describe('the strip of a run, where runs show as cards', () => {
+  /** The text of the strip, in a notebook where the run added cell [3] or none. */
+  const stripText = async (added: boolean) => {
+    const { model } = benchModel([
+      { id: 'a', source: 'nhefs = pd.read_csv("nhefs.csv")', count: 2 },
+      {
+        id: 'b',
+        source: 'nhefs.age.mean()',
+        count: 3,
+        meta: added ? { agent: { run: 'r1' } } : undefined
+      }
+    ]);
+    model.settings.agentView = 'card';
+    const strip = {
+      cellId: 'a',
+      status: 'done',
+      agent: runOf()
+    } as unknown as IStrip;
+    const view = await mount(<ResultStrip model={model} strip={strip} />);
+    const text = view.host.textContent;
+    await view.unmount();
+    model.dispose();
+    return text;
+  };
+
+  it('holds the answer when the run added no cell to stand over', async () => {
+    expect(await stripText(false)).toContain('Quitters were older at baseline');
+  });
+
+  it('points to the card over the cells of the run', async () => {
+    expect(await stripText(true)).toContain('in the card below');
   });
 });
