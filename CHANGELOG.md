@@ -6,6 +6,8 @@
 
 - When you ask a question, the AI model reads the code, text and outputs of the cells around it, up to 100,000 characters, and the titles of up to 100 more cells. It used to read the code of one cell and the last 20 titles of the notebook. With "Keep data on this machine", the outputs do not leave it.
 - When you ask whether something is wrong, an agent looks at the cell you ask about and at the analysis around it. It answers with up to five points, those that change the results the most first, and says which ones it checked.
+- The review guard asks more often before a question goes out, because it also reads these outputs. In these cells it flags codes, names and small counts only where the notebook speaks of people.
+- The review guard no longer takes a colour, a web address, a long name in code or a checksum for an identifier or a key, or a list of columns for details of a person.
 - The Check-up shows by default, at the end of the Exploration panel. It finds what stops a notebook when it runs from the top, slow cells and gaps, and calls an AI model only when you press Ask. Turn it off with "Questions about the notebook" in the Settings Editor.
 - "What would a reviewer ask?" reads every code cell and asks up to 15 questions, the most important first. Use "Review depth" to choose how long the model thinks.
 - Opening the Check-up no longer changes the notebook. The notebook keeps the day of a check-up only once one of its questions has an answer.

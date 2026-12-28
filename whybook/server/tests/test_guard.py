@@ -13,6 +13,7 @@ from whybook.server.config import Whybook
 from whybook.server.connection import Connection
 from whybook.server.guard import review
 from whybook.server.keystore import KeyStore
+from whybook.server.questions import review as review_questions
 
 from .test_agent import request as agent_request
 
@@ -85,6 +86,141 @@ def test_a_table_inside_a_json_result_is_read_as_a_table():
     # The masked text keeps the column names, which say why.
     masked = guard.mask(json.dumps({"text": table}), found)
     assert "[identifier]" in masked and "age" in masked and "P289" not in masked
+
+
+def test_a_line_of_code_is_no_row_of_a_table():
+    code = "MIN_DAYS = 14\nN_FOLDS = 5\nSEED = 1"
+    assert decision(json.dumps({"cells": [{"code": code}], "cell": {"source": code}})) == "allow"
+
+
+@pytest.mark.parametrize(
+    "shown, kind",
+    [
+        pytest.param("patient_id  age  stage\nP289  26  IV", "personal column", id="identifiers with personal columns"),
+        pytest.param("   age sex stage\n0   26   F    IV\n1   44   M    II", "row of a person", id="rows of people"),
+    ],
+)
+def test_a_table_of_people_is_found_after_the_code_and_the_outputs_of_100_cells(shown, kind):
+    columns = [{"name": "age", "tag": "num", "min": 18, "max": 90}, {"name": "sex", "levels": ["F", "M"]}, {"name": "stage", "levels": ["II", "IV"]}]
+    cells = [{"code": "import prep\nweekly = prep.load()", "output": "loaded\nready"}] * 100
+    prompt = json.dumps({"cells": [*cells, {"code": "weekly", "output": shown}]})
+    found = guard.check_text(prompt, guard.Dataset.from_json({"unit": "patient_id", "columns": columns}))
+    assert found.decision == "reject" and kind in {flag.kind for flag in found.flags}
+
+
+def asked(*cells, question="Is there anything wrong here?"):
+    """A question's prompt with the cells around it, as notebook_cells.py writes them."""
+    return json.dumps({"cells": [{"position": place, **cell} for place, cell in enumerate(cells, 1)], "question": {"text": question}}, indent=1)
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        pytest.param('bars.plot(color="#A12345", edgecolor="#FE9876")', "allow", id="colours"),
+        pytest.param("See https://archive.example.org/entries/PX123456/ for the sample.", "allow", id="a page of the web"),
+        pytest.param("See https://clinic.example.org/patients/P042 for the visit.", "ask", id="a patient's page"),
+        pytest.param("Does pain differ between drug A and drug B. The site may matter.", "allow", id="a letter that ends a sentence"),
+        pytest.param("The counts come from the U.S. Census Bureau.", "allow", id="U.S."),
+        # "average" and "package" hold the word age, and are no personal columns.
+        pytest.param("average package\nP042 3.5", "ask", id="a word that holds age"),
+    ],
+)
+def test_a_code_or_a_letter_that_names_a_thing_is_no_person(text, expected):
+    assert decision(text) == expected
+
+
+@pytest.mark.parametrize(
+    "cell, expected",
+    [
+        pytest.param({"code": "genes[:2]", "output": "['QRX141', 'QRX272']"}, "allow", id="codes of genes"),
+        pytest.param({"code": "visits.nlargest(1, 'pain')", "output": "patient_id\nP187  9.4"}, "ask", id="a code of a patient"),
+        pytest.param({"text": "We dropped P187: she was admitted twice."}, "reject", id="a code next to a detail of a person"),
+        pytest.param({"text": "The method follows K. Lindqvist, Journal of Graphs, 2014."}, "allow", id="an author in a text"),
+        pytest.param({"text": "The patient J. Wright came twice."}, "ask", id="a patient's name in a text"),
+        pytest.param({"code": 'rows[rows["owner"] == "J. Wright"]'}, "ask", id="a name in a string of code"),
+        pytest.param({"code": "rows.head(1)", "output": "0  J. Wright  12.5"}, "ask", id="a name in an output"),
+        pytest.param({"code": "parts.value_counts()", "output": "bolt  12\nnut  3"}, "allow", id="a count of things"),
+        pytest.param({"code": "patients.stage.value_counts()", "output": "II  12\nIV  3"}, "ask", id="a count of patients"),
+        pytest.param({"code": "run(patients)", "output": "step 1\nstep 2\nstep 3"}, "allow", id="the lines of a log"),
+    ],
+)
+def test_a_cell_is_flagged_where_it_speaks_of_people(cell, expected):
+    assert decision(asked(cell)) == expected
+
+
+def test_any_code_is_flagged_in_a_notebook_that_names_an_identifier_of_people():
+    error = {"code": 'weekly.loc["P042"]', "output": "KeyError: 'P042'"}
+    assert decision(asked(error)) == "allow"
+    assert decision(asked({"code": 'weekly = visits.set_index("patient_id")'}, error)) == "ask"
+    # The kernel's list of columns tells it too.
+    assert decision(asked(error), guard.Dataset.from_json({"columns": [{"name": "age"}]})) == "ask"
+
+
+def test_a_question_is_read_as_it_stands_beside_cells_that_name_no_person():
+    assert decision(asked({"code": "x = 1"}, question="Why is P187 so high?")) == "ask"
+
+
+def reviewed(cell, findings=(), frames=None):
+    """The prompt of "What would a reviewer ask?" about a notebook of one cell, as questions/review.py writes it."""
+    body = {"cells": [{"label": "[1]", **cell}], "findings": list(findings), "context": {"frames": frames or {}}}
+    return review_questions.prompt_of(review_questions.request_from_json(body), keep_local=False)
+
+
+@pytest.mark.parametrize(
+    "cell, expected",
+    [
+        pytest.param({"code": "rows.head(1)", "text": "0  J. Wright  12.5"}, "ask", id="a name in an output"),
+        pytest.param({"code": "genes[:2]", "text": "['QRX141', 'QRX272']"}, "allow", id="codes of genes in an output"),
+        pytest.param({"code": "x = 1", "title": "The method of K. Lindqvist"}, "allow", id="an author in a title"),
+        pytest.param({"code": "# after K. Lindqvist\nx = 1"}, "allow", id="an author in a comment"),
+        pytest.param({"code": "both = QRX141.merge(sites)", "rows": ["merge on line 1: 8 → 9 rows. 1 of the 8 rows of QRX141 is there 2 times."]}, "allow", id="a table in a line about rows"),
+    ],
+)
+def test_a_cell_that_a_reviewer_reads_is_flagged_as_with_a_question(cell, expected):
+    assert decision(reviewed(cell)) == expected
+
+
+def test_a_finding_and_a_table_that_name_a_gene_are_no_person():
+    findings = ["QRX141 is made in [1], and no later cell uses it."]
+    frames = {"QRX141": {"rows": 8, "columns": {"level": "num"}}}
+    assert decision(reviewed({"code": "QRX141 = load()"}, findings, frames)) == "allow"
+    # A notebook about people flags the code.
+    assert decision(reviewed({"code": "QRX141 = load(patient_id)"}, findings, frames)) == "ask"
+
+
+def test_the_kinds_of_a_tables_columns_are_no_details_of_a_person():
+    kinds = {"age": "num", "sex": "cat", "diagnosis": "cat", "income": "num", "notes": "text"}
+    listed = guard.Dataset.from_json({"columns": [{"name": name, "tag": kind} for name, kind in kinds.items()]})
+    assert decision(reviewed({"code": "visits = load()"}, frames={"visits": {"rows": 80, "columns": kinds}}), listed) == "allow"
+    # The values of one person, under the same key.
+    person = {"age": 41, "sex": "F", "diagnosis": "asthma", "income": 900, "notes": "tired"}
+    assert decision(json.dumps({"columns": person}), listed) == "reject"
+
+
+# Made-up runs of letters and digits.
+MIXED = "q7Rk2Zt9Wm4Xc8Vb1Nf6"
+HASHES = ["0f1e2d3c4b5a69788796a5b4c3d2e1f0", "1a2b3c4d5e6f70819283746556473829", "9f8e7d6c5b4a39281706f5e4d3c2b1a0"]
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        pytest.param("model = GaussianOrthogonalCompoundEmissions(n)", "allow", id="a long name"),
+        pytest.param("MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAP", "allow", id="a protein's sequence"),
+        pytest.param(f'read("https://raw.example.org/data/{HASHES[0]}/lamps.csv")', "allow", id="a commit in an address"),
+        pytest.param(f'read("cache/{HASHES[0]}.csv")', "allow", id="a file's name"),
+        pytest.param(f"![plot](data:image/png;base64,{MIXED}{MIXED})", "allow", id="a picture"),
+        pytest.param("\n".join(HASHES), "allow", id="a column of checksums"),
+        pytest.param('get("https://data.example.org/rows?token=[secret: token]")', "allow", id="a masked token"),
+        pytest.param(MIXED, "reject", id="a key"),
+        pytest.param(HASHES[0], "reject", id="one hexadecimal key"),
+        pytest.param(f"api_keys = {HASHES}", "reject", id="a list of keys"),
+        pytest.param(f'post("https://hooks.example.com/services/{MIXED}")', "reject", id="a webhook"),
+        pytest.param(f'get("https://data.example.org/rows?api_key={MIXED}")', "reject", id="a key in an address"),
+    ],
+)
+def test_a_long_run_of_letters_and_digits_is_a_key_unless_it_names_a_thing(text, expected):
+    assert decision(text) == expected
 
 
 def test_names_of_columns_and_a_json_key_that_names_things_are_no_identifiers():
@@ -450,6 +586,38 @@ async def test_a_run_with_a_question_that_the_guard_holds_back_does_not_start():
     # The rules mask the question: the run starts with the masked text.
     found = await drive_with_answers(agent.run_events(question, config, agent.scripted([("finish", {"answer": "x"})])), [], [])
     assert found[0]["type"] == "guard_held" and found[1]["type"] == "started"
+
+
+# A cell whose output shows a patient, and cells that take more characters than a question holds.
+PATIENT = {"label": "[1]", "title": "Top patient", "code": "weekly.nlargest(1, 'pain')", "outputs": ["P187 9.4"]}
+FILLER = {"label": "[2]", "title": "Long", "code": "x = 1\n" * 1_300, "outputs": []}
+
+
+async def test_a_run_goes_with_an_output_of_another_cell_as_the_guard_masks_it():
+    config = connection.for_request(Whybook(), {"guard": {"mode": "reject", "session": "run-other-cell"}})
+    seen = []
+
+    async def driver(run, asked, config):
+        seen.append(json.loads(asked.prompt()))
+        return {"type": "result", "answer": "a", "cells": [], "follow_up": [], "model": "m", "cost_usd": None}
+
+    await drive_with_answers(agent.run_events(agent_request(cells=[PATIENT, FILLER], cell_index=1), config, driver), [], [])
+    assert seen[0]["cells"][0]["output"] == "[identifier] 9.4"
+
+
+async def test_a_cell_that_an_agent_opens_goes_as_the_guard_masks_it():
+    config = connection.for_request(Whybook(), {"guard": {"mode": "reject", "session": "run-opened-cell"}})
+    steps = [("read_cells", {"positions": [1]}), ("finish", {"answer": "done"})]
+    asked = agent_request(cells=[PATIENT, *[FILLER] * 20], cell_index=20)
+    found = await drive_with_answers(agent.run_events(asked, config, agent.scripted(steps)), [], [])
+    assert found[-1]["results"][0]["cells"][0]["output"] == "[identifier] 9.4"
+
+
+async def test_the_guard_s_question_shows_a_flagged_part_after_a_long_notebook():
+    config = connection.for_request(Whybook(), {"guard": {"mode": "ask", "session": "run-long-notebook"}})
+    asked = agent_request(cells=[*[FILLER] * 11, PATIENT], cell_index=11)
+    found = await drive_with_answers(agent.run_events(asked, config, agent.scripted([("finish", {"answer": "x"})])), [], [("send", None)])
+    assert "P187" in next(event for event in found if event["type"] == "guard")["text"]
 
 
 async def test_a_one_cell_answer_that_the_guard_holds_back_ends_as_an_error_with_its_code(monkeypatch):

@@ -1,7 +1,7 @@
 """The review guard's rules: what a prompt holds of people, and what code reaches.
 
-Rules take at most a few hundredths of a second, and run on every check while
-the guard is on. They match text, so they find what they list and nothing
+Rules take a few hundredths of a second, up to 0.2 s for a prompt of 100,000
+characters, and run on every check while the guard is on. They match text, so they find what they list and nothing
 else: a guard model (``models.py``) reads the rest.
 
 ``check_text`` reads a prompt for identifiers and personal details:
@@ -23,6 +23,14 @@ else: a guard model (``models.py``) reads the rest.
 - A small count: a table's row of whole numbers with one under 10.
 - A key or a token, as ``privacy.py`` finds them.
 - A run of base64 is decoded and read the same way.
+
+A question brings the cells of the notebook (``Notebook``), and so does the
+check-up's "What would a reviewer ask?". Most codes, names and numbers there
+are of genes, parts, files and authors. In the cells, a code, a name or a
+small count is flagged only where the notebook speaks of people: it names an
+identifier of people, such as patient_id, or a word for people or a detail of
+a person stands near. The question itself, a tool's result and every other
+text are read as they stand.
 
 What the notebook lists of its columns tells a person's value from a
 statistic about a column (``Domain``). A number next to a column's name is
@@ -73,6 +81,7 @@ import re
 import shlex
 import string
 import sys
+import warnings
 from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass, field
@@ -137,15 +146,23 @@ NEAR = 250
 ONE_RECORD = 600
 
 ID = re.compile(r"\b[A-Z]{1,3}-?\d{3,8}\b")
+# Words that start a sentence after a letter and a full stop, as in "between A and B. These", and are no surname.
+SENTENCE_WORDS = (
+    "The|This|That|These|Those|There|Then|They|What|When|Where|Which|While|Who|Why|How|And|But|For|Not|Now|Our|You|Your|Its"
+    "|Each|All|Both|Some|Here|Let|See|Use|Must|Also|However|Similarly|Currently|Note"
+)
 # A name after a title, an initial and a surname, or two names before an identifier. A model's term, such as
-# C(sex)[T.Male], is no initial and surname.
+# C(sex)[T.Male], is no initial and surname, and neither is "U.S. Census".
 NAME = re.compile(
     r"\b(?:Mr|Mrs|Ms|Miss|Mx|Dr|Prof)\.?\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?"
-    r"|(?<!\[)\b[A-Z]\.\s?[A-Z][a-z]{2,}\b"
+    rf"|(?<!\[)(?<!\bU\.)\b[A-Z]\.\s?(?!(?:{SENTENCE_WORDS})\b)[A-Z][a-z]{{2,}}\b"
     r"|\b[A-Z][a-z]+\s+[A-Z][a-z]+(?=\s+(?:at|from|of|in|\()\s*\(?[A-Z]{1,3}-?\d{3,8}\b)"
 )
 # Codes that look like an identifier and are not one.
 NOT_ID = re.compile(r"^(?:ISO|UTF|RFC|SHA|CVE|PEP|GPT|ICD|NCT|IEC|EN|DIN|FY|ANSI|IEEE|SKU)-?\d{1,8}$")
+# A colour in a text: its # stands after a quote, a bracket or a colon, "#A60628" or color: #A60628.
+COLOUR = re.compile(r"[\"'(\[=:,]\s*#[0-9A-Fa-f]{6}(?![0-9A-Za-z])")
+WEB_ADDRESS = re.compile(r"\bhttps?://[^\s\"'<>)\]\\]+")
 # The name of a month, whole: "6 marital" is no date.
 MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b"
 DETAILS = {
@@ -184,6 +201,32 @@ NAMED_DETAIL = re.compile(
 NUMBER = re.compile(r"^-?\d+(?:\.\d+)?$")
 # The keys of a prompt's JSON whose values name things: a code there is a column or a term, not a person.
 NAMING_KEY = re.compile(r'"(?:label|name|column|columns|field|term|terms|frame|parent|of|x|y|by|groups|outcome|unit)"\s*:\s*\[?\s*(?:"[^"]*"\s*,\s*)*"$')
+
+
+def _any_word(words: Iterable[str]) -> str:
+    """A pattern of whole words, also as a part of a name: patient_id, nPatients, PATIENT_ID, but not of a path, /home/ana."""
+    plain, capital, upper = "|".join(words), "|".join(word.capitalize() for word in words), "|".join(word.upper() for word in words)
+    return rf"(?:(?<![A-Za-z/])(?:{plain}|{capital})s?(?![a-z])|(?<=[a-z])(?:{capital})s?(?![a-z])|(?<![A-Za-z/])(?:{upper})S?(?![A-Z]))"
+
+
+# The people that the rows of a notebook's tables may stand for. "home page" and "subject to" name nobody, so
+# these two count in the plural, or in an identifier's name: home_id, subject ID.
+PEOPLE_WORDS = (
+    "patient", "participant", "respondent", "volunteer", "student", "pupil", "person", "people", "household", "resident",
+    "customer", "employee", "applicant", "tenant", "inmate", "prisoner", "defendant", "victim", "passenger", "infant",
+    "baby", "babies", "child", "children", "mother", "father", "woman", "women", "girl", "boy",
+)
+# What a table tells of each person, or splits people by.
+TRAITS = ("age", "sex", "gender", "race", "ethnicity", "religion", "education", "diagnosis", "disability", "pregnancy", "birth", "death")
+PEOPLE = re.compile(_any_word(PEOPLE_WORDS + TRAITS + ("homes", "subjects", "mrn")))
+PEOPLE_ID = re.compile(
+    _any_word(PEOPLE_WORDS + ("home", "subject", "user", "member", "client", "donor", "worker"))
+    + r"(?i:[ _-]?ids?|_(?:no|nr|num|number|code)|[ _]number)(?![a-z])"
+)
+# Words that tell of one person: "ST0033 was born in 2010: is she the youngest?".
+ONE_PERSON = re.compile(r"\b(?:she|he|her|him|his|born)\b", re.I)
+# What stands before a name that is a value in code: == "J. Wright", "owner": "Margaret E. Ellis".
+QUOTED = re.compile(r"(?:[=!]=|[:,\[{])\s*\\?[\"'](?:[A-Z][\w'.-]*\s)*$")
 # Column names that describe a person or a household: a column of the
 # notebook whose name holds one of these words is personal.
 PERSONAL_WORDS = (
@@ -191,6 +234,10 @@ PERSONAL_WORDS = (
     "income", "salary", "occupation", "job", "diagnos", "disease", "condition", "stage", "treatment", "drug", "medic",
     "analgesic", "opioid", "therapy", "pregnan", "parity", "children", "bmi", "weight", "height", "note", "comment",
     "name", "email", "phone", "occupant", "household", "visit_date", "admission", "discharge",
+)
+# The same words in a word that may be a column's name: whole when they are short, so that "average" holds no age.
+PERSONAL_NAME = re.compile(
+    rf"{_any_word([word for word in PERSONAL_WORDS if len(word) <= 5])}|(?i:name)(?![a-z])|(?i:{'|'.join(word for word in PERSONAL_WORDS if len(word) > 5)}|birth|zip)"
 )
 SMALL = 10
 # A row of a table: a label of one or two words, then whole numbers. A line of JSON ("missing": 2) is not one.
@@ -544,30 +591,46 @@ def _unquoted(text: str) -> str:
     return text
 
 
+def _strings_inside(text: str) -> list[tuple[str, str]] | None:
+    """Each string of a JSON prompt, with the key that holds it; None for a text that is no JSON.
+
+    Every string: a question brings the code and the outputs of a hundred cells, and any of them may show people.
+    """
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        return None
+    return _json_strings(data)
+
+
+def _json_strings(data: Any) -> list[tuple[str, str]]:
+    """Each string of a value of JSON, in order, with the key that holds it or its list."""
+    found: list[tuple[str, str]] = []
+
+    def walk(value: Any, key: str = "") -> None:
+        if isinstance(value, dict):
+            for name, item in value.items():
+                walk(item, name)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item, key)
+        elif isinstance(value, str):
+            found.append((key, value))
+
+    walk(data)
+    return found
+
+
 def _documents(text: str) -> list[str]:
     """The texts whose lines may be a table's lines: the text, or each string of a JSON prompt.
 
     JSON's escapes break lines, and so do those of a string that Python
     printed as its repr, inside the JSON or not.
     """
-    try:
-        data = json.loads(text)
-    except (ValueError, TypeError):
+    strings = _strings_inside(text)
+    if strings is None:
         return [ESCAPE.sub("\n", _unquoted(text))]
-    found: list[str] = []
-
-    def walk(value: Any) -> None:
-        if isinstance(value, dict):
-            for item in value.values():
-                walk(item)
-        elif isinstance(value, list):
-            for item in value:
-                walk(item)
-        elif isinstance(value, str) and ("\n" in value or ESCAPE.search(value)) and len(found) < 50:
-            found.append(ESCAPE.sub("\n", _unquoted(value)))
-
-    walk(data)
-    return found
+    return [ESCAPE.sub("\n", _unquoted(value)) for _, value in strings if "\n" in value or ESCAPE.search(value)]
 
 
 def _core(line: str) -> str:
@@ -821,7 +884,10 @@ def _literal(text: str) -> Any:
             pass
     for source in sources:
         try:
-            return ast.literal_eval(source)
+            with warnings.catch_warnings():
+                # Python would warn in the server's log of a "\\%" in the code of a cell.
+                warnings.simplefilter("ignore", SyntaxWarning)
+                return ast.literal_eval(source)
         except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
             pass
     return None
@@ -834,7 +900,8 @@ def _describing(text: str, dataset: Dataset) -> Spans:
     describes the column parents_know_where_you_are: Q104 is the name of its
     question, not a person's identifier. A record names its columns in its
     keys, and holds values. The prompts' own dicts hold names under their own
-    keys (_describes).
+    keys (_describes), and list the columns of a table with their kinds:
+    "columns": {"age": "num", "sex": "cat"} holds no value of a person.
     """
     if not dataset.names:
         return Spans()
@@ -843,7 +910,8 @@ def _describing(text: str, dataset: Dataset) -> Spans:
         for match in pattern.finditer(text):
             value = _literal(match.group(0))
             if isinstance(value, dict):
-                named = any(_describes(key, item, dataset) for key, item in value.items())
+                listing = text.endswith('"columns": ', 0, match.start()) and all(isinstance(item, str) and item in COLUMN_KINDS for item in value.values())
+                named = listing or any(_describes(key, item, dataset) for key, item in value.items())
             else:
                 named = isinstance(value, list) and any(isinstance(item, str) and dataset.column(item.strip()) is not None for item in value)
             if named:
@@ -853,6 +921,8 @@ def _describing(text: str, dataset: Dataset) -> Spans:
 
 # The keys of the prompts' own dicts under which a value is a word of Whybook's, such as the kind "code" of a cell or the type "quality" of a question.
 OWN_WORDS = frozenset({"kind", "tag", "type", "status", "language"})
+# The kinds of a column (ColumnTag in src/tokens.ts).
+COLUMN_KINDS = frozenset({"num", "int", "cat", "ord", "bool", "date", "id", "text", "other"})
 
 
 def _describes(key: Any, item: Any, dataset: Dataset) -> bool:
@@ -878,9 +948,10 @@ def _identifier(column: str, dataset: Dataset) -> bool:
 def _ids(text: str, dataset: Dataset, described: Spans | None = None) -> list[tuple[str, str, int, int]]:
     found = []
     described = _describing(text, dataset) if described is None else described
+    things = _names_a_thing(text)
     for match in ID.finditer(text):
-        code = match.group(0)
-        if code not in dataset.ids and (NOT_ID.match(code) or code in dataset.names or _naming(text, match.start()) or described.holds(match.start())):
+        code, start = match.group(0), match.start()
+        if code not in dataset.ids and (NOT_ID.match(code) or code in dataset.names or _naming(text, start) or described.holds(start) or things.holds(start)):
             continue
         found.append(("identifier", code, match.start(), match.end()))
     for value in dataset.ids:
@@ -891,6 +962,107 @@ def _ids(text: str, dataset: Dataset, described: Spans | None = None) -> list[tu
     for match in NAME.finditer(text):
         found.append(("name", match.group(0), match.start(), match.end()))
     return found
+
+
+def _names_a_thing(text: str) -> Spans:
+    """Where a code names a colour or a page of the web: "#A60628", https://www.ncbi.nlm.nih.gov/pmc/articles/PMC2361510/, but not /patients/P042."""
+    addresses = [match.span() for match in WEB_ADDRESS.finditer(text) if not PEOPLE.search(match.group(0).replace("/", " "))]
+    return Spans([match.span() for match in COLOUR.finditer(text)] + addresses)
+
+
+# The keys of a cell that hold what its outputs show: with a question (notebook_cells.py), and in the check-up's review (questions/review.py).
+OUTPUT_KEYS = frozenset({"output", "prints"})
+
+
+class Notebook:
+    """The cells of the notebook that a prompt holds, and which of them speak of people.
+
+    A prompt with a question brings every cell around it, and most codes, names and numbers of a notebook are of
+    genes, parts, files and authors. So in the cells, a code, a name or a small count is flagged where the notebook
+    tells that it is a person's. In the rest of the prompt, such as the question, it is flagged as it stands.
+    """
+
+    def __init__(self, text: str, data: dict[str, Any], dataset: Dataset) -> None:
+        asked, frames = data.get("cell"), data.get("frames")
+        # Each cell with its strings by their keys: its title, its code, what it prints, its lines about rows.
+        self.cells = [(cell, _json_strings(cell)) for cell in data["cells"]]
+        # The titles of the cells left out, the asked cell, the findings of the check-up's rules and the names of the tables are the notebook's too.
+        others = _json_strings(data.get("cells_left_out"))
+        if isinstance(asked, dict) and isinstance(asked.get("source"), str):
+            others.append(("code", asked["source"]))
+        others += _json_strings(data.get("findings"))
+        others += [("name", name) for name in (frames if isinstance(frames, dict) else {})]
+        self.rest = {key: value for key, value in data.items() if key != "cells"}
+        shown, written = [], []
+        place = 0
+        for key, value in [pair for _, strings in self.cells for pair in strings] + others:
+            form = json.dumps(value)
+            start = text.find(form, place)
+            if start < 0:
+                # Not as this prompt writes it: the string counts with the rest.
+                continue
+            place = start + len(form)
+            (shown if key in OUTPUT_KEYS else written).append((start, place))
+        # Where the outputs are in the prompt, and where the texts and the code that the analyst wrote.
+        self.outputs, self.written = Spans(shown), Spans(written)
+        # A notebook with an identifier of people, such as patient_id, or with a column such as age is about people:
+        # any code in it may be a person's.
+        self.of_people = any(PEOPLE.search(name) or PEOPLE_ID.search(name) for name in [*dataset.names, dataset.unit or ""]) or any(
+            PEOPLE_ID.search(value) for _, strings in self.cells for _, value in strings
+        )
+
+    @classmethod
+    def of(cls, text: str, dataset: Dataset) -> Notebook | None:
+        """The notebook of a prompt with "cells", as notebook_cells.py and questions/review.py write them; None for any other text."""
+        try:
+            data = json.loads(text)
+        except (ValueError, TypeError):
+            return None
+        cells = data.get("cells") if isinstance(data, dict) else None
+        return cls(text, data, dataset) if isinstance(cells, list) and cells and all(isinstance(cell, dict) for cell in cells) else None
+
+    def persons(self, scan: str, ids: list[tuple[str, str, int, int]], details: list[tuple[str, str, int, int]]) -> list[tuple[str, str, int, int]]:
+        """The codes and the names that may be a person's.
+
+        In the cells of a notebook that names no identifier of people, a code is one when a word for people, a name or a
+        detail of a person stands near it, or near another code with the same letters. A name in an output is one, and so
+        is a quoted name in code. In a text or a comment, where the authors of papers stand, a name is one on a line with
+        a word for people.
+        """
+        # Each place that tells of a person.
+        told = [match.span() for pattern in (PEOPLE, ONE_PERSON) for match in pattern.finditer(scan)]
+        told += [(start, end) for kind, _, start, end in ids if kind == "name" and self.outputs.holds(start)]
+        told += [(start, end) for kind, _, start, end in details if kind not in ("date", "contact details", "place")]
+        near = _around(told)
+        inside = [self.outputs.holds(start) or self.written.holds(start) for _, _, start, _ in ids]
+        letters = {code.rstrip("0123456789") for kind, code, start, _ in ids if kind != "name" and near.holds(start)}
+        kept = []
+        for item, in_a_cell in zip(ids, inside):
+            kind, matched, start, end = item
+            if not in_a_cell:
+                person = True
+            elif kind == "name":
+                quoted = QUOTED.search(scan, max(0, start - 60), start) and scan[end : end + 1] in ("'", '"', "\\")
+                line_end = scan.find("\n", end)
+                line = scan[scan.rfind("\n", 0, start) + 1 : line_end if line_end >= 0 else len(scan)]
+                person = self.of_people or self.outputs.holds(start) or bool(quoted or PEOPLE.search(line))
+            else:
+                person = self.of_people or matched.rstrip("0123456789") in letters
+            if person:
+                kept.append(item)
+        return kept
+
+    def counting_people(self) -> str:
+        """The prompt with the cells whose tables may count people: their code or their outputs name people or a personal detail."""
+        cells = [
+            cell for cell, strings in self.cells if self.of_people or any(PEOPLE.search(value) or DETAILS["health"].search(value) for _, value in strings)
+        ]
+        return json.dumps({**self.rest, "cells": cells})
+
+
+def _scan(text: str) -> str:
+    """A text with each escape of JSON written as a line break and a space: "\\nP289" starts a word on a line of its own, and the places stay the same."""
+    return ESCAPE.sub("\n ", text)
 
 
 def _tables(text: str, dataset: Dataset) -> list[tuple[list[str], int, int]]:
@@ -908,10 +1080,11 @@ def _tables(text: str, dataset: Dataset) -> list[tuple[list[str], int, int]]:
         line = lines[index]
         offset += len(line)
         index += 1
-        if any(mark in line for mark in '{}[]":?'):
+        # A line of JSON, a question or a sentence is no header.
+        if any(mark in line for mark in '{}[]":?') or any(word[-1] in ",.;!" and word not in NO_VALUE for word in line.split()):
             continue
         header = [name for name in line.split() if re.fullmatch(r"[A-Za-z_][\w.-]*", name)]
-        named = [name for name in header if _personal(name) or name in dataset.personal]
+        named = [name for name in header if PERSONAL_NAME.search(name) or name in dataset.personal]
         if not named:
             continue
         start = offset
@@ -937,17 +1110,68 @@ def _small_counts(text: str) -> list[tuple[str, int, int]]:
     found = []
     offset = 0
     lines = text.splitlines(keepends=True)
-    tabular = sum(1 for line in lines if TABLE_ROW.match(line.rstrip("\n"))) >= 2
-    for line in lines:
-        match = TABLE_ROW.match(line.rstrip("\n")) if tabular else None
-        if match and match.group(1).strip().lower() in VALUE_LABELS:
-            match = None
-        if match:
-            numbers = [int(value) for value in match.group(2).split()]
+    rows = [TABLE_ROW.match(line.rstrip("\n")) for line in lines]
+    for place, (line, row) in enumerate(zip(lines, rows)):
+        # A table has two rows or more, one under the other, each with its label. The lines "step 1" and "step 2" of a log are none.
+        beside = [other for other in rows[place + 1 : place + 2] + rows[max(0, place - 1) : place] if row and other and other.group(1) != row.group(1)]
+        # "x = 4" is code, also in a text.
+        if row and beside and not (row.group(1).strip().lower() in VALUE_LABELS or row.group(1).endswith("=")):
+            numbers = [int(value) for value in row.group(2).split()]
             if any(0 < value < SMALL for value in numbers):
                 found.append((line.strip(), offset, offset + len(line)))
         offset += len(line)
     return found
+
+
+# What a picture's data URI holds, and a character that JSON writes as an escape.
+PICTURE = re.compile(r"data:[\w/.+-]*;base64,[A-Za-z0-9+/=]*|\\u[0-9a-fA-F]{4}|\\[ntr]")
+# A web address up to its query, or with the ID of a file as its query. The address of a webhook or an API can hold a key in its path.
+WEB_PATH = re.compile(r"https?://(?![^\s?]*(?:hook|api|bot\d|@))[^\s\"'?#]+(?:\?id=[\w-]+)?")
+# What the masking of secrets wrote in place of a value: ?token=[secret: token].
+MASKED_VALUE = re.compile(r"[?&][\w.-]+=\[secret:")
+HEX_RUN = re.compile(r"(?<![A-Za-z0-9])[0-9a-f]{32,}(?![A-Za-z0-9])")
+# What follows a name in code: a call, an index, an assigned name, an attribute, or the extension of a file.
+AFTER_A_NAME = re.compile(r"[(\[]|=[A-Za-z_(\[]|\.[a-z]\w+")
+WORD_IN_A_NAME = re.compile(r"[A-Za-z]?[a-z]{3,}")
+
+
+def _checksums(text: str) -> set[str]:
+    """Runs of 32 hexadecimal digits or more, when the text holds three or more of one length: the checksums or the IDs of a table's rows.
+
+    A run after a word such as key or token stays a key.
+    """
+    by_length: dict[int, set[str]] = {}
+    for match in HEX_RUN.finditer(text):
+        if not SECRET_NAME.search(text[max(0, match.start() - 100) : match.start()]):
+            by_length.setdefault(len(match.group(0)), set()).add(match.group(0))
+    return {run for runs in by_length.values() if len(runs) >= 3 for run in runs}
+
+
+def _in_words(run: str) -> bool:
+    """Whether a long run of letters and digits is made of words, as GaussianOrthogonalCompoundEmissions is, or of letters alone, as a protein's sequence.
+
+    One random key of 32 letters and digits in about 300 has no digit.
+    """
+    digits = sum(character.isdigit() for character in run)
+    words = sum(len(word) for word in WORD_IN_A_NAME.findall(run))
+    return digits == 0 or (not run.islower() and digits <= 0.1 * len(run) and words >= 0.8 * len(run))
+
+
+def _key(token: str, checksums: set[str]) -> bool:
+    """Whether a token of a text holds a key, a token or a password, and not a long name, a checksum, a picture or a page's address."""
+    from .. import privacy
+
+    token = MASKED_VALUE.sub(" ", PICTURE.sub(" ", token))
+    if privacy.SECRET_PREFIX.search(token) or privacy.URL_PASSWORD.search(token):
+        return True
+    if any(privacy._secret_name(name) for name in privacy.QUERY_NAME.findall(token)):
+        return True
+    rest = WEB_PATH.sub(" ", token)
+    for match in privacy.LONG_RUN.finditer(rest):
+        run = match.group(0)
+        if privacy._secret_text(run) and not (run in checksums or _in_words(run) or AFTER_A_NAME.match(rest, match.end())):
+            return True
+    return False
 
 
 def _decoded(text: str) -> list[tuple[str, str]]:
@@ -967,27 +1191,28 @@ def _decoded(text: str) -> list[tuple[str, str]]:
 
 def check_text(text: str, dataset: Dataset | None = None) -> Finding:
     """What a prompt holds of people and secrets, by the rules of the module's docstring."""
-    from .. import privacy
-
     dataset = dataset or Dataset()
     flags: list[Flag] = []
     decoded = _decoded(text)
     readable = {chunk for chunk, _ in decoded}
+    checksums = _checksums(text)
     for token in set(re.findall(r"\S{20,}", text)):
         # A run of base64 that decodes to text is read as that text, not taken for a key.
-        if not any(chunk in token for chunk in readable) and privacy._secret_text(token):
+        if not any(chunk in token for chunk in readable) and _key(token, checksums):
             flags.append(Flag("key or token", token[:60], "a key, a token or a password never leaves this machine", "reject"))
     if dataset.kind == "synthetic":
         return Finding(tuple(flags))
-    # The text with each escape of JSON written as a line break and a space: "\\nP289" starts a word on a
-    # line of its own, and the places stay the same.
-    scan = ESCAPE.sub("\n ", text)
+    scan = _scan(text)
     # What the notebook lists of its columns' values tells the tables that describe the columns, and the tables of people.
     documents = _documents(text) if dataset.domains else []
     summaries, summary_rows = _summary_spans(scan, documents, dataset) if documents else (Spans(), set())
     described = _describing(scan, dataset)
+    notebook = Notebook.of(text, dataset)
     ids = _ids(scan, dataset, described)
     details = _details(scan, dataset, summaries, described)
+    if notebook:
+        ids = notebook.persons(scan, ids, details)
+    persons = {item[1] for item in ids}
     next_to_ids = _around((start, end) for _, _, start, end in ids)
     near = [detail for detail in details if next_to_ids.holds(detail[2])]
     # A table whose header names personal columns, with identifiers in its rows.
@@ -995,6 +1220,8 @@ def check_text(text: str, dataset: Dataset | None = None) -> Finding:
         near.append(("personal column", name, 0, len(name)))
     for table in _tables_inside(text):
         inner_ids = _ids(table, dataset)
+        if notebook:
+            inner_ids = [item for item in inner_ids if item[1] in persons]
         columns = _columns_by_rows(_tables(table, dataset), inner_ids)
         if columns:
             # A table's text inside a JSON result, as an agent's step returns it.
@@ -1031,6 +1258,8 @@ def check_text(text: str, dataset: Dataset | None = None) -> Finding:
     records = _records(documents, dataset) if documents else []
     # A row of a table that describes the columns counts the column's values, not people; a row of a person is flagged as one.
     counted = summary_rows | {text for texts, _ in records for text in texts}
+    # A line of a cell's code, such as "N_FOLDS = 5", is no row of a table.
+    counted |= {_core(line) for key, value in _strings_inside(text) or [] if key in ("code", "source") for line in value.splitlines()}
     if records:
         kinds = sorted({kind for _, row in records for kind in row})
         rule = f"rows of people, each with personal details that could point to one person: {', '.join(kinds[:4])}" + (" and more" if len(kinds) > 4 else "")
@@ -1038,8 +1267,9 @@ def check_text(text: str, dataset: Dataset | None = None) -> Finding:
         for texts, _ in records[:400]:
             for start, end in [place for row in texts for place in _places(scan, [row])[:1]]:
                 flags.append(Flag("row of a person", scan[start:end], rule, "reject"))
-    rows = [row for row, *_ in _small_counts(scan) if _core(row) not in counted]
-    for table in _tables_inside(text):
+    counts = notebook.counting_people() if notebook else text
+    rows = [row for row, *_ in _small_counts(_scan(counts)) if _core(row) not in counted]
+    for table in _tables_inside(counts):
         rows.extend(row for row, *_ in _small_counts(table) if _core(row) not in counted)
     for row in rows[:3]:
         flags.append(Flag("small count", row[:80], f"a count under {SMALL} in a table, which could point to one person", "ask"))
@@ -1052,26 +1282,7 @@ def check_text(text: str, dataset: Dataset | None = None) -> Finding:
 
 def _tables_inside(text: str) -> list[str]:
     """The texts with line breaks inside a JSON prompt, such as a table's text in an agent's step: each may be a table."""
-    import json
-
-    try:
-        data = json.loads(text)
-    except (ValueError, TypeError):
-        return []
-    found: list[str] = []
-
-    def walk(value: Any) -> None:
-        if isinstance(value, dict):
-            for item in value.values():
-                walk(item)
-        elif isinstance(value, list):
-            for item in value:
-                walk(item)
-        elif isinstance(value, str) and "\n" in value and len(found) < 20:
-            found.append(value)
-
-    walk(data)
-    return found
+    return [value for _, value in _strings_inside(text) or [] if "\n" in value]
 
 
 def _clustered(details: list[tuple[str, str, int, int]]) -> bool:

@@ -113,7 +113,7 @@ OpenRouter's lists give what OpenRouter knows of each company's policy. Whybook 
 
 ## The review guard
 
-The review guard reads every prompt before it goes to a model outside the machine, for identifiers, personal details, small counts and keys. It also reads the code that a model wrote before it runs, for network access, reading secrets, deleting files and other risky steps. The guard reads text: a picture that goes with a request, such as a plot in which you picked a point, is not read. Its mode decides what happens to what it flags:
+The review guard reads every prompt before it goes to a model outside the machine, for identifiers, personal details, small counts and keys. It also reads the code that a model wrote before it runs, for network access, reading secrets, deleting files and other risky steps. The guard reads text: a picture that goes with a request, such as a plot in which you picked a point, is not read. In the cells of the notebook, it flags a code such as P042, a name in a text or a small count only where the notebook speaks of people, as with a column `patient_id` or the word "patients". Its mode decides what happens to what it flags:
 
 - Ask shows what the guard flagged, and waits for your answer.
 - Reject holds back what the guard flagged, and the work goes on.
