@@ -404,8 +404,9 @@ export const LOCAL_GROUPS: Record<LocalTier, string> = {
 const DROPPED: Record<string, string> = {
   'qwen3.5-0.8b': 'minicpm5-2b',
   'qwen3-4b': 'qwen3.5-4b',
-  // OpenRouter no longer serves it, and it has no newer version.
+  // OpenRouter no longer serves these two, and they have no newer version.
   'decision:mercury-decide': 'rules',
+  'decision:tev1': 'rules',
   // Jev is one of the decision models.
   jev: `${DECISION_PREFIX}jev`
 };
@@ -669,22 +670,23 @@ function localChoices(
  * page); and the share of 300 cells of public notebooks whose first question
  * had the type of the analyst's next question, as one choice over the
  * questions (research/choice-classifiers.md). research/model-candidates-2.md
- * measured Drex Max, Decider V1.3 of Perplexity and D1.2 on all three.
+ * measured Decider V1.3 of Perplexity and D1.2 on all three, and
+ * research/model-candidates-3.md Drex Max v2 and Gemini Decision 2.
  */
 const DECISION_MEASURED: Record<
   string,
   { type: number; place: number; order: number | null } | undefined
 > = {
   jev: { type: 89, place: 77, order: 49 },
-  'drex-max': { type: 90, place: 88, order: 45 },
+  'drex-max': { type: 90, place: 84, order: 46 },
+  'gemini-decision-2': { type: 89, place: 88, order: 46 },
   'solar-decide': { type: 84, place: 71, order: 40 },
   clef: { type: 88, place: 82, order: 40 },
   'clef-flash': { type: 80, place: 80, order: 44 },
   'pplx-decider': { type: 90, place: 83, order: 46 },
   'luna-decisions': { type: 79, place: 78, order: 40 },
   d1: { type: 85, place: 81, order: 50 },
-  kev: { type: 77, place: 74, order: 50 },
-  tev1: { type: 82, place: 72, order: 47 }
+  kev: { type: 77, place: 74, order: 50 }
 };
 
 /** The heading of the decision models in a select. */

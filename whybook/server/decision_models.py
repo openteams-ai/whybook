@@ -14,7 +14,8 @@ through that API, and only when its URL is on this machine or in its network
 (``network.py``): OpenRouter is outside.
 
 research/choice-classifiers.md measured each model on Whybook's tasks, and
-research/model-candidates-2.md the models that came since.
+research/model-candidates-2.md and research/model-candidates-3.md the models
+that came since.
 """
 
 from __future__ import annotations
@@ -42,7 +43,8 @@ class DecisionModel:
     # The model's id on OpenRouter.
     openrouter: str
     # OpenRouter lists an endpoint of the model with zero data retention
-    # (https://openrouter.ai/api/v1/endpoints/zdr, read on 21 November 2026).
+    # (https://openrouter.ai/api/v1/endpoints/zdr, read on 28 December 2026),
+    # which does not keep requests to detect abuse either.
     zdr: bool
     # The model on its maker's own API, TypeSafe's for now: config.typesafe_*.
     typesafe: bool = False
@@ -51,8 +53,11 @@ class DecisionModel:
 MODELS = {
     model.id: model
     for model in (
+        # Jev 1.14 and 1.16 score below 1.13 on all four sets of the research pages above.
         DecisionModel("jev", "Jev 1.13 by TypeSafe", "typesafe/jev-1.13", True, typesafe=True),
-        DecisionModel("drex-max", "Drex Max by Nace.AI", "nace-ai/drex-max", True),
+        # The id keeps a choice saved for v1.
+        DecisionModel("drex-max", "Drex Max v2 by Nace.AI", "nace-ai/drex-max-v2", True),
+        DecisionModel("gemini-decision-2", "Gemini Decision 2 by Google", "google/gemini-decision-2", True),
         DecisionModel("solar-decide", "Solar Decide by Upstage", "upstage/solar-decide", True),
         DecisionModel("clef", "Clef by Cloudflare", "cloudflare/clef", True),
         DecisionModel("clef-flash", "Clef Flash by Cloudflare", "cloudflare/clef-flash", True),
@@ -62,7 +67,6 @@ MODELS = {
         # The id keeps a choice saved for D1.
         DecisionModel("d1", "D1.2 by Liquid AI", "liquid/d1.2", True),
         DecisionModel("kev", "Kev 4B", "jaredpalmer/kev-4b", False),
-        DecisionModel("tev1", "Tev1 4B by Together AI", "togethercomputer/tev1-4b-experimental", True),
     )
 }
 

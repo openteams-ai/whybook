@@ -63,9 +63,11 @@ def test_a_decision_model_needs_an_openrouter_key_or_its_makers_api():
 
 
 # Decision models with an endpoint that keeps no data. A choice saved for
-# Decider V1.2 goes to V1.3, and one saved for D1 to D1.2.
+# Drex Max goes to v2, one saved for Decider V1.2 to V1.3, and one saved for
+# D1 to D1.2.
 ZERO_RETENTION = [
-    ("drex-max", "Drex Max by Nace.AI", "nace-ai/drex-max"),
+    ("drex-max", "Drex Max v2 by Nace.AI", "nace-ai/drex-max-v2"),
+    ("gemini-decision-2", "Gemini Decision 2 by Google", "google/gemini-decision-2"),
     ("pplx-decider", "Decider V1.3 26B by Perplexity", "perplexity/pplx-decider-v1.3:free"),
     ("d1", "D1.2 by Liquid AI", "liquid/d1.2"),
 ]

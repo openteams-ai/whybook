@@ -27,11 +27,11 @@ PREFIX = "remote:"
 # The models of each tier, by provider, the first being the tier's default:
 # research/model_access/demo-model.md timed them on Whybook's own routes on
 # 1 October 2026, GPT-6 Luna and GLM 5.3 Flash with zero data retention on,
-# Gemini 3.5 Flash-Lite with it off and on. The notes are what the panel says
-# of each. "safety_retention" marks a model whose providers with zero data
-# retention all keep requests to detect abuse (OpenRouter's list of such
-# endpoints, read on 4 December 2026): a tier skips it where Safety
-# Retention is not allowed.
+# Gemini 3.5 Flash-Lite with it off and on. DeepSeek V4.1 Flash 1214 and
+# Claude Haiku 5.5 were not timed. The notes are what the panel says of each.
+# "safety_retention" marks a model whose providers with zero data retention
+# all keep requests to detect abuse (OpenRouter's list of such endpoints, read
+# on 4 December 2026): a tier skips it where Safety Retention is not allowed.
 RECOMMENDED: dict[str, dict[str, list[dict[str, Any]]]] = {
     "openrouter": {
         "fast": [
@@ -44,6 +44,16 @@ RECOMMENDED: dict[str, dict[str, list[dict[str, Any]]]] = {
                 "id": "z-ai/glm-5.3-flash",
                 "label": "GLM 5.3 Flash",
                 "note": "questions in about 12 s in the demo, at $0.15 in and $0.50 out per million tokens; 26 providers keep no data",
+            },
+            {
+                "id": "deepseek/deepseek-v4.1-flash-1214",
+                "label": "DeepSeek V4.1 Flash 1214",
+                "note": "not timed in the demo; from $0.02 in and $0.10 out per million tokens; 39 providers keep no data",
+            },
+            {
+                "id": "anthropic/claude-haiku-5.5",
+                "label": "Claude Haiku 5.5",
+                "note": "not timed in the demo; $0.10 in and $0.50 out per million tokens; Amazon and Google keep no data",
             },
         ],
         "fastest": [

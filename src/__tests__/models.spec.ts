@@ -110,14 +110,15 @@ describe('readModels, from the settings of an earlier version', () => {
     expect(saved({ typed: 'minicpm5-2b' }).typed).toBe('rules');
   });
 
-  it('gives a choice of Mercury Decide to the built-in rules', () => {
-    expect(
-      saved({
-        typed: 'decision:mercury-decide',
-        ranking: 'decision:mercury-decide'
-      })
-    ).toMatchObject({ typed: 'rules', ranking: 'rules' });
-  });
+  it.each(['decision:mercury-decide', 'decision:tev1'])(
+    'gives a choice of %s, which OpenRouter no longer serves, to the built-in rules',
+    choice => {
+      expect(saved({ typed: choice, ranking: choice })).toMatchObject({
+        typed: 'rules',
+        ranking: 'rules'
+      });
+    }
+  );
 
   it('gives a choice of Qwen3 4B to Qwen3.5 4B, which took its place', () => {
     expect(saved({ labels: 'qwen3-4b', typed: 'qwen3-4b' })).toMatchObject({

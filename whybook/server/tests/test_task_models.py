@@ -45,6 +45,10 @@ async def post(jp_fetch, *path, body):
     return [json.loads(line) for line in response.body.decode().splitlines()]
 
 
+# The fast tier on OpenRouter, its default first.
+FAST = ["openai/gpt-6-luna", "z-ai/glm-5.3-flash", "deepseek/deepseek-v4.1-flash-1214", "anthropic/claude-haiku-5.5"]
+
+
 def test_a_choice_names_the_connected_model_a_tier_or_a_model_of_the_provider():
     assert tiers.is_remote("remote") and tiers.is_remote("remote:fast") and tiers.is_remote("remote:openrouter:a/b")
     assert not tiers.is_remote("remote:") and not tiers.is_remote("gemma-4-e2b") and not tiers.is_remote(None)
@@ -63,7 +67,7 @@ def test_a_choice_names_the_connected_model_a_tier_or_a_model_of_the_provider():
     assert tiers.model_for("remote:openrouter:z-ai/glm-5.3-flash", "openrouter") == "z-ai/glm-5.3-flash"
     with pytest.raises(tiers.OtherProvider):
         tiers.model_for("remote:openrouter:z-ai/glm-5.3-flash", "anthropic")
-    assert [model["id"] for model in tiers.recommended("openrouter")["fast"]] == ["openai/gpt-6-luna", "z-ai/glm-5.3-flash"]
+    assert [model["id"] for model in tiers.recommended("openrouter")["fast"]] == FAST
     assert tiers.recommended("ollama") == {"fast": [], "fastest": []}
 
 
@@ -116,7 +120,7 @@ async def test_a_model_of_another_provider_is_refused_with_the_reason(jp_fetch, 
 
 async def test_the_status_lists_the_connected_provider_s_models_of_each_tier(jp_fetch, called):
     status = json.loads((await jp_fetch("whybook", "status")).body)
-    assert [model["id"] for model in status["remote_tiers"]["fast"]] == ["openai/gpt-6-luna", "z-ai/glm-5.3-flash"]
+    assert [model["id"] for model in status["remote_tiers"]["fast"]] == FAST
     assert [model["id"] for model in status["remote_tiers"]["fastest"]] == ["google/gemini-3.5-flash-lite"]
     connection.save(Connection(provider="anthropic", model="claude-sonnet-5"))
     status = json.loads((await jp_fetch("whybook", "status")).body)

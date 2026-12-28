@@ -404,5 +404,5 @@ class Whybook(Configurable):
 
     @default("typesafe_model")
     def _default_typesafe_model(self):
-        # jev-latest serves Jev 1.14, below 1.13 on all four sets of research/model-candidates-2.md.
+        # Jev 1.14 and 1.16 score below 1.13 on all four sets (research/model-candidates-2.md and research/model-candidates-3.md).
         return os.environ.get("TYPESAFE_DEFAULT_MODEL") or "jev-1.13.0"

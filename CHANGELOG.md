@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### New
+
+- Gemini Decision 2 by Google is a new decision model. In our tests it gave 89% of the questions that people type the right type, in about 0.4 seconds each.
+- With OpenRouter, you can choose DeepSeek V4.1 Flash 1214 or Claude Haiku 5.5 as a faster model for a task. GPT-6 Luna stays the default.
+
 ### Changed
 
 - When you ask a question, the AI model reads the code, text and outputs of the cells around it, up to 100,000 characters, and the titles of up to 100 more cells. It used to read the code of one cell and the last 20 titles of the notebook. With "Keep data on this machine", the outputs do not leave it.
@@ -11,10 +16,12 @@
 - The Check-up shows by default, at the end of the Exploration panel. It finds what stops a notebook when it runs from the top, slow cells and gaps, and calls an AI model only when you press Ask. Turn it off with "Questions about the notebook" in the Settings Editor.
 - "What would a reviewer ask?" reads every code cell and asks up to 15 questions, the most important first. Use "Review depth" to choose how long the model thinks.
 - Opening the Check-up no longer changes the notebook. The notebook keeps the day of a check-up only once one of its questions has an answer.
+- Tev1 by Together AI is gone, because OpenRouter no longer serves it. If you chose it, Whybook uses its built-in rules.
 
 ### Fixed
 
 - The download of Gemma 4 E2B no longer fails. Whybook compared the file with a wrong checksum, and then deleted it.
+- The decision model Drex Max works again, as version 2. OpenRouter no longer serves version 1.
 - In a long notebook, "More questions from AI" reads the titles of up to 100 cells around the one you ask about, and no longer only the last 20 titles.
 - Where agents' runs show as cards, an answer that added no cell shows too.
 - The questions of "What would a reviewer ask?" show again after you close and reopen the notebook.
