@@ -314,7 +314,13 @@ export class JobManager implements IDisposable {
       // The bars of the libraries the cell uses, until whybook.progress reports.
       const bars = new RunProgress();
       let reported = false;
+      // The reply has the count of the last run that started in the kernel,
+      // which is another cell's when one started in the meantime.
+      let count: number | null = null;
       future.onIOPub = (msg: KernelMessage.IIOPubMessage) => {
+        if (KernelMessage.isExecuteInputMsg(msg)) {
+          count = msg.content.execution_count;
+        }
         if (
           (KernelMessage.isDisplayDataMsg(msg) ||
             KernelMessage.isUpdateDisplayDataMsg(msg)) &&
@@ -346,7 +352,7 @@ export class JobManager implements IDisposable {
       };
       cell.executionCount = null;
       const reply = await future.done;
-      cell.executionCount = reply?.content.execution_count ?? null;
+      cell.executionCount = count ?? reply?.content.execution_count ?? null;
       if (reply?.content.status === 'error') {
         // An error raised while an output is drawn, as by a pandas Styler
         // whose _repr_html_ raises, is an error output of the cell. The

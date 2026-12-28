@@ -15,6 +15,7 @@ import { Signal } from '@lumino/signaling';
 
 import { JobManager } from '../model/jobs';
 import { SUBSHELL_WAIT_MS, WAKE_MS, subshellConnection } from '../model/kernel';
+import { fakeNotebook } from './fakes/model-fake';
 
 /**
  * A new connection to the kernel, as the view reads one. It opens after a
@@ -289,6 +290,66 @@ describe('a branch whose subshell does not open', () => {
     });
     expect(jobs.jobFor('cell-1')?.status).toBe('error');
     expect(jobs.queued).toBe(0);
+    jobs.dispose();
+  });
+});
+
+describe('a cell that is still running when another cell starts', () => {
+  it('keeps the count of its own run', async () => {
+    let started = 0;
+    // As ipykernel 7.4 with IPython 9: the input has the count of its own
+    // run, and the reply the count of the last run that started.
+    const requestExecute = ({ code }: { code: string }) => {
+      const count = ++started;
+      const future: any = {
+        onIOPub: () => undefined,
+        dispose: () => undefined
+      };
+      future.done = new Promise(resolve => {
+        setTimeout(() => {
+          future.onIOPub({
+            header: { msg_type: 'execute_input' },
+            content: { code, execution_count: count }
+          });
+        }, 0);
+        setTimeout(
+          () =>
+            resolve({ content: { status: 'ok', execution_count: started } }),
+          100
+        );
+      });
+      return future;
+    };
+    const jobs = new JobManager({
+      sessionContext: {
+        session: {
+          kernel: {
+            supportsSubshells: true,
+            info: Promise.resolve({ language_info: { name: 'python' } }),
+            requestExecute
+          }
+        },
+        kernelChanged: new Signal({}),
+        statusChanged: new Signal({})
+      } as unknown as ISessionContext,
+      rendermime: {} as unknown as IRenderMimeRegistry
+    });
+    const cells = fakeNotebook([
+      { id: 'sweep', source: 'sweep()' },
+      { id: 'table', source: 'table' }
+    ]).cells;
+    const both = [0, 1].map(index =>
+      jobs.run(cells.get(index) as ICodeCellModel, {
+        label: '[ ]',
+        text: '',
+        subshell: false
+      })
+    );
+    await jest.advanceTimersByTimeAsync(200);
+    await Promise.all(both);
+    expect(
+      [0, 1].map(index => (cells.get(index) as ICodeCellModel).executionCount)
+    ).toEqual([1, 2]);
     jobs.dispose();
   });
 });

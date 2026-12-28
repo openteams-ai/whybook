@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- The Check-up no longer says that a cell "changed after it ran" when a branch ran at the same time.
 - "What if" of a value given by position, such as the 11 in `rolling(11)`, no longer gives the value twice.
 - A long printed line wraps in its card.
 - A text uses the whole width of a narrow card.
