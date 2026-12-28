@@ -417,11 +417,14 @@ export function agentOutputs(outputs: IOutputModel[]): IAgentOutput[] {
     }
     const printed = outputText(output.data);
     if (printed) {
-      found.push({
-        kind: 'text',
-        lines: printed.lines.length,
-        text: cut(printed.lines.join('\n'))
-      });
+      // Nothing is left of an output that holds only lines that ./logs.ts hides.
+      if (printed.total > 0) {
+        found.push({
+          kind: 'text',
+          lines: printed.lines.length,
+          text: cut(printed.lines.join('\n'))
+        });
+      }
       continue;
     }
     const html = joined(output.data['text/html']);

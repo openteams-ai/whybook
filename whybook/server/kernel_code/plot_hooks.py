@@ -51,6 +51,14 @@ pre_execute and post_execute callbacks do not run for a silent request in a
 subshell. This stays when a hook removes itself, and goes with
 ``{"uninstall": true}``.
 
+Cells that run side by side: ipykernel keeps the message for the value of a
+cell's last line in one place for the whole kernel, from the time it asks for
+the value's text until it sends the message. Cells of the main shell and of
+subshells run in threads of their own, so when two ended together, the value of
+one could show in the other, or twice, or in no cell. So each thread gets a
+message of its own. Text that a cell prints and what it passes to ``display``
+do not go through that message.
+
 The frontend bundle holds the text of this file and runs it in the kernel, so it
 must not import the whybook package.
 """
@@ -69,8 +77,9 @@ def _whybook_plot_hooks(args):
     result_mime = "application/vnd.whybook.result+json"
     axes_mime = "application/vnd.whybook.axes+json"
     # Version 2 runs no pre_execute and post_execute callbacks for the view's
-    # requests: a kernel that has version 1 gets the hooks again.
-    version = 2
+    # requests, and version 3 keeps the values of cells that run side by side
+    # apart: a kernel that has an older version gets the hooks again.
+    version = 3
 
     shell = get_ipython()
     state = getattr(shell, "_whybook_plot_hooks", None)
@@ -86,11 +95,12 @@ def _whybook_plot_hooks(args):
                     hook["remove"]()
                 except Exception:
                     pass
-        if state.get("quiet") is not None:
-            try:
-                state["quiet"]()
-            except Exception:
-                pass
+        for guard in ("quiet", "apart"):
+            if state.get(guard) is not None:
+                try:
+                    state[guard]()
+                except Exception:
+                    pass
         try:
             shell.events.unregister("post_run_cell", state["pending"])
         except ValueError:
@@ -108,7 +118,7 @@ def _whybook_plot_hooks(args):
     # Axes that pandas plotted, with the frame and the columns: the pandas hook
     # writes them, and the matplotlib hook reads them.
     notes = weakref.WeakKeyDictionary()
-    state = {"version": version, "hooks": {}, "notes": notes, "pending": None, "quiet": None}
+    state = {"version": version, "hooks": {}, "notes": notes, "pending": None, "quiet": None, "apart": None}
     # Cells in subshells run in threads of their own, and each runs the hooks
     # of newly imported libraries after it.
     lock = threading.Lock()
@@ -163,7 +173,8 @@ def _whybook_plot_hooks(args):
 
         A subshell runs its requests in a thread of its own, while a cell may
         run in the main shell, and the callbacks work on the whole kernel:
-        matplotlib's inline backend shows and closes every open figure.
+        matplotlib's inline backend shows and closes every open figure
+        (ipython/matplotlib-inline#86).
         """
         events = shell.events
         own = "trigger" in vars(events)
@@ -182,6 +193,36 @@ def _whybook_plot_hooks(args):
                     events.trigger = shipped
                 else:
                     del events.trigger
+
+        return remove
+
+    # Cells that run side by side.
+
+    def keep_apart():
+        """Give each thread a message of its own for the value of a cell's last line.
+
+        ipykernel (7.4.0 and older) keeps it as ``msg`` on its display hook, and
+        the kernel has one display hook for all its threads (ipython/ipykernel#1626).
+        Drop this when the oldest supported ipykernel has the fix.
+        """
+        shipped = getattr(sys.modules.get("ipykernel.displayhook"), "ZMQShellDisplayHook", None)
+        if shipped is None or not isinstance(shell.displayhook, shipped) or "msg" in vars(shipped):
+            return None
+        messages = threading.local()
+
+        def read(hook):
+            # A cell that shows its value while this installs has its message on the display hook.
+            return getattr(messages, "msg", vars(hook).get("msg"))
+
+        def write(hook, message):
+            messages.msg = message
+
+        own = property(read, write)
+        shipped.msg = own
+
+        def remove():
+            if vars(shipped).get("msg") is own:
+                del shipped.msg
 
         return remove
 
@@ -665,10 +706,11 @@ def _whybook_plot_hooks(args):
             pass
 
     state["pending"] = pending
-    try:
-        state["quiet"] = keep_quiet()
-    except Exception:
-        pass
+    for guard, install in (("quiet", keep_quiet), ("apart", keep_apart)):
+        try:
+            state[guard] = install()
+        except Exception:
+            pass
     shell._whybook_plot_hooks = state
     pending()
     shell.events.register("post_run_cell", pending)

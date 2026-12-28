@@ -5,10 +5,11 @@ backend sets up (PNG or retina, ``bbox_inches="tight"``), then the hooks. A
 figure's display bundle is what ``DisplayFormatter.format`` returns, which is
 what the inline backend publishes at the end of a cell.
 
-One test starts an ipykernel through jupyter_client, as the Jupyter server
-starts one, and sends the view's programs to a subshell while a cell runs in
+Four tests start an ipykernel through jupyter_client, as the Jupyter server
+starts one. One sends the view's programs to a subshell while a cell runs in
 the main shell: the inline backend shows the open figures in a callback after
-each request, in the thread of that request.
+each request, in the thread of that request. The others show the values of
+cells that run side by side.
 """
 
 import base64
@@ -434,6 +435,66 @@ def test_a_figure_drawn_while_the_view_reads_the_kernel_in_a_subshell_shows_in_i
             assert all(mimes == [RESULT_MIME] for mimes in kernel.mimes(request)), kernel.mimes(request)
     finally:
         kernel.close()
+
+
+@pytest.fixture
+def kernel(tmp_path, monkeypatch):
+    pytest.importorskip("jupyter_client")
+    monkeypatch.setenv("JUPYTER_RUNTIME_DIR", str(tmp_path / "runtime"))
+    kernel = Kernel(tmp_path)
+    try:
+        if "kernel subshells" not in kernel.info.get("supported_features", []):
+            pytest.skip("this ipykernel has no subshells")
+        yield kernel
+    finally:
+        kernel.close()
+
+
+# A value whose text is asked for, and then waits until the test lets it go on.
+VALUE = "\n".join(
+    [
+        "import threading",
+        "class Value:",
+        "    def __init__(self, text, wait):",
+        "        self.text, self.wait = text, wait",
+        "    def __repr__(self):",
+        "        self.wait()",
+        "        return self.text",
+    ]
+)
+
+
+def test_cells_that_end_together_in_two_subshells_show_their_own_values(kernel):
+    # ipykernel can send the message of one cell twice, which this client would refuse.
+    kernel.kc.session.digest_history_size = 0
+    subshells = [kernel.control("create_subshell_request", {})["subshell_id"] for _ in range(2)]
+    kernel.wait(kernel.send(call("plot_hooks", {}), subshells[0], silent=True))
+    # Each value waits for the other, so that both cells show a value at the same time.
+    kernel.wait(kernel.send(f"{VALUE}\nboth = threading.Barrier(2, timeout=30)"))
+    cells = [kernel.send(f"Value('{text}', both.wait)", subshell) for text, subshell in zip(["mean", "median"], subshells, strict=True)]
+    for cell in cells:
+        kernel.wait(cell)
+    assert [kernel.outputs[cell] for cell in cells] == [[{"text/plain": "mean"}], [{"text/plain": "median"}]]
+
+
+def test_a_value_that_a_cell_shows_while_the_hooks_install_shows_in_its_cell(kernel):
+    subshell = kernel.control("create_subshell_request", {})["subshell_id"]
+    waits = "def wait():\n    print('asked', flush=True)\n    go.wait(30)"
+    cell = kernel.send(f"{VALUE}\ngo = threading.Event()\n{waits}\nValue('mean', wait)")
+    kernel.pump(lambda: "asked" in kernel.stdout[cell])
+    kernel.wait(kernel.send(call("plot_hooks", {}), subshell, silent=True))
+    kernel.wait(kernel.send("go.set()", subshell, silent=True))
+    kernel.wait(cell)
+    assert kernel.outputs[cell] == [{"text/plain": "mean"}]
+
+
+def test_uninstalling_leaves_the_display_hook_of_ipykernel_as_it_ships(kernel):
+    guarded = "'msg' in vars(type(get_ipython().displayhook))"
+    kernel.wait(kernel.send(call("plot_hooks", {}), silent=True))
+    installed = kernel.wait(kernel.send(guarded))
+    kernel.wait(kernel.send(call("plot_hooks", {"uninstall": True}), silent=True))
+    removed = kernel.wait(kernel.send(guarded))
+    assert [kernel.outputs[installed], kernel.outputs[removed]] == [[{"text/plain": "True"}], [{"text/plain": "False"}]]
 
 
 def test_a_pandas_hook_that_raises_removes_itself_and_the_plot_is_as_before(shell, monkeypatch):

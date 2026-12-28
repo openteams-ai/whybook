@@ -18,6 +18,7 @@
 - Where agents' runs show as cards, an answer that added no cell shows too.
 - The questions of "What would a reviewer ask?" show again after you close and reopen the notebook.
 - When the AI model gives no list of questions to "What would a reviewer ask?", the Check-up says so. It used to say "The AI model did not ask: success."
+- Branches that end at the same time each show their own result. The result of one branch could show in another, or not at all, and an agent then read the wrong one.
 - The Check-up no longer says that a cell "changed after it ran" when a branch ran at the same time.
 - "What if" of a value given by position, such as the 11 in `rolling(11)`, no longer gives the value twice.
 - A long printed line wraps in its card.

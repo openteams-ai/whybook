@@ -351,6 +351,19 @@ describe('agentOutputs of other kernels', () => {
     );
   });
 
+  it("leaves out what IPython prints when its history database fails, as the cell's card does", () => {
+    const outputs = [
+      output('stream', {
+        'application/vnd.jupyter.stderr':
+          "The history saving thread hit an unexpected error (OperationalError('database is locked')).History will not be written to the database.\n"
+      }),
+      output('execute_result', { 'text/plain': '5.75' })
+    ];
+    expect(agentOutputs(outputs)).toEqual([
+      { kind: 'text', lines: 1, text: '5.75' }
+    ]);
+  });
+
   it("gives the agent the log of a SAS cell, which sas_kernel sends as HTML with the object's name as its plain text", () => {
     const log = output('execute_result', {
       'text/plain': '<IPython.core.display.HTML object>',
