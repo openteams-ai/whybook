@@ -8,6 +8,7 @@ the call and reads the prompt that would have gone.
 import asyncio
 import hashlib
 import json
+import sys
 
 import pytest
 from tornado.httpclient import HTTPClientError
@@ -16,6 +17,8 @@ from whybook.server import claude, local_models
 from whybook.server.config import Whybook
 from whybook.server.guard import review as guard_review
 from whybook.server.questions import review
+
+from .test_claude import ResultMessage, fake_sdk
 
 CELLS = [
     {
@@ -260,6 +263,14 @@ async def test_an_answer_that_breaks_the_schema_is_an_error(jp_fetch, prompts, m
     events = await post(jp_fetch, {"model": "remote", "cells": CELLS, "findings": [], "context": {}})
     assert events[-1]["type"] == "error"
     assert "did not come in the form asked for" in events[-1]["message"]
+
+
+async def test_an_answer_in_words_says_that_ask_tries_again(monkeypatch):
+    # The CLI ends such a call with the subtype "success" and no structured output.
+    monkeypatch.setitem(sys.modules, "claude_agent_sdk", fake_sdk([ResultMessage(result="The analysis looks sound to me.")]))
+    monkeypatch.setattr(claude, "readiness", lambda config: {"available": True, "cli": "claude", "credential": "ANTHROPIC_API_KEY", "reason": None, "setup": None})
+    events = await ask(Whybook())
+    assert (events[-1]["type"], events[-1]["message"]) == ("error", "it answered in words, and gave no list of questions. Press Ask to try again.")
 
 
 @pytest.mark.parametrize(

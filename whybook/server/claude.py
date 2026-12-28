@@ -276,6 +276,24 @@ def user_message(text: str, images: list[dict[str, str]] | None) -> Any:
     return messages()
 
 
+# Why a call brought no answer when the model wrote a text, and no JSON.
+IN_WORDS = "The AI model answered in words, and not in the form asked for."
+
+
+def why_no_answer(message: Any) -> str:
+    """Why a call ended without an answer, from the last message of the CLI.
+
+    Its subtype "success" is no reason: an answer in words has it, and so has
+    an error of the API, whose words are in ``result``.
+    """
+    said = "; ".join(message.errors or []) or (message.result if message.is_error else None)
+    if said:
+        return said
+    if message.subtype != "success":
+        return message.subtype
+    return "The call to the AI model failed, and no reason came." if message.is_error else IN_WORDS
+
+
 async def structured_call(
     prompt: str,
     *,
@@ -359,7 +377,7 @@ async def structured_call(
                 elif isinstance(message, sdk.ResultMessage):
                     spent(message)
                     output = message.structured_output
-                    reason = "; ".join(message.errors or []) or message.subtype
+                    reason = why_no_answer(message)
                     if not structured and not message.is_error:
                         try:
                             output = json_from_text(message.result or "")

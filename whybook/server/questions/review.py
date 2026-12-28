@@ -255,6 +255,10 @@ def _misfit(problems: list[str]) -> dict:
     return {"type": "error", "message": f"The AI model's questions did not come in the form asked for: {'; '.join(problems[:3])}."}
 
 
+# The Check-up shows it after "The AI model did not ask: " (askReviewer in src/model/checkup.ts).
+NO_QUESTIONS = "it answered in words, and gave no list of questions. Press Ask to try again."
+
+
 async def generate(request: ReviewRequest, config: Whybook, keep_local: bool = False) -> AsyncIterator[claude.Event]:
     """Stream progress events, then a result event with the reviewer's questions."""
     config = copy.copy(config)
@@ -279,6 +283,8 @@ async def generate(request: ReviewRequest, config: Whybook, keep_local: bool = F
                 yield _misfit(problems)
                 return
             event["questions"] = _questions(output, request, "claude", request.depth.questions)
+        elif event["type"] == "error" and event["message"] == claude.IN_WORDS:
+            event = {**event, "message": NO_QUESTIONS}
         yield event
 
 

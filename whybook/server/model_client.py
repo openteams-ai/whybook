@@ -548,9 +548,9 @@ async def structured_call(
                 continue
             log.warning("the call to %s failed: %s", connection.provider, error)
             message = reason(str(error), connection.label(config), connection.url, config, signs_in(connection))
-            if broken and "output retries" in str(error).lower():
-                # Pydantic AI's "Exceeded maximum output retries (2)": every answer broke the schema.
-                message = f"The AI model did not answer in the form asked for: {'; '.join(broken)}."
+            if "output retries" in str(error).lower():
+                # Pydantic AI's "Exceeded maximum output retries (2)": every answer broke the schema, or was a text.
+                message = "The AI model did not answer in the form asked for" + (f": {'; '.join(broken)}." if broken else ".")
             failed = {"type": "error", "message": message, "elapsed": elapsed()}
             if key_refused(str(error)):
                 # For connection.structured_call, which marks the saved key as refused and drops the flag.

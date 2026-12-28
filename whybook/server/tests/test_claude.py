@@ -176,6 +176,19 @@ async def test_other_errors_are_not_retried(monkeypatch):
     assert events[-1] == {"type": "error", "message": "budget exceeded", "elapsed": events[-1]["elapsed"], "cost_usd": 0.01}
 
 
+async def test_an_answer_in_words_says_so(monkeypatch):
+    # The CLI ends such a call with the subtype "success" and no structured output.
+    events, calls = await events_of(monkeypatch, [ResultMessage(result="The analysis looks sound to me.")])
+    assert len(calls) == 1
+    assert (events[-1]["type"], events[-1]["message"]) == ("error", "The AI model answered in words, and not in the form asked for.")
+
+
+async def test_an_error_of_the_api_keeps_its_words(monkeypatch):
+    # The CLI gives it the subtype "success" too, and its words in the result.
+    events, _ = await events_of(monkeypatch, [ResultMessage(is_error=True, result="API Error: 529 Overloaded")])
+    assert events[-1]["message"] == "API Error: 529 Overloaded"
+
+
 async def test_a_retry_costs_what_both_attempts_cost(monkeypatch):
     # The structured attempt failed after it cost $0.03; the retry as plain JSON cost $0.01.
     failure = ResultMessage(is_error=True, errors=["Failed to provide valid structured output after 5 attempts"], total_cost_usd=0.03)

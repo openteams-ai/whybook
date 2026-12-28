@@ -1818,7 +1818,7 @@ async def claude_driver(run: Run, request: AgentRequest, config: Whybook) -> dic
                 if message.subtype == "error_max_budget_usd" and run.answer is None:
                     raise CapReached(cap, by, message.total_cost_usd, state["model"])
                 if message.is_error and run.answer is None:
-                    raise RuntimeError(claude.reason("; ".join(message.errors or []) or message.subtype, config))
+                    raise RuntimeError(claude.reason(claude.why_no_answer(message), config))
     return {
         "type": "result",
         **answer_fields(run.answer),

@@ -70,6 +70,15 @@ async def test_three_answers_that_break_the_schema_end_in_an_error(monkeypatch):
     assert events[-1]["type"] == "error"
 
 
+async def test_answers_in_words_alone_end_in_a_plain_error(monkeypatch):
+    async def words(messages, info):
+        yield "The analysis looks sound to me."
+
+    model = FunctionModel(lambda messages, info: None, stream_function=words, model_name="qwen3:8b")
+    events = await events_of(model, monkeypatch)
+    assert (events[-1]["type"], events[-1]["message"]) == ("error", "The AI model did not answer in the form asked for.")
+
+
 async def test_a_list_that_came_as_json_text_takes_no_second_request(monkeypatch):
     answer = {"assumptions": ["the means are per patient"]}
     schema = {"type": "object", "properties": {"assumptions": {"type": "array", "items": {"type": "string"}}}, "required": ["assumptions"]}

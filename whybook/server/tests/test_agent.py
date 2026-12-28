@@ -279,6 +279,16 @@ async def test_a_run_with_the_claude_code_login_gets_the_lower_cap_and_stops_the
     assert (found[-1]["type"], found[-1]["message"], found[-1]["cost_usd"]) == ("error", "the API is overloaded", 0.02)
 
 
+async def test_a_run_that_an_error_of_the_api_ends_keeps_its_words(monkeypatch):
+    from .test_claude import ResultMessage
+
+    # The CLI gives it the subtype "success", and its words in the result.
+    sdk = claude_code_sdk(lambda SystemMessage: [ResultMessage(is_error=True, result="API Error: 529 Overloaded")])
+    monkeypatch.setitem(sys.modules, "claude_agent_sdk", sdk)
+    found = await drive(agent.run_events(request(), Whybook(), agent.claude_driver), [])
+    assert (found[-1]["type"], found[-1]["message"]) == ("error", "API Error: 529 Overloaded")
+
+
 async def test_the_route_passes_the_notebooks_budget_to_the_run_and_refuses_a_bad_one(jp_fetch, monkeypatch):
     caps = []
 
