@@ -230,7 +230,15 @@ import {
 import type { ITableAsk } from './tableask';
 import { TableNotes } from './tablenotes';
 import { codeModel, writtenBy } from './writtenby';
-import { countAsked } from './asked';
+import type { IAnswerAbove, IAnswerCell } from './answercomments';
+import {
+  answersAbove,
+  answerTo,
+  falseLines,
+  readAnswer,
+  withAnswer
+} from './answercomments';
+import { countAsked, readQuestion } from './asked';
 import { columnStats } from './columnstats';
 import { idCodes } from './idcodes';
 import { personOf } from './person';
@@ -902,11 +910,11 @@ export interface IPreview extends IProgress {
  * What the object of a cell takes from the cell itself, kept until the cell
  * changes (EpiModel.cells).
  */
-interface ICellReading {
+interface ICellReading extends IAnswerCell {
   /** The model for titles when the title was chosen. */
   labels: string;
-  source: string;
-  meta: IEpiCellMeta;
+  /** The reading with what the text of the answer above the cell says. */
+  answered?: IAnswerAbove & { reading: ICellReading };
   heading: IEpiCell['heading'];
   count: number | null;
   /** The analysis that the notebook kept for this code. */
@@ -1031,6 +1039,7 @@ export class EpiModel implements IDisposable {
       enabled: () => this.aiReady('labels'),
       model: () => this.settings.models.labels,
       shown: cellId => this.cell(cellId)?.title ?? '',
+      meta: cell => this.cell(cell.id)?.meta ?? cellMeta(cell),
       changed: () => this._emit(),
       // Background titles wait while the analyst waits for an answer.
       busy: () =>
@@ -1949,8 +1958,14 @@ export class EpiModel implements IDisposable {
     // The first level-one heading is the notebook's title. Every other
     // heading starts a section, whatever its level.
     let titled = false;
-    for (const [index, model] of cellsOf(this.notebook).entries()) {
-      const reading = this._reading(model, labels);
+    const models = cellsOf(this.notebook);
+    const plain = models.map(model => this._reading(model, labels));
+    const answers = answersAbove(plain);
+    for (const [index, model] of models.entries()) {
+      const answer = answers[index];
+      const reading = answer
+        ? this._answered(model, plain[index], answer)
+        : plain[index];
       const heading = reading.heading;
       if (heading && heading.level === 1 && !titled) {
         titled = true;
@@ -2074,8 +2089,44 @@ export class EpiModel implements IDisposable {
     if (kept && kept.labels === labels) {
       return kept;
     }
+    const stored = cellMeta(model);
+    const meta = stored.question
+      ? { ...stored, question: readQuestion(stored.question) }
+      : stored;
+    const reading = this._read(model, labels, meta);
+    if (this._watching) {
+      this._readings.set(model.sharedModel, reading);
+    }
+    return reading;
+  }
+
+  /** The reading of a cell with what the text of the answer above it says. */
+  private _answered(
+    model: ICellModel,
+    reading: ICellReading,
+    above: IAnswerAbove
+  ): ICellReading {
+    const { answered } = reading;
+    if (
+      answered?.answer !== above.answer ||
+      answered.asked !== above.asked ||
+      answered.evidence !== above.evidence
+    ) {
+      const meta = withAnswer(reading.meta, above);
+      reading.answered = {
+        ...above,
+        reading: this._read(model, reading.labels, meta)
+      };
+    }
+    return reading.answered!.reading;
+  }
+
+  private _read(
+    model: ICellModel,
+    labels: string,
+    meta: IEpiCellMeta
+  ): ICellReading {
     const code = model.type === 'code';
-    const meta = cellMeta(model);
     const source = model.sharedModel.getSource();
     let heading: IEpiCell['heading'] = null;
     if (model.type === 'markdown') {
@@ -2092,10 +2143,15 @@ export class EpiModel implements IDisposable {
     const given = meta.title || meta.question?.text || '';
     const imports = code ? importsTitle(source) : null;
     const titled = code && !imports ? titleNote(meta, labels) : null;
-    const reading: ICellReading = {
+    const to = code ? answerTo(model) : undefined;
+    return {
       labels,
+      type: model.type,
       source,
       meta,
+      answer: model.type === 'markdown' ? readAnswer(source) : null,
+      answerTo: to,
+      evidence: to ? falseLines(cellOutputText(outputsOf(model))) : undefined,
       heading,
       count: code ? (model as ICodeCellModel).executionCount : null,
       kept: code ? analysisFor(meta.analysis, source) : null,
@@ -2125,10 +2181,6 @@ export class EpiModel implements IDisposable {
       decisions: [],
       cell: null
     };
-    if (this._watching) {
-      this._readings.set(model.sharedModel, reading);
-    }
-    return reading;
   }
 
   /**

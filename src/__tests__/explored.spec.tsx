@@ -433,6 +433,16 @@ function block(host: Element) {
   return { head, list, labels };
 }
 
+describe('The block Questions asked', () => {
+  it('counts a question that has no ID, as another tool can write it', async () => {
+    const question = { text: 'How old are they?', type: 'descriptive' };
+    const { model } = benchModel([{ id: 'a', count: 1, meta: { question } }]);
+    const view = await mount(<ExplorationPanel model={model} />);
+    expect(view.host.querySelector('.jp-Epi-big')!.textContent).toBe('1');
+    await view.unmount();
+  });
+});
+
 describe('The block Variables explored', () => {
   it('gives its count in the head, and past five rows a list that scrolls and takes the focus', async () => {
     const { model } = benchModel(notebook());

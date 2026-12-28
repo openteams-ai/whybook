@@ -129,6 +129,7 @@ export class CellTitles {
     this._shown = options.shown;
     this._changed = options.changed;
     this._busy = options.busy ?? (() => false);
+    this._meta = options.meta ?? cellMeta;
   }
 
   /** 'pending' while a model titles the cell, 'failed' after an error. */
@@ -200,7 +201,7 @@ export class CellTitles {
     if (cell.type !== 'code' || !source.trim() || importsTitle(source)) {
       return false;
     }
-    const meta = cellMeta(cell);
+    const meta = this._meta(cell);
     if (!titledByModel(meta)) {
       return false;
     }
@@ -342,6 +343,7 @@ export class CellTitles {
   private _shown: (cellId: string) => string;
   private _changed: () => void;
   private _busy: () => boolean;
+  private _meta: (cell: ICellModel) => IEpiCellMeta;
   private _abort = new AbortController();
   private _states = new Map<string, 'pending' | 'failed'>();
   /** The fingerprint of the code that a model failed to title, by cell. */
@@ -366,5 +368,7 @@ export namespace CellTitles {
     changed: () => void;
     /** Whether the analyst waits for a model's answer: background titles wait too. */
     busy?: () => boolean;
+    /** The metadata of a cell, with what the text of its answer says. */
+    meta?: (cell: ICellModel) => IEpiCellMeta;
   }
 }

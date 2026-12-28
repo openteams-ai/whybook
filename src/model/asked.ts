@@ -1,4 +1,5 @@
 import type { AskedOutcome, IAskedQuestion } from '../tokens';
+import { ownOption } from './own';
 
 /** A question as the notebook's log keeps it, with how its answer ended. */
 export type LoggedQuestion = IAskedQuestion & { outcome?: AskedOutcome };
@@ -58,4 +59,25 @@ export function countAsked(
     }
   }
   return { asked, failed };
+}
+
+/**
+ * The question in a cell's metadata, which a tool other than Whybook may
+ * have written. A question without an ID or a type gets those of the same
+ * question typed in Whybook. Undefined when the metadata has no text.
+ */
+export function readQuestion(
+  kept: Partial<IAskedQuestion>
+): IAskedQuestion | undefined {
+  const { id, text, type } = kept;
+  if (typeof text !== 'string') {
+    return undefined;
+  }
+  const typed = ownOption(text, null);
+  return {
+    ...kept,
+    id: typeof id === 'string' ? id : typed.id,
+    text,
+    type: typeof type === 'string' ? type : typed.type
+  };
 }

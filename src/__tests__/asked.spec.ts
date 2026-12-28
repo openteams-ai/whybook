@@ -1,5 +1,8 @@
+import './fakes/quiet';
+
 import { countAsked } from '../model/asked';
 import type { IAskedQuestion } from '../tokens';
+import { benchModel } from './fakes/bench-fake';
 
 const question = (id: string): IAskedQuestion => ({
   id,
@@ -53,5 +56,38 @@ describe('countAsked', () => {
       [{ question: question('demo'), ran: true, failed: false }]
     );
     expect(asked.map(q => q.id)).toEqual(['demo']);
+  });
+});
+
+describe('A question that another tool wrote into the metadata of a cell', () => {
+  const TEXT = 'Is age associated with pain?';
+  const asked = (question: Record<string, unknown>) =>
+    benchModel([{ id: 'a', count: 1, meta: { question } }]).model.asked();
+
+  it('gets the ID of a typed question when it has none', () => {
+    expect(asked({ text: TEXT, type: 'causal' })).toEqual([
+      { id: `own:${TEXT}`, text: TEXT, type: 'causal' }
+    ]);
+  });
+
+  it('gets the type that its words give when it has none', () => {
+    expect(asked({ id: 'q1', text: TEXT })).toEqual([
+      { id: 'q1', text: TEXT, type: 'association' }
+    ]);
+  });
+
+  it('is left out when it has no text', () => {
+    expect(asked({ type: 'causal' })).toEqual([]);
+  });
+
+  it('counts apart from another question without an ID', () => {
+    const { model } = benchModel(
+      ['How old are they?', 'How many are there?'].map((text, i) => ({
+        id: `c${i}`,
+        count: i + 1,
+        meta: { question: { text, type: 'descriptive' } }
+      }))
+    );
+    expect(model.askedCounts().asked).toHaveLength(2);
   });
 });
