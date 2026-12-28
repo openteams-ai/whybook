@@ -296,8 +296,8 @@ export const TASKS: {
     label: 'Cells and answers',
     help: 'Writes a cell when no template answers a question: an option marked "needs AI", or a question typed in a "Your own question" box. The cell comes with its summary, assumptions and follow-up questions. It also answers "What would a reviewer ask?" in the Check-up when you press Ask, unless you choose a model for More questions. Only the remote model can do this; with Off, those questions stay unanswered.',
     sends:
-      'the question, the code of nearby cells and summaries of the variables, and for a review in the Check-up the code of all cells',
-    sendsData: 'their printed text',
+      'the question, summaries of the variables, the code and text of the cells around it, and for a review in the Check-up the code of all cells',
+    sendsData: 'the text of their outputs',
     local: false
   },
   {
@@ -566,7 +566,7 @@ function remoteSends(
   const withData = here || !status?.keep_data_local;
   const sends =
     task.sendsData && withData
-      ? `${task.sends} and ${task.sendsData}`
+      ? `${task.sends}, and ${task.sendsData}`
       : task.sends;
   return here ? `${sends} stay on this machine` : `${sends} leave the machine`;
 }

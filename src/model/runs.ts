@@ -134,9 +134,10 @@ export function runWhen(at: string, now: Date = new Date()): string {
 /**
  * The most that the notebook keeps of each text of a run, in characters,
  * and the most follow-up questions. The agent's answer is at most three
- * sentences by its prompt; the cut guards the file against a longer one.
+ * sentences or five points by its prompt; the cut guards the file against a
+ * longer one.
  */
-export const KEPT = { answer: 2000, text: 300, error: 500, followUps: 5 };
+export const KEPT = { answer: 4000, text: 300, error: 500, followUps: 5 };
 
 /** The tools of a run's steps, as IAgentStep names them. */
 const TOOLS: readonly IAgentStep['tool'][] = [

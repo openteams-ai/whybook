@@ -316,13 +316,13 @@ describe('choicesFor', () => {
     expect(remote.note).toMatch(/leave the machine$/);
   });
 
-  it('says that the printed text of all cells leaves the machine for a review', () => {
+  it('says that the outputs of the cells leave the machine for an answer and for a review', () => {
     expect(choicesFor(STATUS, 'cells')[0].note).toMatch(
-      /for a review in the Check-up the code of all cells and their printed text leave the machine$/
+      /the code and text of the cells around it, and for a review in the Check-up the code of all cells, and the text of their outputs leave the machine$/
     );
   });
 
-  it('leaves the printed text out of what leaves the machine for a review while the data stays on it', () => {
+  it('leaves the outputs out of what leaves the machine while the data stays on it', () => {
     expect(
       choicesFor({ ...STATUS, keep_data_local: true }, 'cells')[0].note
     ).toMatch(

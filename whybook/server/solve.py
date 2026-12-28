@@ -25,6 +25,7 @@ from typing import Any, AsyncIterator
 
 from . import claude, codegen, connection, database_urls, databases, languages, privacy
 from .config import Whybook
+from .notebook_cells import MAX_ASKED_CODE, NotebookCells
 from .questions import files, tables
 from .questions.models import TYPES, InvalidRequest, Selection, Variable, asked_place, titles_around
 
@@ -65,6 +66,8 @@ Rules for the code:
 - End the cell with the object to show: a figure, a table, or a short printed result.{show}
 - In a figure or a table, show a coded column by what its codes mean, as a codebook gives
   them, such as "Several times a day" for 6, and name the axes in words.
+- If "cells" is present, it holds the notebook around the question, in its order: the code of
+  each cell, and what its outputs show. "cells_left_out" names other cells, by their titles.
 - If "previous_attempt" is present, that code failed with the given error. Fix it.
 - If "about" is present, it names what the analyst pointed at when asking, such as rows
   picked in a plot: the question is about that, and not about all the data. "rows" then
@@ -164,10 +167,20 @@ SCHEMA = {
 ASSUMPTION_KINDS = ("default", "modelling", "data")
 MODES = ("do", "report", "wonder")
 
+# The fields of a prompt that stay the same from one question to the next, or nearly.
+SAME_FIRST = ("cells", "cells_left_out", "packages", "kernels", "files", "language", "variables")
+
 # What the model needs of a column to write code against it.
 COLUMN_FIELDS = ("label", "tag", "levels", "min", "max", "missing")
 # What it does not need of a variable: the view's own fields, and what is sent in short.
 DROPPED_FIELDS = {"label", "cell", "fingerprint", "unchanged", "stale", "columns", "groups", "terms", "value"}
+
+
+def written(body: dict[str, Any]) -> str:
+    """The text of a prompt. The notebook's cells go first, and the question after them: a provider caches a prompt from its start."""
+    if "cells" in body:
+        body = {**{key: body[key] for key in SAME_FIRST if key in body}, **body}
+    return json.dumps(body, indent=1)
 
 
 def _mentions(text: str, name: str) -> bool:
@@ -304,10 +317,11 @@ class SolveRequest:
     # None for a follow-up question asked from a cell, with nothing selected.
     selection: Selection | None
     placement: str
-    cell: dict[str, str] | None
+    cell: dict[str, Any] | None
     variables: list[dict[str, Any]]
     packages: dict[str, Any]
-    # The titles of the cells around the asked one, by the field of the prompt that holds them.
+    # The titles of the cells around the asked one, by the field of the prompt that holds them,
+    # for a request without the cells themselves.
     titles: dict[str, Any]
     previous_attempt: dict[str, str] | None
     # Names the notebook's cells define, imports included.
@@ -327,6 +341,8 @@ class SolveRequest:
     keep_local: bool = False
     # The kernel's language_info.name, in lower case: the cell is written in it.
     language: str = "python"
+    # The notebook's cells, which the prompt holds around the asked one.
+    cells: NotebookCells | None = None
 
     @classmethod
     def from_json(cls, data: Any) -> SolveRequest:
@@ -347,6 +363,7 @@ class SolveRequest:
         cells = data.get("cells") or []
         if not isinstance(packages, dict) or not isinstance(cells, list):
             raise InvalidRequest("packages must be an object and cells a list")
+        notebook = NotebookCells.from_json(cells, **asked_place(data))
         selection = data.get("selection")
         placement = data.get("placement") or "new"
         if placement not in PLACEMENT_PROMPTS:
@@ -358,7 +375,9 @@ class SolveRequest:
             cell = {
                 "label": str(cell.get("label", "")),
                 "kind": "markdown" if cell.get("kind") == "markdown" else "code",
-                "source": cell["source"][:MAX_CODE_CHARS],
+                # Its place in "cells".
+                **({"position": notebook.asked + 1} if notebook and notebook.asked is not None else {}),
+                "source": cell["source"][:MAX_ASKED_CODE],
             }
         if placement in ("edit", "branch") and cell is None:
             raise InvalidRequest(f"a {placement} needs the cell it changes")
@@ -374,7 +393,7 @@ class SolveRequest:
             cell=cell,
             variables=_trim_variables(data.get("variables") or [], mentioned),
             packages=packages,
-            titles=titles_around([str(cell) for cell in cells], **asked_place(data)),
+            titles={} if notebook else titles_around([str(cell) for cell in cells], **asked_place(data)),
             previous_attempt=previous,
             defined=frozenset(str(name) for name in (data.get("defined") or [])[:2000]),
             about=str(data["about"])[:500] if data.get("about") else None,
@@ -382,6 +401,7 @@ class SolveRequest:
             mode=mode,
             image=_image(data.get("image")),
             language=languages.name_of(data.get("language")),
+            cells=notebook,
         )
 
     def with_sources(self, root: str | None, connections: dict[str, str] | None = None) -> SolveRequest:
@@ -396,6 +416,10 @@ class SolveRequest:
         return dataclasses.replace(self, sources=found) if found else self
 
     def prompt(self) -> str:
+        return written(self.body())
+
+    def body(self) -> dict[str, Any]:
+        """The fields of the prompt."""
         selected = []
         if self.selection is not None:
             items = [self.selection.source]
@@ -416,7 +440,7 @@ class SolveRequest:
             "selected": selected,
             "variables": self.variables,
             "packages": self.packages,
-            **self.titles,
+            **(self.cells.fields() if self.cells else self.titles),
             "language": self.language,
         }
         if self.cell:
@@ -432,7 +456,7 @@ class SolveRequest:
             body["image"] = {key: value for key, value in self.image.items() if key not in ("mime", "data")}
         if self.previous_attempt:
             body["previous_attempt"] = self.previous_attempt
-        return json.dumps(body, indent=1)
+        return body
 
     def images(self) -> list[dict[str, str]]:
         """The pictures that go to the model with the prompt."""

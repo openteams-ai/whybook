@@ -8,7 +8,12 @@ import type { EpiModel } from '../model/epimodel';
 import type { IGuardHeld } from '../model/guard';
 import { heldWords } from '../model/guard';
 import { splitLabels } from '../model/labels';
-import { plainText, splitBold, splitCode } from '../model/inlinecode';
+import {
+  plainText,
+  splitBold,
+  splitCode,
+  splitPoints
+} from '../model/inlinecode';
 import { followUpOf } from '../model/own';
 import { outputsOf } from '../model/notebook';
 import { keptCells, runWhen } from '../model/runs';
@@ -575,18 +580,52 @@ export function AgentElsewhere(props: {
   );
 }
 
-/**
- * The answer, with each cell label in it, such as [7], a link to that cell,
- * each name in backticks, such as `psu`, in the code font, and each pair of
- * two asterisks in bold.
- */
-export function LinkedText(props: {
+interface ILinkedTextProps {
   model: EpiModel;
   run: Pick<IAgentRun, 'answerRefs'> & {
     notebooks?: Pick<IRunNotebook, 'path' | 'label'>[];
   };
   text: string;
-}): JSX.Element {
+}
+
+/**
+ * The answer, with its points as a list, each cell label in it, such as [7],
+ * a link to that cell, each name in backticks, such as `psu`, in the code
+ * font, and each pair of two asterisks in bold.
+ */
+export function LinkedText(props: ILinkedTextProps): JSX.Element {
+  const { text, ...rest } = props;
+  return (
+    <span className="jp-Epi-agentrun-text">
+      {splitPoints(text).map((block, index) => {
+        if (typeof block === 'string') {
+          return (
+            <span key={index} className="jp-Epi-agentrun-words">
+              <LinkedWords {...rest} text={block} />
+            </span>
+          );
+        }
+        const List = block.start ? 'ol' : 'ul';
+        return (
+          <List
+            key={index}
+            className="jp-Epi-agentrun-points"
+            start={block.start}
+          >
+            {block.points.map((point, at) => (
+              <li key={at}>
+                <LinkedWords {...rest} text={point} />
+              </li>
+            ))}
+          </List>
+        );
+      })}
+    </span>
+  );
+}
+
+/** A paragraph or a point of the answer, with its links and marks. */
+function LinkedWords(props: ILinkedTextProps): JSX.Element {
   const { model, run, text } = props;
   const parts = splitLabels(text);
   const cells = model.cells();
@@ -605,7 +644,7 @@ export function LinkedText(props: {
     return notebook && cell ? { notebook, cell } : null;
   };
   return (
-    <span className="jp-Epi-agentrun-text">
+    <>
       {parts.map((part, index) => {
         const there = index % 2 === 1 ? elsewhere(index) : null;
         if (there) {
@@ -640,7 +679,7 @@ export function LinkedText(props: {
           <MarkedText key={index} text={shown} />
         );
       })}
-    </span>
+    </>
   );
 }
 

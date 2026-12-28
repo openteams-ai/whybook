@@ -311,6 +311,31 @@ async def test_an_agent_s_run_says_how_many_secrets_its_question_held():
     assert masking.progress(1) in found
 
 
+# The cell above the asked one prints a password, and the cells between them take more characters than a question holds.
+PRINTED = {"label": "[1]", "title": "Connect", "code": "print(url)", "outputs": ["postgresql://analyst:Tr0ub4dor&3@db/sales"]}
+FILLER = {"label": "[2]", "title": "Long", "code": "x = 1\n" * 1_300, "outputs": []}
+MASKED_URL = "postgresql://analyst:[secret: password in a URL]@db/sales"
+
+
+async def test_an_agent_reads_the_output_of_another_cell_masked():
+    seen = []
+
+    async def driver(run, asked, config):
+        seen.append(json.loads(asked.prompt()))
+        return {"type": "result", "answer": "a", "cells": [], "follow_up": [], "model": "m", "cost_usd": None}
+
+    async for _ in agent.run_events(request(cells=[PRINTED, FILLER], cell_index=1), Whybook(), driver):
+        pass
+    assert seen[0]["cells"][0]["output"] == MASKED_URL
+
+
+async def test_a_cell_that_an_agent_opens_is_masked():
+    steps = [("read_cells", {"positions": [1]}), ("finish", {"answer": "done"})]
+    asked = request(cells=[PRINTED, *[FILLER] * 20], cell_index=20)
+    found = await drive(agent.run_events(asked, Whybook(), agent.scripted(steps)), [])
+    assert found[-1]["results"][0]["cells"][0]["output"] == MASKED_URL
+
+
 async def run_printing_the_environment(monkeypatch):
     """An agent's run whose one cell prints the kernel's environment, which holds a password: the run's events."""
     monkeypatch.setenv("DB_PASSWORD", "hunter2-hunter2")

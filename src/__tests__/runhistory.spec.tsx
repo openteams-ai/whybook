@@ -170,7 +170,7 @@ describe('what the notebook keeps of a run', () => {
         state: 'stopped',
         at: '2026-09-30T10:00:00.000Z'
       }),
-      answer: 'x'.repeat(3000),
+      answer: 'x'.repeat(KEPT.answer + 1000),
       followUp: ['a', 'b', 'c', 'd', 'e', 'f'],
       anchor: 'b'
     };
@@ -201,6 +201,14 @@ describe('what the notebook keeps of a run', () => {
         error: 'The run stopped before this step ended.'
       }
     ]);
+  });
+
+  it('keeps an answer of five points of 700 characters whole', () => {
+    const answer = Array(5)
+      .fill(`- ${'word '.repeat(140)}`)
+      .join('\n');
+    const run = pastRun('r1', { question: QUESTION } as IAgentRunRecord);
+    expect(historyOf({ ...run, answer }).answer).toBe(answer);
   });
 
   it('draws a record of an earlier version as one step of its cells, with no answer', () => {

@@ -12,8 +12,11 @@ import {
   RESULT_TEXT,
   runCap,
   runStatus,
+  SENT_CHARS,
+  sentCell,
   stepType
 } from '../model/agent';
+import type { IEpiCell } from '../model/epimodel';
 
 function output(type: string, data: Record<string, unknown>): IOutputModel {
   return {
@@ -458,6 +461,59 @@ describe('agentOutputs of other kernels', () => {
     ];
     expect(agentOutputs(outputs)[0].text).not.toContain('0.7507');
     expect(cellOutputText(outputs)).toContain('0.7507');
+  });
+});
+
+describe('a cell that goes with a question', () => {
+  const cell = (
+    type: IEpiCell['type'],
+    source: string,
+    outputs: IOutputModel[] = []
+  ) =>
+    ({
+      type,
+      label: '[5]',
+      title: 'Mean pain of each week',
+      model: {
+        type,
+        sharedModel: { getSource: () => source },
+        outputs: {
+          length: outputs.length,
+          get: (index: number) => outputs[index]
+        }
+      }
+    }) as unknown as IEpiCell;
+  const printed = (text: string) =>
+    output('stream', { 'application/vnd.jupyter.stdout': text });
+
+  it('is its label, its title, its code and the text of each output', () => {
+    const picture = output('display_data', { 'image/png': 'iVBOR' });
+    expect(
+      sentCell(
+        cell('code', 'weekly.mean()', [printed('5.1'), picture, printed('6.0')])
+      )
+    ).toEqual({
+      label: '[5]',
+      title: 'Mean pain of each week',
+      code: 'weekly.mean()',
+      outputs: ['5.1', '6.0']
+    });
+  });
+
+  it.each(['markdown', 'raw'] as const)(
+    'is its text alone for a %s cell',
+    type => {
+      expect(sentCell(cell(type, 'Pain falls.'))).toEqual({
+        text: 'Pain falls.'
+      });
+    }
+  );
+
+  it('holds the start of a long code and of a long output', () => {
+    const long = 'x = 1\n'.repeat(SENT_CHARS);
+    const sent = sentCell(cell('code', long, [printed(long)]));
+    expect(sent.code).toBe(long.slice(0, SENT_CHARS));
+    expect(sent.outputs).toEqual([long.slice(0, SENT_CHARS)]);
   });
 });
 

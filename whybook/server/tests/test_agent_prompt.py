@@ -90,9 +90,56 @@ def words(text):
     return " ".join(text.split())
 
 
+# What a question with the notebook's cells adds (notebook_cells.py): with the code of one cell
+# alone, an agent missed a fault that stood in another cell or that an output showed.
+CELLS = [{"label": "[1]", "title": "Read the diary", "code": "diary = read()", "outputs": ["5,837 rows"]}]
+CELL_RULES = {
+    "what the cells hold": '"cells" holds the notebook around the question, in its order: the code of each cell, and what its outputs show.',
+    "a cell by its label": 'The analyst does not see "position": name a cell by its label, or by its title when its label is [ ].',
+    "a doubt, where it arose": "When the question asks whether something is wrong, the asked cell is where the doubt arose.",
+    "a doubt, about the cells around": (
+        "The question is then about the analysis around that cell: the steps that made what it shows, the cells beside it, and"
+        " what is concluded from it further down."
+    ),
+    "a doubt, read first": 'Read all of "cells" before you add a cell.',
+    "a doubt, checked": "Then check what is most likely wrong, with cells that you run.",
+    "a doubt, in points": (
+        'The answer is then at most 5 points, each on a line of its own that starts with "- ": its cell, what is wrong there,'
+        " and what your check showed, or that you did not check it."
+    ),
+    "a doubt, in order": (
+        "Order the points by how much each would change the result or the conclusion, not by how near its cell is to the asked one."
+    ),
+    "a doubt without a fault": "When nothing looks wrong, say so.",
+}
+
+
 @pytest.mark.parametrize("rule", sorted(RULES))
 def test_the_prompt_has_the_rule(rule):
     assert RULES[rule] in words(request().system_prompt())
+
+
+@pytest.mark.parametrize("rule", sorted(CELL_RULES))
+def test_the_prompt_of_a_question_with_the_notebooks_cells_has_the_rule(rule):
+    assert CELL_RULES[rule] in words(request(cells=CELLS).system_prompt())
+
+
+@pytest.mark.parametrize("task", ["compare", "review"])
+def test_the_prompt_of_another_task_has_no_rule_of_a_doubt(task):
+    second = {"kernel": "xr", "display_name": "R 4.4.3 (xr)", "language": "R", "notebook": "pain.review.ipynb"}
+    made = request(cells=["[1] Read the diary"], notebook={"name": "pain.ipynb", "cells": CELLS}, **{task: second})
+    assert not [rule for rule in CELL_RULES if rule.startswith("a doubt") and CELL_RULES[rule] in words(made.system_prompt())]
+
+
+def test_the_task_names_the_cell_as_the_place_of_the_question():
+    # "The question is about the cell" narrows a doubt to that one cell, against the rules above.
+    asked = request(cells=CELLS, cell_index=0, cell={"label": "[1]", "source": "diary = read()"})
+    assert json.loads(asked.prompt())["task"].endswith('The question was asked at the cell in "cell" when there is one.')
+
+
+def test_finish_takes_points_for_a_doubt():
+    answer = request(cells=CELLS).tools()["finish"]["schema"]["properties"]["answer"]
+    assert "When the question asks whether something is wrong: at most 5 points in place of the sentences" in answer["description"]
 
 
 def test_a_one_cell_answer_shows_codes_by_what_they_mean_in_every_language():
@@ -117,6 +164,10 @@ def test_the_rules_keep_the_prompt_short():
     # what a loop left (1.168), and 7,642 with how to test a difference of an
     # effect between groups (1.169).
     assert len(request().system_prompt()) < 7650
+
+
+def test_the_rules_for_the_notebooks_cells_are_short():
+    assert len(request(cells=CELLS).system_prompt()) - len(request().system_prompt()) < 930
 
 
 async def test_the_rules_reach_the_model_through_the_claude_agent_sdk(monkeypatch):

@@ -29,6 +29,51 @@ export function splitBold(text: string): string[] {
   return text.split(/\*\*(\S(?:[^*\n]*\S)?)\*\*/g);
 }
 
+/** A list of points in a text, each without its mark, and the number of the first one in a numbered list. */
+export interface IPointList {
+  points: string[];
+  start?: number;
+}
+
+/** A line that starts with a dash, an asterisk, a bullet or a number, as in "- the join" and "2. the mean". */
+const POINT = /^\s*(?:[-*•]|(\d{1,2})[.)])\s+(\S.*)$/;
+
+/**
+ * An answer cut into its paragraphs and its lists: "Two faults:\n- the join\n-
+ * the mean" gives `["Two faults:", { points: ["the join", "the mean"] }]`. As
+ * in Markdown, a line right below a paragraph or a point goes on with it, and
+ * a blank line ends it.
+ */
+export function splitPoints(text: string): (string | IPointList)[] {
+  const blocks: (string | IPointList)[] = [];
+  let ended = true;
+  for (const line of text.split('\n')) {
+    const words = line.trim();
+    if (!words) {
+      ended = true;
+      continue;
+    }
+    const last = blocks[blocks.length - 1];
+    const point = POINT.exec(line);
+    if (point) {
+      const start = point[1] ? Number(point[1]) : undefined;
+      if (typeof last === 'object' && !last.start === !start) {
+        last.points.push(point[2]);
+      } else {
+        blocks.push({ points: [point[2]], ...(start ? { start } : {}) });
+      }
+    } else if (ended) {
+      blocks.push(words);
+    } else if (typeof last === 'object') {
+      last.points[last.points.length - 1] += ` ${words}`;
+    } else {
+      blocks[blocks.length - 1] = `${last} ${words}`;
+    }
+    ended = false;
+  }
+  return blocks;
+}
+
 /** A part of a question's text: its words, a name or a value of code, or a name of data. */
 export interface IMarkedPart {
   kind: 'text' | 'code' | 'data';

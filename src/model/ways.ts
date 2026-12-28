@@ -42,7 +42,7 @@ export const WAYS: IWay[] = [
     audience:
       'Students and small labs, where the data may go to a model provider.',
     leaves:
-      'The code of the cells, tables, pictures and variables, as each task needs them.'
+      'The code, text and outputs of the cells, tables, pictures and variables, as each task needs them.'
   },
   {
     id: 'data-stays-here',

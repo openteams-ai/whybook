@@ -238,6 +238,41 @@ async def test_an_agent_goes_again_without_thinking_where_the_model_takes_one_or
     assert calls == [0, 1]
 
 
+async def run_request(connection, monkeypatch):
+    """The first request of an agent's run on this connection, whose provider answers 400."""
+    import httpx2
+    from pydantic_ai.models.anthropic import AnthropicModel
+    from pydantic_ai.models.openrouter import OpenRouterModel
+    from pydantic_ai.providers.anthropic import AnthropicProvider
+    from pydantic_ai.providers.openrouter import OpenRouterProvider
+
+    sent = []
+
+    def answer(asked):
+        sent.append(json.loads(asked.content))
+        return httpx2.Response(400, json={"error": {"message": "enough"}})
+
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(answer))
+    made = {
+        "anthropic": lambda name: AnthropicModel(name, provider=AnthropicProvider(api_key="k", http_client=client)),
+        "openrouter": lambda name: OpenRouterModel(name, provider=OpenRouterProvider(api_key="k", http_client=client)),
+    }
+    monkeypatch.setattr(model_client, "build_model", lambda chosen, key: made[chosen.provider](chosen.model))
+    await drive(agent.run_events(request(), Whybook(), model_client.agent_driver(connection, "k")), [])
+    return sent[0]
+
+
+async def test_a_run_asks_anthropic_to_cache_its_conversation(monkeypatch):
+    asked = await run_request(Connection(provider="anthropic", model="claude-sonnet-5"), monkeypatch)
+    assert asked["cache_control"]["type"] == "ephemeral"
+
+
+@pytest.mark.parametrize("model, marked", [("anthropic/claude-sonnet-5", True), ("openai/gpt-6-luna", False)])
+async def test_a_run_through_openrouter_marks_the_conversation_for_the_cache_of_claude_alone(model, marked, monkeypatch):
+    asked = await run_request(Connection(provider="openrouter", model=model), monkeypatch)
+    assert ("cache_control" in json.dumps(asked["messages"][-1])) is marked
+
+
 async def test_an_agent_that_passes_its_turns_stops_with_a_plain_reason(monkeypatch):
     call = ("run_cell", {"title": "again", "code": "1"})
     monkeypatch.setattr(model_client, "build_model", lambda chosen, key: agent_model(*[[call]] * 5))

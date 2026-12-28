@@ -40,6 +40,10 @@ schema, such as code as a list, a name with white space at either end or
 with a control or format character, and a module whose path ends in neither
 .py nor .R.
 
+The first prompt holds the notebook's cells around the question
+(notebook_cells.py). When it leaves cells out, the agent opens them with
+read_cells, which the server answers from the request: the view runs nothing.
+
 A cell of the run that fails stays failed until the agent fixes it in place,
 run_cell with ``fix``, which rewrites that cell and runs it again, or removes
 it with remove_cell (design iteration 1.103). The server notes each cell that
@@ -74,8 +78,9 @@ from typing import Any, AsyncIterator, Awaitable, Callable
 
 from . import claude, guard, languages, masking, privacy
 from .config import Whybook
+from .notebook_cells import READ_CELLS, NotebookCells
 from .questions.models import InvalidRequest
-from .solve import SolveRequest, about_task
+from .solve import SolveRequest, about_task, written
 
 log = logging.getLogger(__name__)
 
@@ -367,7 +372,7 @@ TOOLS: dict[str, dict[str, Any]] = {
 
 SYSTEM_PROMPT = """\
 You answer an analyst's question in a Jupyter notebook by adding cells and running them.
-The {language} kernel holds "variables", and the analyst sees every cell you add, as it runs.
+The {language} kernel holds "variables", and the analyst sees every cell you add, as it runs.{cells}
 
 How to work:
 - Use as few cells as the question needs. When one cell answers it, run that cell and finish.
@@ -390,7 +395,7 @@ How to work:
   depend on at the module's top, in upper case: the view shows them on the cells that use
   them.{reload}
 {cell_limit}- End with finish: the answer in at most 3 sentences, citing the cells that show it by
-  label, such as [7].
+  label, such as [7].{doubt}
 
 Rules for the analysis:
 - When the question asks how a value changes over time, draw it: a line per unit and the mean.
@@ -460,6 +465,27 @@ If "mode" is present, it is how the analyst works: do, the steps the question as
 nothing more; report, end with a figure or a table ready for a report, with each estimate
 and its uncertainty; wonder, give 2 follow-up questions in follow_up that open new directions.{privacy}"""
 
+# What a question with the notebook's cells adds to the prompt (notebook_cells.py).
+CELLS_PROMPT = """
+"cells" holds the notebook around the question, in its order: the code of each cell, and {outputs}.
+The analyst does not see "position": name a cell by its label, or by its title when its label
+is [ ]."""
+# It names no kind of mistake, which would steer the agent to that kind.
+DOUBT_PROMPT = """
+- When the question asks whether something is wrong, the asked cell is where the doubt arose. The
+  question is then about the analysis around that cell: the steps that made what it shows, the
+  cells beside it, and what is concluded from it further down. Read all of "cells" before you add
+  a cell. Then check what is most likely wrong, with cells that you run. The answer is then at
+  most 5 points, each on a line of its own that starts with "- ": its cell, what is wrong there,
+  and what your check showed, or that you did not check it. Order the points by how much each
+  would change the result or the conclusion, not by how near its cell is to the asked one. When
+  nothing looks wrong, say so."""
+# The answer of finish for such a request.
+ANSWER_OR_POINTS = (
+    " When the question asks whether something is wrong: at most 5 points in place of the sentences,"
+    " each on a line of its own that starts with \"- \"."
+)
+
 PRIVACY_PROMPT = """
 
 The data stays on the analyst's machine. "variables" gives names, kinds, sizes and column
@@ -468,7 +494,8 @@ model wrote about it, and never its values. Write cells that compute and show wh
 analyst needs to see; do not try to print data for yourself."""
 
 ANSWER_TASK = "Answer the question with cells that you add and run."
-TASK = f"{ANSWER_TASK} The question is about the cell in \"cell\" when there is one."
+# Where the question was asked, and not what it is about: a doubt is about the cells around that one too.
+TASK = f"{ANSWER_TASK} The question was asked at the cell in \"cell\" when there is one."
 
 # A question that compares the analyst's notebook with another kernel (``compare``). The
 # new notebook is read as the analyst's is: one step a cell, each with its title, where the
@@ -777,7 +804,7 @@ class AgentRequest:
     def prompt(self) -> str:
         if self.guarded_prompt is not None:
             return self.guarded_prompt
-        body = json.loads(self.solve.prompt())
+        body = self.solve.body()
         if self.review:
             body["task"] = REVIEW_TASK
         elif self.compare:
@@ -799,16 +826,22 @@ class AgentRequest:
             body["compare"] = self.compare
         if self.review is not None:
             body["review"] = self.review
-        return json.dumps(body, indent=1)
+        return written(body)
 
     def tools(self) -> dict[str, dict[str, Any]]:
-        """The tools of the run: a review has no module to write, and its finish takes findings."""
-        if self.review is None:
-            return TOOLS
+        """The tools of the run: read_cells only when the prompt leaves cells out. A review has no module to write, and its finish takes findings."""
         finish = TOOLS["finish"]
-        kept = {name: value for name, value in finish["schema"]["properties"].items() if name not in ("comparison", "follow_up")}
-        schema = {**finish["schema"], "properties": {**kept, "findings": FINDINGS}, "required": ["answer", "findings"]}
-        return {**{name: spec for name, spec in TOOLS.items() if name != "write_file"}, "finish": {**finish, "schema": schema}}
+        fields = finish["schema"]["properties"]
+        if self.review is not None:
+            kept = {name: value for name, value in fields.items() if name not in ("comparison", "follow_up")}
+            schema = {**finish["schema"], "properties": {**kept, "findings": FINDINGS}, "required": ["answer", "findings"]}
+            return {**{name: spec for name, spec in TOOLS.items() if name != "write_file"}, "finish": {**finish, "schema": schema}}
+        cells = self.solve.cells
+        if cells is None:
+            return TOOLS
+        answer = {**fields["answer"], "description": fields["answer"]["description"] + ANSWER_OR_POINTS}
+        schema = {**finish["schema"], "properties": {**fields, "answer": answer}}
+        return {**TOOLS, **({"read_cells": READ_CELLS} if cells.left_out else {}), "finish": {**finish, "schema": schema}}
 
     def system_prompt(self) -> str:
         cell_limit = f"- Add at most {self.max_cells} cells in all, branches included.\n" if self.analyst_limit else ""
@@ -827,6 +860,8 @@ class AgentRequest:
             reload=f" {found.reload}" if found.reload else "",
             load=f", {found.load}" if found.load else "",
             show=f"\n{found.show}" if found.show else "",
+            cells=CELLS_PROMPT.format(outputs="how many outputs it has" if self.keep_local else "what its outputs show") if self.solve.cells else "",
+            doubt=DOUBT_PROMPT if self.solve.cells else "",
         )
 
     def frames(self) -> tuple[str, ...]:
@@ -1076,6 +1111,8 @@ class Run:
     kernels: tuple[dict[str, Any], ...] = ()
     # Whether the run reviews the analyst's notebook: it then acts only in the notebook it made.
     reviews: bool = False
+    # The analyst's notebook as the request sent it, for read_cells.
+    notebook: NotebookCells | None = None
 
     def emit(self, event: dict[str, Any]) -> None:
         self.queue.put_nowait(event)
@@ -1273,6 +1310,8 @@ class Run:
                 return {"status": "refused", "error": refused}
             self.answer = tool_input
             return {"status": "ok"}
+        if name == "read_cells" and self.notebook is not None:
+            return await self.read_cells(self.notebook, tool_input)
         refused = (malformed(name, tool_input) if name in TOOLS else None) or self.outside_review(name, tool_input)
         if refused:
             return {"status": "refused", "error": refused}
@@ -1351,12 +1390,27 @@ class Run:
             self.saw(str(tool_input.get("code") or ""), result.get("cell"))
         if isinstance(result, dict):
             self.track(name, tool_input, result, fixing)
-        kept = privacy.tool_result(result, self.keep_local)
+        return await self.checked(name, privacy.tool_result(result, self.keep_local))
+
+    async def read_cells(self, notebook: NotebookCells, tool_input: dict[str, Any]) -> dict[str, Any]:
+        """Cells that the first prompt left out, from the request: the view runs nothing, and its strip says what the agent reads."""
+        problems = claude.matches(tool_input, READ_CELLS["schema"], "read_cells")
+        if problems:
+            return {"status": "refused", "error": problems[0]}
+        result = notebook.open(tool_input["positions"])
+        if result["status"] == "ok":
+            count = len(result["cells"])
+            message = f"The agent reads {count} more {'cell' if count == 1 else 'cells'} of the notebook"
+            self.emit({"type": "progress", "stage": "reading", "message": message, "elapsed": 0.0})
+        return await self.checked("read_cells", result)
+
+    async def checked(self, name: str, result: dict[str, Any]) -> dict[str, Any]:
+        """A tool's result as it goes to the model: its secrets masked, and then what the guard lets go."""
         if self.masker is not None:
-            kept, masked = self.masker.value(kept)
+            result, masked = self.masker.value(result)
             if masked:
                 self.emit(masking.progress(masked))
-        return await self.guard_result(name, kept)
+        return await self.guard_result(name, result)
 
     def code_language(self, name: str, tool_input: dict[str, Any]) -> str:
         """The language of the kernel that runs a tool's code, for the guard's rules: a module's by its extension, a cell's by its notebook.
@@ -1416,7 +1470,10 @@ class Run:
             return kept
         text = json.dumps(kept)
         cell = kept.get("cell")
-        what = f"the result of {cell}" if isinstance(cell, str) and cell else "the result of a step"
+        if name == "read_cells":
+            what = "more cells of the notebook"
+        else:
+            what = f"the result of {cell}" if isinstance(cell, str) and cell else "the result of a step"
         outcome = await guard.check_prompt(text, self.guard_settings, self.emit, to=self.to, what=what, threads=self.threads)
         if not outcome.go:
             return {"status": kept.get("status", "ok"), "cell": kept.get("cell"), "result": f"held back by the review guard: {outcome.reason}"}
@@ -1495,6 +1552,7 @@ async def run_events(request: AgentRequest, config: Whybook, driver: Driver | No
         masker=masker,
         kernels=request.kernels,
         reviews=request.review is not None,
+        notebook=request.solve.cells,
     )
     RUNS[run.id] = run
     run.task = asyncio.ensure_future((driver or claude_driver)(run, request, config))

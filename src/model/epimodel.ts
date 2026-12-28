@@ -143,6 +143,7 @@ import {
   FILE_CHARS,
   markedFile,
   runCap,
+  sentCell,
   stepType,
   toolArgumentsError
 } from './agent';
@@ -2987,25 +2988,52 @@ export class EpiModel implements IDisposable {
 
   /**
    * The titles of the code cells, and where among them a question is asked:
-   * the server gives a model those around that place. Labels do not tell the
-   * place, since the cells that never ran share one.
+   * the server gives a model those around that place.
    */
   private _cellTitles(askedAt: string | null): Record<string, unknown> {
     const cells = this.codeCells();
-    const titles = cells.map(cell => `${cell.label} ${cell.title}`);
-    const asked = askedAt ? this.cell(askedAt) : null;
-    if (!asked) {
-      return { cells: titles };
-    }
-    const makers = dataLinks(this, asked)
-      .uses.filter(link => !link.imported)
-      .flatMap(link => link.cells.map(cell => cell.id));
     return {
-      cells: titles,
-      // For a text, the last code cell above it, or -1.
-      cell_index: cells.filter(cell => cell.index <= asked.index).length - 1,
+      cells: cells.map(cell => `${cell.label} ${cell.title}`),
+      ...this._askedPlace(cells, askedAt ? [askedAt] : [])
+    };
+  }
+
+  /**
+   * Every cell of the notebook, and where among them a question is asked:
+   * the server gives a model those around that place, up to a limit.
+   */
+  private _notebookCells(asked: string[]): Record<string, unknown> {
+    const cells = this.cells();
+    return { cells: cells.map(sentCell), ...this._askedPlace(cells, asked) };
+  }
+
+  /**
+   * Where among these cells a question is asked, for the server: the index
+   * of the first of the asked cells, and those of the cells that it needs,
+   * which make the variables of the asked ones or are asked about with it.
+   * Labels do not tell the place, since the cells that never ran share one.
+   */
+  private _askedPlace(
+    cells: IEpiCell[],
+    asked: string[]
+  ): Record<string, unknown> {
+    const [first, ...others] = [...new Set(asked)].flatMap(
+      id => this.cell(id) ?? []
+    );
+    if (!first) {
+      return {};
+    }
+    const makers = [first, ...others].flatMap(cell =>
+      dataLinks(this, cell)
+        .uses.filter(link => !link.imported)
+        .flatMap(link => link.cells)
+    );
+    const needed = new Set([...others, ...makers].map(cell => cell.id));
+    return {
+      // For a text among code cells, the last code cell above it, or -1.
+      cell_index: cells.filter(cell => cell.index <= first.index).length - 1,
       makers: cells.flatMap((cell, index) =>
-        makers.includes(cell.id) ? [index] : []
+        needed.has(cell.id) ? [index] : []
       )
     };
   }
@@ -6589,8 +6617,8 @@ export class EpiModel implements IDisposable {
 
   /**
    * What the remote model reads to write a cell for an option: the question,
-   * what it is about, the cell, the variables, the packages and the cells so
-   * far. An agent's run reads the same.
+   * what it is about, the cell, the variables, the packages and the cells of
+   * the notebook. An agent's run reads the same.
    */
   private _solveBody(
     option: IOption,
@@ -6647,6 +6675,7 @@ export class EpiModel implements IDisposable {
       }
     }
     const definitions = this.definitions();
+    const askedAt = target?.id ?? this._askedAt(ask);
     return {
       question: { text: option.text, type: option.type },
       // The model writes the cell in the kernel's language.
@@ -6697,7 +6726,10 @@ export class EpiModel implements IDisposable {
           }))
         })),
       packages: snapshot?.packages ?? {},
-      ...this._cellTitles(target?.id ?? this._askedAt(ask)),
+      ...this._notebookCells([
+        ...(askedAt ? [askedAt] : []),
+        ...(ask?.kind === 'cells' ? ask.cells : [])
+      ]),
       // What the notebook defines and imports: the server adds the rest.
       defined: [
         ...new Set(this.codeCells().flatMap(cell => cell.analysis?.defs ?? []))
@@ -7432,6 +7464,10 @@ export class EpiModel implements IDisposable {
       await this.api.agent(
         {
           ...this._solveBody(option, where, target, ask),
+          // A comparison and a review read the cells in "notebook".
+          ...(elsewhere
+            ? this._cellTitles(target?.id ?? this._askedAt(ask))
+            : {}),
           ...context,
           ...(budget !== null ? { budget_usd: budget } : {}),
           // The analyst's limit of cells, when set, except for a rewrite in

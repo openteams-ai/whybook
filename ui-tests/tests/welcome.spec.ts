@@ -219,7 +219,7 @@ test.describe('With the screen at its default, when the first notebook opens', (
     ).toHaveText(['Now']);
     await expect(screen.locator('.jp-Epi-way-mark')).toHaveCount(1);
     await expect(screen.locator('[data-way="remote"]')).toContainText(
-      'The code of the cells, tables, pictures and variables'
+      'The code, text and outputs of the cells, tables, pictures and variables'
     );
     await expect(screen.locator('[data-way="data-stays-here"]')).toContainText(
       'Gemma 4 E2B for labels and captions, a download of 2.8 GB'

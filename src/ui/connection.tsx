@@ -890,8 +890,9 @@ function ChatGPTSignIn(props: {
           )}
           <div className="jp-Epi-connection-note jp-Epi-devicecode">
             With your ChatGPT plan, Whybook sends OpenAI the prompts of the
-            tasks set to the remote model: the code of the cells, and what each
-            task needs, as &quot;Keep data on this machine&quot; allows.{' '}
+            tasks set to the remote model: the code, text and outputs of the
+            cells, and what else each task needs, as &quot;Keep data on this
+            machine&quot; allows.{' '}
             <a href={CHATGPT_DOCS} target="_blank" rel="noopener noreferrer">
               What goes to OpenAI
             </a>

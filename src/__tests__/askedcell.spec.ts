@@ -1,8 +1,9 @@
 /**
- * Where in the notebook a question is asked, in the requests to a model
- * (src/model/epimodel.ts): the server sends the model the titles of the cells
- * around that place, so each request gives the index of the asked cell among
- * the titles.
+ * What a request to a model says of the notebook, and where in it a question
+ * is asked (src/model/epimodel.ts). A question goes with the cells, and a
+ * request for more questions or for their order with the titles of the code
+ * cells. The server sends the model those around the asked place, so each
+ * request gives the index of the asked cell.
  */
 // The fake first: it quiets the warnings of JupyterLab's modules in jest.
 import { fakeModel, until } from './fakes/model-fake';
@@ -22,7 +23,7 @@ const CELLS: IFakeCell[] = [
   { id: 'fit', source: 'fit = smf.ols("pain ~ week", weekly).fit()' },
   { id: 'plot', source: 'weekly.plot()' }
 ];
-const WEEKLY = '[ ] weekly = visits.groupby("week").mean()';
+const WEEKLY = 'weekly = visits.groupby("week").mean()';
 
 const AGE: IItem = {
   kind: 'column',
@@ -116,31 +117,28 @@ describe('the cell that a question is asked at', () => {
     ]
   ])('goes to the model that answers %s', async (_question, ask) => {
     const body = await view().first('answer', ask);
-    expect(body.cells[body.cell_index]).toBe(WEEKLY);
+    expect(body.cells[body.cell_index].code).toBe(WEEKLY);
   });
 
-  it.each([
-    ['the last code cell above a text', 'note', 1],
-    ['no cell for a text above all code cells', 'intro', -1]
-  ])('is %s', async (_place, text, index) => {
+  it('goes to the model that answers a question about a text', async () => {
     const body = await view().first('answer', model =>
-      model.apply(needsAI('new', text))
+      model.apply(needsAI('new', 'note'))
     );
-    expect(body.cell_index).toBe(index);
+    expect(body.cells[body.cell_index]).toEqual({ text: 'Pain falls.' });
   });
 
   it('is the last cell for a question about the notebook', async () => {
     const body = await view().first('answer', model =>
       model.askOwn('What else could we ask?', 'notebook')
     );
-    expect(body.cell_index).toBe(3);
+    expect(body.cell_index).toBe(CELLS.length - 1);
   });
 
   it('goes to the model that adds questions to a column dropped onto it', async () => {
     const { context } = await view().first('more', model =>
       model.askDrop(AGE, { cellId: 'weekly' }, NO_KEYS, null)
     );
-    expect(context.cells[context.cell_index]).toBe(WEEKLY);
+    expect(context.cells[context.cell_index]).toBe(`[ ] ${WEEKLY}`);
   });
 
   it.each<[string, (model: any) => unknown, number]>([
@@ -154,7 +152,8 @@ describe('the cell that a question is asked at', () => {
       model => model.askCells(['fit', 'load'], null),
       2
     ],
-    ['the text below it', model => model.askNote('note', null), 1]
+    ['the text below it', model => model.askNote('note', null), 1],
+    ['a text above all code cells', model => model.askNote('intro', null), -1]
   ])(
     'goes to the model that orders the questions of %s',
     async (_request, ask, index) => {
@@ -176,7 +175,8 @@ describe('the cell that a question is asked at', () => {
     expect(context.cell_index).toBe(1);
   });
 
-  it('comes with the cells that make its variables', async () => {
+  /** A view whose kernel knows the names that each cell makes and reads. */
+  function analysed() {
     const names: Record<string, { defs: string[]; uses: string[] }> = {
       load: { defs: ['pd', 'visits'], uses: [] },
       weekly: { defs: ['weekly'], uses: ['visits'] },
@@ -184,16 +184,42 @@ describe('the cell that a question is asked at', () => {
       // It reads pd too, which the first cell only imports.
       plot: { defs: [], uses: ['pd', 'weekly'] }
     };
-    const { model, first } = view();
-    model.bridge.analysis = (id: string) => ({
+    const made = view();
+    made.model.bridge.analysis = (id: string) => ({
       ...names[id],
       columns: {},
       decisions: [],
       attachments: []
     });
-    const body = await first('answer', () =>
+    return made;
+  }
+
+  it('comes with the cells that make its variables', async () => {
+    const body = await analysed().first('answer', model =>
       model.apply(needsAI('new', 'plot'))
     );
-    expect(body.makers).toEqual([1]);
+    expect(body.makers).toEqual([2]);
+  });
+
+  it.each([
+    ['the other cell of a question about two', ['fit', 'plot'], [2, 4]],
+    ['the cells that make the variables of both', ['weekly', 'plot'], [1, 2]]
+  ])('comes with %s', async (_which, cells, makers) => {
+    const body = await analysed().first('answer', model => {
+      model.ask = { kind: 'cells', cells, options: [] };
+      return model.apply(needsAI('new', 'plot'));
+    });
+    expect(body.makers).toEqual(makers);
+  });
+});
+
+describe('the cells that go with a question', () => {
+  it('are all the texts and all the code of the notebook, in order', async () => {
+    const { cells } = await view().first('answer', model =>
+      model.askOwn('Is there anything wrong here?', { cellId: 'weekly' })
+    );
+    expect(cells.map((cell: any) => cell.text ?? cell.code)).toEqual(
+      CELLS.map(cell => cell.source)
+    );
   });
 });

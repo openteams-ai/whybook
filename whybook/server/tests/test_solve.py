@@ -86,6 +86,20 @@ def test_a_cell_that_makes_what_the_asked_cell_uses_stays_however_far_above_it()
     assert so_far == steps(3, 3) + steps(182, 250)
 
 
+def test_the_notebook_goes_before_the_question_in_the_prompt():
+    cells = [{"label": "[1]", "title": "Load", "code": "visits = load()", "outputs": []}]
+    asked = {"question": ADD, "cells": cells, "cell_index": 0, "cell": {"label": "[1]", "source": "visits = load()"}}
+    fields = list(json.loads(SolveRequest.from_json(asked).prompt()))
+    # A provider caches a prompt from its start, so what changes with each question goes last.
+    assert fields == ["cells", "packages", "language", "variables", "task", "question", "selected", "cell"]
+
+
+def test_an_edit_gets_the_whole_code_of_a_cell_of_15_000_characters():
+    source = "x = 1\n" * 2_500
+    asked = {"question": ADD, "placement": "edit", "cell": {"label": "[1]", "source": source}}
+    assert json.loads(SolveRequest.from_json(asked).prompt())["cell"]["source"] == source
+
+
 def test_a_long_title_of_a_cell_is_cut():
     prompt = json.loads(SolveRequest.from_json({"question": ADD, "cells": ["x" * 1000]}).prompt())
     assert prompt["analysis_so_far"] == ["x" * 300]

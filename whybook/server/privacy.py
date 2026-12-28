@@ -201,7 +201,7 @@ def local_state(state: dict[str, Any]) -> dict[str, Any]:
 
 
 def local_request(request: Any) -> Any:
-    """A request for one cell (``solve.SolveRequest``) without values: variables and selection cut back, no picture, no range picked.
+    """A request for one cell (``solve.SolveRequest``) without values: variables and selection cut back, no picture, no range picked, no text of an output.
 
     The mask of the rows picked in a plot goes too: its bounds are values.
     """
@@ -215,6 +215,7 @@ def local_request(request: Any) -> Any:
         about=about,
         rows=None,
         image=None,
+        cells=dataclasses.replace(request.cells, keep_local=True) if request.cells else None,
         previous_attempt=(
             {**request.previous_attempt, "error": error_type(request.previous_attempt.get("error", ""))}
             if request.previous_attempt

@@ -245,6 +245,19 @@ def model_settings(connection: Any, config: Whybook, effort: str | None, ignore:
     return settings
 
 
+def run_cache(connection: Any) -> dict[str, Any]:
+    """The settings that let each turn of an agent's run read the turns before it from the provider's cache.
+
+    Each turn sends the whole conversation again. Claude's API caches only what
+    a request marks; the other providers cache the start of a prompt by themselves.
+    """
+    if connection.provider == "anthropic":
+        return {"anthropic_cache": True}
+    if connection.provider == "openrouter" and (connection.model or "").removeprefix("~").startswith("anthropic/"):
+        return {"openrouter_cache_messages": True}
+    return {}
+
+
 def safety_retention_reason(label: str, config: Any) -> str:
     """Why a model that only Safety Retention serves does not answer, and what the analyst can change."""
     how = (
@@ -647,7 +660,7 @@ def agent_driver(connection: Any, key: str | None) -> Callable[[Any, Any, Whyboo
                         result = event.result
             return result
 
-        settings = model_settings(connection, config, config.agent_effort, ignore=ignore)
+        settings = {**model_settings(connection, config, config.agent_effort, ignore=ignore), **run_cache(connection)}
         try:
             try:
                 result = await attempt(settings)

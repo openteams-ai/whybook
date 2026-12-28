@@ -8,11 +8,13 @@ The screen "Three ways to use models" asks how the models may read the data when
 
 | Way | What leaves the machine |
 | --- | --- |
-| Frontier models for everything | The code of the cells, tables, pictures and variables, as each task needs them. |
+| Frontier models for everything | The code, text and outputs of the cells, tables, pictures and variables, as each task needs them. |
 | Data stays on this machine | Descriptions, code, questions and the text of markdown cells. Never the rows of a table, a printed output or a picture. |
 | All local | Nothing, when the model that writes the code runs on this machine. With a model server in your network, its prompts go to that server. |
 
-The setting "Keep data on this machine" in the AI models panel gives the second way: only models on this machine read outputs and variables. A model outside the machine then gets the names, kinds and sizes of the variables, and what the local models wrote about the data. The labels of tables then need a local model, and a question about a picture cannot be asked.
+A question that you type, and one marked needs AI, sends the cells around it: their code, their text, and the tables and text that their outputs show, up to 100,000 characters in all. An agent can open more cells of the notebook while it works. The picture of a plot goes only when you ask about a part of it.
+
+The setting "Keep data on this machine" in the AI models panel gives the second way: only models on this machine read outputs and variables. A model outside the machine then gets the code and the text of the cells, the names, kinds and sizes of the variables, and what the local models wrote about the data. The labels of tables then need a local model, and a question about a picture cannot be asked.
 
 (model-servers-in-your-network)=
 ## Model servers in your network
@@ -65,7 +67,7 @@ The keys and sign-ins of the AI models panel are in one file, `keys.json`, in Wh
 
 What goes to OpenAI:
 
-- The prompts of the tasks that the remote model does, as for any model outside the machine: the code of the cells, and what each task needs. Secrets in them are masked, the review guard reads them, and "Keep data on this machine" keeps outputs and variables here.
+- The prompts of the tasks that the remote model does, as for any model outside the machine: the code, text and outputs of the cells, and what else each task needs. Secrets in them are masked, the review guard reads them, and "Keep data on this machine" keeps outputs and variables here.
 - Each request with `store: false`, so that the Responses API keeps no copy of the answer to look up later.
 - Your account's ID, email address and plan, which OpenAI sends back to Whybook at the sign-in. The panel shows the email address to tell the accounts apart.
 

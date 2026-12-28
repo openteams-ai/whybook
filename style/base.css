@@ -2588,6 +2588,20 @@ button.jp-Epi-textoutput:hover,
   margin-left: 6px;
 }
 
+/* The paragraphs of an answer and its points: the AI tag stays beside the last paragraph. */
+.jp-Epi-agentrun-words:not(:last-child) {
+  display: block;
+}
+
+.jp-Epi-agentrun-points {
+  margin: 4px 0;
+  padding-left: 1.6em;
+}
+
+.jp-Epi-agentrun-points li + li {
+  margin-top: 4px;
+}
+
 /*
  * A name or a value that a text marks with backticks, as JupyterLab draws
  * inline code in Markdown: in an agent's answer, in a question and in a title

@@ -14,9 +14,10 @@ import type {
 import { PLOT_MIME } from '../tokens';
 import { axesOf } from './axes';
 import type { IComparison } from './crosskernel';
+import type { IEpiCell } from './epimodel';
 import { readHtml } from './frametable';
 import { outputText } from './logs';
-import { outputKind } from './notebook';
+import { outputKind, outputsOf } from './notebook';
 import { plotGlyph } from './outputs';
 import { keywordType } from './own';
 import { pyString } from './pycode';
@@ -479,6 +480,32 @@ export function cellOutputText(outputs: IOutputModel[]): string {
     }
   }
   return parts.join('\n');
+}
+
+/**
+ * The most characters of a cell's text, of its code and of one of its
+ * outputs that a question sends: more than the server gives a model
+ * (whybook/server/notebook_cells.py), which marks where it cuts them.
+ */
+export const SENT_CHARS = 21000;
+
+/**
+ * A cell as a question sends it to the server, which picks the cells that
+ * the model reads: a text, or code with the text of each of its outputs.
+ */
+export function sentCell(cell: IEpiCell): Record<string, unknown> {
+  const source = cell.model.sharedModel.getSource().slice(0, SENT_CHARS);
+  if (cell.type !== 'code') {
+    return { text: source };
+  }
+  return {
+    label: cell.label,
+    title: cell.title,
+    code: source,
+    outputs: outputsOf(cell.model)
+      .map(output => cellOutputText([output]).slice(0, SENT_CHARS))
+      .filter(Boolean)
+  };
 }
 
 /**

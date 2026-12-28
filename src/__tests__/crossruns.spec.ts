@@ -449,6 +449,15 @@ describe('a review of the notebook by an agent', () => {
     expect(stream.body!.notebook.cells[1].label).toBe('[4]');
   });
 
+  it('sends the code of the cells once, and their titles beside it', async () => {
+    const { stream } = await asked('python3', SPECS, true);
+    expect(stream.body!.cells).toEqual(
+      stream
+        .body!.notebook.cells.slice(1)
+        .map((cell: any) => `${cell.label} ${cell.title}`)
+    );
+  });
+
   it("adds no cell to the analyst's notebook", async () => {
     const review = await checked();
     const before = sources(review.first.nb);
@@ -539,6 +548,15 @@ describe('a run that answers in a notebook of its own', () => {
       body.notebook.cells.map((cell: { label: string }) => cell.label)
     ).toEqual(['[4]', '[5]']);
     expect(body.notebook.cells[1].outputs[0]).toContain('-0.318');
+  });
+
+  it('sends the code of the cells once, and their titles beside it', async () => {
+    const { stream } = await asked();
+    expect(stream.body!.cells).toEqual(
+      stream.body!.notebook.cells.map(
+        (cell: any) => `${cell.label} ${cell.title}`
+      )
+    );
   });
 
   it('makes the notebook beside the first with the kernel, and writes its first cell', async () => {

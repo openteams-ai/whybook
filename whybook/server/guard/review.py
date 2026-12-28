@@ -67,9 +67,10 @@ SENSITIVITIES = {
 }
 # The kinds of flag that ask at every sensitivity: code that the guard cannot read, and a write of a file that other programs run at their start in the folder.
 ALWAYS_ASKS = frozenset({"unreadable", "start-up file in the folder"})
-# An event lists this many flags, and shows this many characters of the text.
+# An event lists this many flags, and shows this many characters of the text: the analyst has to
+# see a flagged part, and the notebook's cells take up to 100,000 characters of a question.
 FLAGS_SHOWN = 12
-TEXT_SHOWN = 20_000
+TEXT_SHOWN = 150_000
 # While a check waits for the analyst, the stream sends a ping this often:
 # writing to a closed view raises, which stops the request.
 PING_SECONDS = 15

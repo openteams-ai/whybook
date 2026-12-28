@@ -5,7 +5,7 @@ import json
 import pytest
 from tornado.httpclient import HTTPClientError
 
-from whybook.server import claude, privacy
+from whybook.server import agent, claude, privacy
 from whybook.server.config import Whybook
 from whybook.server.questions import templates
 from whybook.server.questions.cells import CellInfo
@@ -98,6 +98,26 @@ def test_a_cell_is_asked_for_without_values():
     prompt = json.loads(kept)
     assert [item["name"] for item in prompt["selected"]] == ["treatment_arm", "pain_score"]
     assert prompt["variables"][0]["columns"] == [{"label": "treatment_arm", "tag": "cat"}, {"label": "pain_score", "tag": "num"}]
+
+
+# A cell of the notebook whose two outputs hold values.
+SHOWN = {"label": "[1]", "title": "Load the diary", "code": "diary = load()", "outputs": ["pain_score 9.1", "P-0042"]}
+SHOWN_HERE = {"position": 1, "label": "[1]", "title": "Load the diary", "code": "diary = load()", "outputs_kept_here": 2}
+
+
+def test_an_answer_reads_the_number_of_a_cell_s_outputs_and_not_their_text():
+    request = privacy.local_request(SolveRequest.from_json(solve_body(cells=[SHOWN])))
+    assert json.loads(request.prompt())["cells"] == [SHOWN_HERE]
+
+
+def test_an_agent_opens_a_cell_without_the_text_of_its_outputs():
+    request = agent.AgentRequest.from_json(solve_body(cells=[SHOWN]), Whybook(keep_data_local=True))
+    assert request.solve.cells.open([1])["cells"] == [SHOWN_HERE]
+
+
+def test_an_agent_is_told_that_the_outputs_of_the_cells_stay_here():
+    request = agent.AgentRequest.from_json(solve_body(cells=[SHOWN]), Whybook(keep_data_local=True))
+    assert "the code of each cell, and how many outputs it has" in request.system_prompt()
 
 
 @pytest.fixture

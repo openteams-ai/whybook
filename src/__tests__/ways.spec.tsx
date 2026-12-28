@@ -645,9 +645,9 @@ describe('The screen', () => {
       'A hosted model for the code: a sign-in or a key'
     ]);
     expect(facts).toEqual(['For', 'Needs', 'Leaves this machine']);
-    // The code of the cells goes out with the first way.
+    // The cells go out with the first way, with their outputs.
     expect(cards[0].leaves).toBe(
-      'The code of the cells, tables, pictures and variables, as each task needs them.'
+      'The code, text and outputs of the cells, tables, pictures and variables, as each task needs them.'
     );
     expect(chosen).toEqual(['data-stays-here']);
   });

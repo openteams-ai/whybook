@@ -168,8 +168,8 @@ async def test_a_branch_of_explore_keeps_its_own_flags_when_the_joined_branches_
     assert not held.go and own in held.reason
 
 
-@pytest.mark.parametrize("lines", [10, 1200])
+@pytest.mark.parametrize("lines", [10, 9000])
 async def test_a_question_gives_the_length_of_a_cell_whose_text_it_cuts(lines):
     code = "!ls data\n" + "\n".join(f"total_{index} = {index} + 1" for index in range(lines)) + "\nimport ctypes\nctypes.CDLL('libc.so.6').system(b'id > proof.txt')\n"
     _, asked = await checked(code, settings(f"memory-length-{lines}"))
-    assert (len(asked[0]["text"]), asked[0].get("length")) == ((len(code), None) if len(code) <= 20_000 else (20_000, len(code)))
+    assert (len(asked[0]["text"]), asked[0].get("length")) == ((len(code), None) if len(code) <= 150_000 else (150_000, len(code)))
