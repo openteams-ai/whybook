@@ -10,10 +10,11 @@
  * "What would a reviewer ask?" is one call to the model of cells and answers
  * (reviewTask in ./models.ts), when the analyst presses Ask, never by itself.
  *
- * The notebook's metadata keeps the date of the last check-up, what the
- * rules found, the run times and the reviewer's questions, so the notebook
- * shows them again when it opens. The folded section's note changes its
- * words after the events of 1.70, and nothing else calls for attention.
+ * Opening the section does not change the notebook. Once one of the
+ * check-up's questions has an answer, the notebook's metadata keeps the date,
+ * what the rules found, the run times and the reviewer's questions, so the
+ * notebook shows them again when it opens. The folded section's note changes
+ * its words after the events of 1.70, and nothing else calls for attention.
  *
  * The plugin of ../checkup.ts holds all of it: without the plugin, or with
  * its setting off, the view is as it was.
@@ -34,7 +35,7 @@ import type {
   StreamEvent
 } from '../tokens';
 import { QUESTION_TYPES } from '../tokens';
-import type { EpiModel } from './epimodel';
+import type { EpiModel, IStrip } from './epimodel';
 import { describeError } from './epimodel';
 import { choiceOf, isRemote, reviewTask } from './models';
 import {
@@ -1005,7 +1006,7 @@ export interface IReviewQuestion {
 
 /** What the notebook keeps of the check-up, under `whybook.checkup`. */
 export interface ICheckupMeta {
-  /** When the analyst last opened the check-up: an ISO date and time. */
+  /** When a question of the check-up last had an answer: an ISO date and time. */
   last?: string;
   /** What the rules found then, one line each. */
   found?: string[];
@@ -1043,6 +1044,13 @@ export interface ICheckupEvents {
   /** The Python of the kernel and the one of the notebook's metadata, when they differ. */
   python: { kernel: string; notebook: string } | null;
 }
+
+/**
+ * The ids of the questions that the check-up asks a model or an agent: a
+ * question of the reviewer, "Which choices change the results?" and "Would I
+ * get the same results in R?" (./crosskernel.ts).
+ */
+const CHECKUP_QUESTION = /^(review|crosskernel):/;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MONTHS = [
@@ -1146,6 +1154,7 @@ export class Checkup implements IDisposable {
     this._now = options.now ?? Date.now;
     this.times = new RunTimes(model.sessionContext);
     this.times.changed.connect(this._onTimes, this);
+    model.changed.connect(this._onModel, this);
     // A document of a test may have no save signal.
     model.context.saveState?.connect(this._onSave, this);
   }
@@ -1179,9 +1188,10 @@ export class Checkup implements IDisposable {
   }
 
   /**
-   * Unfold the section, run the rules, and keep in the notebook the day and
-   * what they found. With `reveal`, the section asks once to be brought into
-   * sight: the icon of a notebook's tab opens it that way (src/checkup.ts).
+   * Unfold the section and run the rules. The notebook does not change: the
+   * view alone keeps the day. With `reveal`, the section asks once to be
+   * brought into sight: the icon of a notebook's tab opens it that way
+   * (src/checkup.ts).
    */
   open(reveal = false): void {
     this._open = true;
@@ -1225,7 +1235,8 @@ export class Checkup implements IDisposable {
           { version?: unknown } | undefined
       )?.version ?? ''
     );
-    return checkupNote(checkupMeta(this._model.notebook), this._now(), {
+    const last = this._looked ?? checkupMeta(this._model.notebook).last;
+    return checkupNote({ last }, this._now(), {
       saved: this._saved,
       exported: this._exported,
       python: pythonsDiffer(kernel, saved) ? { kernel, notebook: saved } : null
@@ -1263,8 +1274,8 @@ export class Checkup implements IDisposable {
 
   /**
    * The seconds of each code cell's last run: the run that the view saw,
-   * else JupyterLab's own record (recordTiming), else what the last
-   * check-up kept, while the cell's code is the same.
+   * else JupyterLab's own record (recordTiming), else what the notebook
+   * keeps of a check-up, while the cell's code is the same.
    */
   seconds(): Map<string, number> {
     const kept = checkupMeta(this._model.notebook).times ?? {};
@@ -1374,9 +1385,7 @@ export class Checkup implements IDisposable {
     this._stop = null;
     if (got.questions) {
       const at = new Date(this._now()).toISOString();
-      setCheckupMeta(model.notebook, {
-        review: { questions: got.questions, by: got.by, at }
-      });
+      this._keep({ review: { questions: got.questions, by: got.by, at } });
       this._call = null;
     } else {
       this._call = {
@@ -1419,6 +1428,7 @@ export class Checkup implements IDisposable {
     this._isDisposed = true;
     this._stop?.abort();
     this.times.changed.disconnect(this._onTimes, this);
+    this._model.changed.disconnect(this._onModel, this);
     this._model.context.saveState?.disconnect(this._onSave, this);
     this.times.dispose();
     Signal.clearData(this);
@@ -1518,8 +1528,20 @@ export class Checkup implements IDisposable {
     };
   }
 
-  /** The analyst looked: the day, what the rules found and the run times go into the notebook. */
-  private _look(): void {
+  /** The analyst looked: the note gives this day, and its hint goes. */
+  private _look(): string {
+    this._saved = false;
+    this._exported = false;
+    this._looked = new Date(this._now()).toISOString();
+    return this._looked;
+  }
+
+  /**
+   * A question of the check-up has an answer: the day, what the rules find
+   * and the run times go into the notebook, with what the answer adds.
+   */
+  private _keep(answer: Pick<ICheckupMeta, 'review'> = {}): void {
+    const last = this._look();
     const model = this._model;
     const found = this.findings();
     const times: ICheckupMeta['times'] = {};
@@ -1533,17 +1555,42 @@ export class Checkup implements IDisposable {
       }
     }
     setCheckupMeta(model.notebook, {
-      last: new Date(this._now()).toISOString(),
+      last,
       found: [
         ...found.reproduce,
         ...found.speed,
         ...found.review,
         ...found.gaps
       ].map(finding => finding.text),
-      times
+      times,
+      ...answer
     });
-    this._saved = false;
-    this._exported = false;
+  }
+
+  /**
+   * Keep the check-up when a cell or an agent answers one of its questions.
+   * An answer from before the check-up was opened in this view does not
+   * count, such as one asked from the kernel's menu.
+   */
+  private _onModel(): void {
+    for (const strip of this._model.strips.values()) {
+      const { agent, question } = strip;
+      const answered =
+        strip.status === 'done' &&
+        (!agent || (agent.state === 'done' && !agent.past));
+      if (
+        answered &&
+        question &&
+        CHECKUP_QUESTION.test(question.id) &&
+        !this._answers.has(strip)
+      ) {
+        this._answers.add(strip);
+        if (this._looked !== null) {
+          this._keep();
+          this._changed.emit();
+        }
+      }
+    }
   }
 
   private _onTimes(): void {
@@ -1564,6 +1611,10 @@ export class Checkup implements IDisposable {
   private _now: () => number;
   private _open = false;
   private _reveal = false;
+  /** When the analyst last looked in this view, as an ISO date and time. */
+  private _looked: string | null = null;
+  /** The answers that came already. */
+  private _answers = new WeakSet<IStrip>();
   private _saved = false;
   private _exported = false;
   private _stop: AbortController | null = null;

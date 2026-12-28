@@ -961,27 +961,133 @@ describe('The check-up of a view', () => {
     };
   }
 
-  it('asks nothing when it opens, and keeps the day and what the rules found', () => {
-    const { model, nb } = benchModel(notebook());
+  /** The model answers the reviewer's question with one question about a cell. */
+  function answered(model: any): void {
+    connected(model);
+    model.api.reviewQuestions = async (
+      _body: unknown,
+      onEvent: (event: any) => void
+    ) =>
+      onEvent({
+        type: 'result',
+        elapsed: 1,
+        model: 'fake-model',
+        questions: [
+          {
+            id: 'review:1',
+            text: 'Is olink needed?',
+            type: 'descriptive',
+            cell: '[2]',
+            why: 'No cell reads it.'
+          }
+        ]
+      });
+  }
+
+  /** The strip of an answer that came in the view. */
+  function strip(id: string, extra: Record<string, unknown> = {}): any {
+    return { question: { id }, status: 'done', ...extra };
+  }
+
+  it('asks nothing when it opens', () => {
+    const { model } = benchModel(notebook());
     const checkup = new Checkup(model, { now: () => NOW });
     const review = jest.fn();
     (model.api as any).reviewQuestions = review;
     expect(checkup.isOpen).toBe(false);
-    expect(checkup.note().text).toBe('');
     checkup.open();
     expect(checkup.isOpen).toBe(true);
+    expect(review).not.toHaveBeenCalled();
+    checkup.dispose();
+  });
+
+  it('leaves the notebook unchanged when it opens', () => {
+    const { model, nb } = benchModel(notebook());
+    const checkup = new Checkup(model, { now: () => NOW });
+    const before = JSON.stringify(nb.toJSON());
+    nb.dirty = false;
+    checkup.open();
+    expect(nb.dirty).toBe(false);
+    expect(JSON.stringify(nb.toJSON())).toBe(before);
+    checkup.dispose();
+  });
+
+  it('gives the day of the check-up in its note while the view is open', () => {
+    const { model } = benchModel(notebook());
+    const checkup = new Checkup(model, { now: () => NOW });
+    expect(checkup.note().text).toBe('');
+    checkup.open();
+    expect(checkup.note().text).toBe('last on 30 Sep');
+    checkup.dispose();
+  });
+
+  it("keeps the day and what the rules found in the notebook with the reviewer's answer", async () => {
+    const { model, nb } = benchModel(notebook());
+    answered(model);
+    const checkup = new Checkup(model, { now: () => NOW });
+    checkup.open();
+    await checkup.askReviewer();
     const kept = checkupMeta(nb);
     expect(kept.last).toBe('2026-09-30T12:00:00.000Z');
     expect(kept.found).toContain(
       'olink is made in [2], and no later cell uses it.'
     );
-    expect(checkup.note().text).toBe('last on 30 Sep');
-    expect(review).not.toHaveBeenCalled();
+    expect(kept.review?.questions).toHaveLength(1);
     checkup.dispose();
   });
 
-  it('keeps the seconds of each cell: the run it saw, then the last check-up while the code is the same', () => {
+  it.each([
+    ["a cell answers a reviewer's question", 'review:1', undefined],
+    ["an agent's review ends", 'review:choices', { state: 'done' }],
+    ['an agent compares another kernel', 'crosskernel:ir', { state: 'done' }]
+  ])('keeps the day in the notebook once %s', (_, id, agent) => {
+    const { model, nb } = benchModel(notebook());
+    const checkup = new Checkup(model, { now: () => NOW });
+    checkup.open();
+    const asked = strip(id, { status: 'writing', agent });
+    model.strips.set('fit', asked);
+    (model.changed as Signal<any, void>).emit();
+    expect(checkupMeta(nb)).toEqual({});
+    asked.status = 'done';
+    (model.changed as Signal<any, void>).emit();
+    expect(checkupMeta(nb).last).toBe('2026-09-30T12:00:00.000Z');
+    checkup.dispose();
+  });
+
+  it.each([
+    ['an answer to another question', strip('user:1')],
+    [
+      'a review that the analyst stopped',
+      strip('review:choices', { agent: { state: 'stopped' } })
+    ],
+    [
+      'a run of the history that shows again',
+      strip('review:choices', { agent: { state: 'done', past: {} } })
+    ]
+  ])('leaves the notebook unchanged after %s', (_, other) => {
+    const { model, nb } = benchModel(notebook());
+    const checkup = new Checkup(model, { now: () => NOW });
+    checkup.open();
+    model.strips.set('fit', other);
+    (model.changed as Signal<any, void>).emit();
+    expect(checkupMeta(nb)).toEqual({});
+    checkup.dispose();
+  });
+
+  it('leaves the notebook unchanged when it opens after an answer asked from elsewhere', () => {
+    const { model, nb } = benchModel(notebook());
+    const checkup = new Checkup(model, { now: () => NOW });
+    model.strips.set('fit', strip('crosskernel:ir'));
+    (model.changed as Signal<any, void>).emit();
+    checkup.open();
+    (model.changed as Signal<any, void>).emit();
+    expect(checkupMeta(nb)).toEqual({});
+    checkup.dispose();
+  });
+
+  it('keeps the seconds of each cell: the run it saw, then the last check-up with an answer while the code is the same', async () => {
     const { model } = benchModel(notebook());
+    answered(model);
     const checkup = new Checkup(model, { now: () => NOW });
     const session = model.sessionContext as any;
     session.iopubMessage.emit(
@@ -1002,6 +1108,7 @@ describe('The check-up of a view', () => {
     );
     expect([...checkup.seconds()]).toEqual([['fit', 6]]);
     checkup.open();
+    await checkup.askReviewer();
     checkup.dispose();
     // A new view of the notebook reads the times of the last check-up.
     const again = new Checkup(model, { now: () => NOW });

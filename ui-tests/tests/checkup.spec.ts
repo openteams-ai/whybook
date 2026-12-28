@@ -4,7 +4,8 @@
  *
  * - The Check-up line at the end of the Exploration panel (1.68, D): folded,
  *   with no note before the first check-up; open, what the rules find, with
- *   no model and no run; then the day of the check-up.
+ *   no model, no run and no change of the notebook; then the day of the
+ *   check-up.
  * - With a connected model, no request for the Check-up until Ask.
  * - "What would a reviewer ask?": one call to the model of Cells and
  *   answers, only on Ask, whose questions are answered as the view's others
@@ -236,7 +237,7 @@ const ANALYSIS = [
   'model_data = visits.merge(patients[["patient_id", "age", "height"]], on="patient_id", how="left")\nfit = smf.ols("pain ~ week + age", data=model_data).fit()\nfit.params'
 ];
 
-test('folds the Check-up at the end of the Exploration panel, with no note before the first; open, it shows what the rules find, and keeps the day', async ({
+test('folds the Check-up at the end of the Exploration panel, with no note before the first; open, it shows what the rules find, and the notebook does not change', async ({
   page,
   tmpPath
 }) => {
@@ -284,6 +285,17 @@ test('folds the Check-up at the end of the Exploration panel, with no note befor
     }
   });
 
+  await page.evaluate(() =>
+    (window as any).jupyterapp.shell.currentWidget.context.save()
+  );
+  const state = () =>
+    page.evaluate(() => {
+      const { model } = (window as any).jupyterapp.shell.currentWidget.context;
+      return { dirty: model.dirty, content: JSON.stringify(model.toJSON()) };
+    });
+  const before = await state();
+  expect(before.dirty).toBe(false);
+
   await head.click();
   await expect(head).toHaveAttribute('aria-expanded', 'true');
   const body = section.locator('.jp-Epi-checkup-body');
@@ -327,22 +339,12 @@ test('folds the Check-up at the end of the Exploration panel, with no note befor
     page.locator('.jp-Epi-bench .jp-Epi-cell[data-cell-id="cell-4"]')
   ).toBeInViewport();
 
-  // The notebook keeps the day and what the rules found; folded, the line
-  // gives the day in grey.
-  const kept = await page.evaluate(
-    () =>
-      (window as any).jupyterapp.shell.currentWidget.context.model.getMetadata(
-        'whybook'
-      ).checkup
-  );
-  expect(new Date(kept.last).toDateString()).toBe(new Date().toDateString());
-  expect(kept.found).toContain(
-    '[5] fits fit, a linear model, and no cell reads its residuals.'
-  );
+  // Folded, the line gives the day in grey.
   await head.click();
   await expect(head.locator('.jp-Epi-section-count')).toHaveText(
     `last on ${today()}`
   );
+  expect(await state()).toEqual(before);
 });
 
 test('sends a connected model no request before Ask, in a notebook that opens for the first time', async ({
@@ -484,6 +486,18 @@ test.describe('With answers of one cell, a reviewer', () => {
       '[5]'
     ]);
     expect(sent.findings).toContain(
+      '[5] fits fit, a linear model, and no cell reads its residuals.'
+    );
+    // With the answer, the notebook keeps the day and what the rules found.
+    const kept = await page.evaluate(
+      () =>
+        (
+          window as any
+        ).jupyterapp.shell.currentWidget.context.model.getMetadata('whybook')
+          .checkup
+    );
+    expect(new Date(kept.last).toDateString()).toBe(new Date().toDateString());
+    expect(kept.found).toContain(
       '[5] fits fit, a linear model, and no cell reads its residuals.'
     );
     // One click asks it: a model writes the cell after [5], and it runs.

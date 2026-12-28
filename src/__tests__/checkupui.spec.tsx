@@ -15,7 +15,7 @@ import * as React from 'react';
 import { ServerConnection } from '@jupyterlab/services';
 
 import { checkupIcon } from '../icons';
-import { checkupMeta, checkupOf } from '../model/checkup';
+import { checkupOf } from '../model/checkup';
 import { storedAnalysis } from '../model/restore';
 import { CheckupSection } from '../ui/checkup';
 import { ExplorationPanel } from '../ui/exploration';
@@ -124,7 +124,7 @@ const KEPT_REVIEW = {
 
 describe('The Check-up section', () => {
   it('is one folded line with no note before the first check-up, and opens on a click', async () => {
-    const { model, nb } = benchModel(notebook());
+    const { model } = benchModel(notebook());
     const shown: string[] = [];
     model.cellShown.connect((_, id) => shown.push(id));
     const view = await mount(<CheckupSection model={model} />);
@@ -144,8 +144,7 @@ describe('The Check-up section', () => {
     expect(view.host.textContent).toContain(
       'No run times yet. Whybook times each cell that runs while the notebook is open in it. Run the cells again to time them.'
     );
-    // The day of the check-up, kept in the notebook, is the note now.
-    expect(checkupMeta(nb).last).toBeTruthy();
+    // The day of the check-up is the note now.
     expect(
       view.host.querySelector('.jp-Epi-checkup-head .jp-Epi-section-count')
         ?.textContent
