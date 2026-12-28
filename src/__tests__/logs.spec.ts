@@ -1,4 +1,9 @@
-import { SHORT_TEXT_LINES, outputText, readText } from '../model/logs';
+import {
+  SHORT_TEXT_LINES,
+  outputText,
+  readText,
+  tableRows
+} from '../model/logs';
 
 const WARNINGS =
   '/site-packages/statsmodels/regression/mixed_linear_model.py:2384: ' +
@@ -143,5 +148,43 @@ describe('outputText', () => {
     const long = outputText({ 'application/vnd.jupyter.stdout': lines(11) });
     expect(short!.lines.length).toBeLessThanOrEqual(SHORT_TEXT_LINES);
     expect(long!.lines.length).toBeGreaterThan(SHORT_TEXT_LINES);
+  });
+});
+
+describe('tableRows', () => {
+  /** The lines of a text that count as rows of a table. */
+  const rows = (text: string) => {
+    const lines = text.split('\n');
+    const marks = tableRows(lines);
+    return lines.filter((_, index) => marks[index]);
+  };
+
+  it.each([
+    ['a pandas frame', '   station  rain\n0  North    1.5\n1  South    2.0'],
+    [
+      'a frame of polars',
+      '│ station ┆ rain │\n╞═════════╪══════╡\n│ North   ┆ 1.5  │'
+    ],
+    ['an array', '[[1.5e+00 2.0e-05]\n [nan 4.0e+00]]'],
+    ['a Markdown table', '| station | rain |\n|---|---|\n| North | 1.5 |'],
+    ['cells apart by tabs', 'station\train\nNorth\t1.5']
+  ])('counts every line of %s', (_, text) => {
+    expect(rows(text)).toEqual(text.split('\n'));
+  });
+
+  it('counts no line of sentences, with two spaces after each', () => {
+    expect(
+      rows('The rain fell.  It rose again.\nNorth is wet.  South is dry.')
+    ).toEqual([]);
+  });
+
+  it('counts no line where only one looks like a row', () => {
+    expect(rows('Rain:  1.5 mm in the wettest year\nNorth is wet')).toEqual([]);
+  });
+
+  it('leaves out the sentence above a table', () => {
+    expect(
+      rows('The mean rain of each station:\n   rain  dry\n0   1.5    2')
+    ).toEqual(['   rain  dry', '0   1.5    2']);
   });
 });

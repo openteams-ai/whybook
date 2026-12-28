@@ -2155,7 +2155,7 @@
   margin-top: 2px;
 }
 
-/* A short printed output, in full, as the notebook shows it. */
+/* A short printed output, in full: a long line wraps, as in the notebook. */
 .jp-Epi-textoutput {
   flex-basis: 100%;
   box-sizing: border-box;
@@ -2173,6 +2173,12 @@
   line-height: var(--jp-code-line-height);
   color: var(--jp-content-font-color1);
   text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A row of a table printed as text: wrapped, its cells would leave their columns. */
+.jp-Epi-textrow {
   white-space: pre;
 }
 
@@ -2695,21 +2701,24 @@ button.jp-Epi-textoutput:hover,
 }
 
 /*
- * On the bench, Edit and the questions sit at the top right of a text, and
- * the text starts beside them.
+ * On the bench, Edit and the questions sit at the top right of a text. The
+ * text starts beside them where that leaves it 24em, else under them.
  */
 .jp-Epi-note:not(.jp-mod-linear) {
-  display: flow-root;
+  flex-flow: row-reverse wrap;
+  column-gap: 12px;
+  align-items: flex-start;
 }
 
-.jp-Epi-note:not(.jp-mod-linear) .jp-Epi-note-head {
-  float: right;
-  margin-left: 12px;
+.jp-Epi-note:not(.jp-mod-linear) .jp-Epi-note-text {
+  flex: 1 1 24em;
+  min-width: 0;
 }
 
 .jp-Epi-note:not(.jp-mod-linear) .jp-Epi-code,
 .jp-Epi-note:not(.jp-mod-linear) .jp-Epi-strip {
-  clear: both;
+  flex: 1 1 100%;
+  min-width: 0;
 }
 
 /* The numbers a text states, and the outputs that show them. */
@@ -4088,6 +4097,11 @@ button.jp-Epi-textoutput:hover,
 
 .jp-Epi-rendered {
   overflow: auto;
+}
+
+.jp-Epi-rendered.jp-mod-wraps .jp-RenderedText pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* Plots. The series colours are set in plot.tsx, from the theme. */

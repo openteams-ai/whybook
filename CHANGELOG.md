@@ -5,6 +5,8 @@
 ### Fixed
 
 - "What if" of a value given by position, such as the 11 in `rolling(11)`, no longer gives the value twice.
+- A long printed line wraps in its card.
+- A text uses the whole width of a narrow card.
 
 ## 0.10.0
 

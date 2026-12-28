@@ -6,7 +6,7 @@ import * as React from 'react';
 
 import type { IImagePick } from '../model/imageask';
 import type { IOutputText } from '../model/logs';
-import { SHORT_TEXT_LINES, outputText } from '../model/logs';
+import { SHORT_TEXT_LINES, outputText, tableRows } from '../model/logs';
 import { drawnByExtension, outputKind } from '../model/notebook';
 import { ninejsChart, ninejsPlace } from '../model/ninejs';
 import { svgRatio } from '../model/outputs';
@@ -248,6 +248,17 @@ export function TextOutput(props: {
   );
 }
 
+/** Printed lines: a long one wraps, but the rows of a table stay whole, and scroll in the card. */
+function printed(lines: string[]): React.ReactNode {
+  const rows = tableRows(lines);
+  return lines.map((line, index) => (
+    <React.Fragment key={index}>
+      {index > 0 && '\n'}
+      {rows[index] ? <span className="jp-Epi-textrow">{line}</span> : line}
+    </React.Fragment>
+  ));
+}
+
 /** The lines of a text output: in full when short, else a tile. */
 function TextLines(props: {
   text: IOutputText;
@@ -269,11 +280,11 @@ function TextLines(props: {
         onClick={onOpen}
         title="Warnings cut to their message: click for the text as printed"
       >
-        {lines.join('\n')}
+        {printed(lines)}
       </button>
     ) : (
       <div className="jp-Epi-copyable jp-Epi-textwrap">
-        <pre className={`jp-Epi-textoutput${stderr}`}>{lines.join('\n')}</pre>
+        <pre className={`jp-Epi-textoutput${stderr}`}>{printed(lines)}</pre>
         <CopyButton
           className="jp-Epi-copy-corner"
           label="Copy this text"
@@ -344,7 +355,17 @@ export function RenderedOutput(props: {
       renderer.dispose();
     };
   }, [output, rendermime]);
-  return <div className="jp-Epi-rendered" ref={host} />;
+  // Printed text wraps, unless it holds a table, whose rows stay whole.
+  const wraps = React.useMemo(() => {
+    const text = outputText(output.data);
+    return !!text && !tableRows(text.lines).includes(true);
+  }, [output]);
+  return (
+    <div
+      className={`jp-Epi-rendered${wraps ? ' jp-mod-wraps' : ''}`}
+      ref={host}
+    />
+  );
 }
 
 /**

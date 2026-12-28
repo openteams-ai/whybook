@@ -110,6 +110,20 @@ export function readText(text: string): {
 }
 
 /**
+ * A row of a table printed as text: cells two spaces or more, a tab or a bar
+ * apart, or a line without words, such as a rule or a row of an array. Two
+ * spaces after the end of a sentence part no cells.
+ */
+const ROW =
+  /[^\s.!?](?: {2,}|\t)\S|\S \| \S|[│┆]|^(?:[^\p{L},]|e(?=[+-])|nan|inf)+$/u;
+
+/** Which printed lines are the rows of a table: none, unless two lines or more look like one. */
+export function tableRows(lines: string[]): boolean[] {
+  const rows = lines.map(line => ROW.test(line));
+  return rows.filter(row => row).length > 1 ? rows : lines.map(() => false);
+}
+
+/**
  * A plain-text form that only names the object, such as
  * `<IPython.core.display.HTML object>`: what the output shows is in its HTML
  * alone, as a styled table or the log that sas_kernel sends.

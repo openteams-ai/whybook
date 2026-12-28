@@ -44,7 +44,6 @@
  * takes a line of its own, where a text of the analyst's starts beside it.
  */
 .jp-Epi-note.jp-mod-ai:not(.jp-mod-linear) .jp-Epi-note-head {
-  float: none;
+  flex: 1 1 100%;
   justify-content: space-between;
-  margin-left: 0;
 }

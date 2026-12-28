@@ -1119,3 +1119,85 @@ test('keeps the pin of an output on that output after its cell runs again and pr
   await expect(pinned.locator('table')).toBeVisible();
   await expect(pinned).not.toContainText('Loaded 3 rows');
 });
+
+/** A cell's output as `print` leaves it in the notebook. */
+function printed(text: string): object {
+  return { output_type: 'stream', name: 'stdout', text };
+}
+
+/** How far a printed output reaches past its box, in pixels. */
+async function pastItsBox(output: Locator): Promise<number> {
+  return output.evaluate(node => node.scrollWidth - node.clientWidth);
+}
+
+test('wraps a long printed line, so that its end shows in the card', async ({
+  page,
+  tmpPath
+}) => {
+  const file = `${tmpPath}/long-line.ipynb`;
+  const line = `The rain ${'fell on every station of the valley and '.repeat(8)}stopped.`;
+  await writeNotebook(page, file, [code('c1', 'print(line)', [printed(line)])]);
+  await openInWhybook(page, file);
+  const output = page.locator('.jp-Epi-cell .jp-Epi-textoutput');
+  await expect(output).toHaveText(line);
+  expect(await pastItsBox(output)).toBe(0);
+});
+
+test('wraps a long printed line in the Code view', async ({
+  page,
+  tmpPath
+}) => {
+  const file = `${tmpPath}/long-line-code.ipynb`;
+  const line = `The rain ${'fell on every station of the valley and '.repeat(8)}stopped.`;
+  await writeNotebook(page, file, [code('c1', 'print(line)', [printed(line)])]);
+  await openInWhybook(page, file);
+  await page.locator('.jp-Epi-views [data-value="linear"]').click();
+  const output = page.locator('.jp-Epi-linear .jp-Epi-rendered');
+  await expect(output).toHaveText(line);
+  expect(await pastItsBox(output)).toBe(0);
+});
+
+test('keeps each row of a printed table on one line, and scrolls the table in its card', async ({
+  page,
+  tmpPath
+}) => {
+  const file = `${tmpPath}/printed-table.ipynb`;
+  const cells = Array.from({ length: 30 }, (_, index) => `rain ${index + 10}`);
+  const table = [cells.join('  '), cells.join('  ')].join('\n');
+  await writeNotebook(page, file, [
+    code('c1', 'print(table)', [printed(table)])
+  ]);
+  await openInWhybook(page, file);
+  const output = page.locator('.jp-Epi-cell .jp-Epi-textoutput');
+  const heights = await output
+    .locator('.jp-Epi-textrow')
+    .evaluateAll(rows => rows.map(row => row.getClientRects().length));
+  expect(heights).toEqual([1, 1]);
+  expect(await pastItsBox(output)).toBeGreaterThan(0);
+});
+
+test('gives a text the whole width of a narrow card, under its button', async ({
+  page,
+  tmpPath
+}) => {
+  const file = `${tmpPath}/narrow-text.ipynb`;
+  await writeNotebook(page, file, [
+    text(
+      'intro',
+      '- Every station of the valley counts the same in the mean of the year\n- The record of each station is complete'
+    ),
+    code('c1', 'x = 1')
+  ]);
+  await openInWhybook(page, file);
+  await page.sidebar.close('left');
+  await page.sidebar.close('right');
+  await page.setViewportSize({ width: 560, height: 900 });
+  const note = page.locator('.jp-Epi-bench .jp-Epi-note[data-cell-id="intro"]');
+  const share = () =>
+    note.evaluate(
+      card =>
+        card.querySelector('.jp-RenderedMarkdown')!.clientWidth /
+        card.clientWidth
+    );
+  await expect.poll(share).toBeGreaterThan(0.9);
+});
