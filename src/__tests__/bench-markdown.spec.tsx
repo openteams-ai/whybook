@@ -1,7 +1,8 @@
 /**
  * A markdown cell on the bench and in the Code view (NoteCard) is drawn as
  * JupyterLab's notebook draws it: untrusted, so that the sanitizer removes
- * scripts and event handlers, whatever the notebook's trust.
+ * scripts and event handlers, whatever the notebook's trust. Markdown that a
+ * code cell displays is drawn on its card.
  */
 import * as React from 'react';
 import { Sanitizer } from '@jupyterlab/apputils';
@@ -10,7 +11,7 @@ import { RenderMimeRegistry } from '@jupyterlab/rendermime';
 import { standardRendererFactories } from '@jupyterlab/rendermime';
 import { ContentsManager } from '@jupyterlab/services';
 
-import { NoteCard } from '../ui/bench';
+import { NoteCard, Outputs } from '../ui/bench';
 import { benchModel } from './fakes/bench-fake';
 import { mount, settle } from './fakes/bench-render';
 
@@ -134,6 +135,44 @@ describe('A markdown cell on the bench and in the Code view', () => {
       cell: '3.1',
       // Under the folder where jest runs, which is the root in a browser.
       picture: expect.stringMatching(/^\/files\/.*study\/figures\/pain\.png/)
+    });
+  });
+});
+
+describe('Markdown that a code cell displays', () => {
+  it('is drawn on the card, and not the name of its object', async () => {
+    const { model } = benchModel(
+      [
+        {
+          id: 'a',
+          source: "display(Markdown('**Not clearly**: fewer by 2.8%'))",
+          count: 1,
+          outputs: [
+            {
+              output_type: 'display_data',
+              metadata: {},
+              data: {
+                'text/plain': '<IPython.core.display.Markdown object>',
+                'text/markdown':
+                  '<p><strong>Not clearly</strong>: fewer by 2.8%</p>'
+              }
+            }
+          ]
+        }
+      ],
+      { rendermime: registry() }
+    );
+    const view = await mount(<Outputs model={model} cell={model.cell('a')!} />);
+    await settle(60);
+    const found = {
+      bold: view.host.querySelector('strong')?.textContent,
+      text: view.host.querySelector('.jp-RenderedMarkdown')?.textContent
+    };
+    await view.unmount();
+    model.dispose();
+    expect(found).toEqual({
+      bold: 'Not clearly',
+      text: 'Not clearly: fewer by 2.8%'
     });
   });
 });

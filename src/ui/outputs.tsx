@@ -6,7 +6,12 @@ import * as React from 'react';
 
 import type { IImagePick } from '../model/imageask';
 import type { IOutputText } from '../model/logs';
-import { SHORT_TEXT_LINES, outputText, tableRows } from '../model/logs';
+import {
+  SHORT_TEXT_LINES,
+  markdownOf,
+  outputText,
+  tableRows
+} from '../model/logs';
 import { drawnByExtension, outputKind } from '../model/notebook';
 import { ninejsChart, ninejsPlace } from '../model/ninejs';
 import { svgRatio } from '../model/outputs';
@@ -200,6 +205,7 @@ export function TextOutput(props: {
    * they fold into one line, which a click opens (design iteration 1.77).
    */
   fold?: (line: string) => boolean;
+  rendermime: IRenderMimeRegistry;
 }): JSX.Element | null {
   const { output, active, onOpen, limit = SHORT_TEXT_LINES, fold } = props;
   // A tqdm bar on stderr redraws itself in the same output.
@@ -208,6 +214,24 @@ export function TextOutput(props: {
   const [unfolded, setUnfolded] = React.useState(false);
   if (!text) {
     return <Miniature output={output} active={active} onClick={onOpen} />;
+  }
+  if (
+    markdownOf(output.data) !== null &&
+    text.lines.length > 0 &&
+    text.lines.length <= limit
+  ) {
+    return (
+      <div className="jp-Epi-copyable jp-Epi-textwrap">
+        <div className="jp-Epi-textoutput jp-mod-markdown">
+          <RenderedOutput output={output} rendermime={props.rendermime} />
+        </div>
+        <CopyButton
+          className="jp-Epi-copy-corner"
+          label="Copy this text"
+          copy={() => ({ text: text.lines.join('\n') })}
+        />
+      </div>
+    );
   }
   const folded = fold ? text.lines.filter(fold) : [];
   if (folded.length) {

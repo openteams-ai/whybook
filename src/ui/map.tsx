@@ -1377,6 +1377,7 @@ function MapOverview(props: {
                 active={false}
                 onOpen={none}
                 limit={TEXT_LINES.overview}
+                rendermime={model.rendermime}
               />
             ) : (
               <Miniature

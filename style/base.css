@@ -2193,6 +2193,18 @@
   white-space: pre;
 }
 
+/* Markdown that a cell displays: drawn as in the notebook. */
+.jp-Epi-textoutput.jp-mod-markdown {
+  font-family: var(--jp-content-font-family);
+  font-size: var(--jp-content-font-size1);
+  line-height: var(--jp-content-line-height);
+  white-space: normal;
+}
+
+.jp-Epi-textoutput.jp-mod-markdown .jp-RenderedMarkdown > :last-child {
+  margin-bottom: 0;
+}
+
 .jp-Epi-textoutput.jp-mod-stderr {
   border-left-color: var(--jp-warn-color1);
   background: var(--jp-rendermime-error-background);

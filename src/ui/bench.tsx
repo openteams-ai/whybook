@@ -984,6 +984,7 @@ export function Outputs(props: {
                   onOpen={() => open(index)}
                   limit={textLimit(index)}
                   fold={fit.converged ? retriedWarning : undefined}
+                  rendermime={model.rendermime}
                 />
               ) : kind === 'widget' ? (
                 // A widget is live, as in the notebook: a bar, a control, a figure.

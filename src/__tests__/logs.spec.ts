@@ -141,6 +141,26 @@ describe('outputText', () => {
     ).toEqual(['count  40']);
   });
 
+  it('reads the Markdown that a cell displays, whose plain text only names the object', () => {
+    const displayed = outputText({
+      'text/plain': '<IPython.core.display.Markdown object>',
+      'text/markdown': '**Not clearly**: crashes changed by -2.8%.'
+    });
+    expect(displayed).toMatchObject({
+      lines: ['**Not clearly**: crashes changed by -2.8%.'],
+      stream: null
+    });
+  });
+
+  it('reads the plain text of a result that has HTML and Markdown, as from the R kernel', () => {
+    const result = outputText({
+      'text/plain': '[1] 1 2 3',
+      'text/html': '<ol><li>1</li><li>2</li><li>3</li></ol>',
+      'text/markdown': '1. 1\n2. 2\n3. 3\n'
+    });
+    expect(result?.lines).toEqual(['[1] 1 2 3']);
+  });
+
   it('keeps a short output whole and a long one as a tile', () => {
     const lines = (count: number) =>
       Array.from({ length: count }, (_, i) => `epoch ${i}`).join('\n');

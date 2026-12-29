@@ -152,7 +152,21 @@ export function htmlText(html: string): string {
     .trim();
 }
 
-/** The text of a stream output or of a plain-text result, or null. */
+/**
+ * The Markdown of an output that JupyterLab draws as Markdown, such as
+ * `display(Markdown('**42%** of the sites'))`, or null. JupyterLab draws the
+ * HTML of an output that has both, such as a result of the R kernel.
+ */
+export function markdownOf(data: {
+  readonly [key: string]: unknown;
+}): string | null {
+  const markdown = data['text/markdown'];
+  return markdown === undefined || data['text/html'] !== undefined
+    ? null
+    : joined(markdown);
+}
+
+/** The text of a stream output, of Markdown or of a plain-text result, or null. */
 export function outputText(data: {
   readonly [key: string]: unknown;
 }): IOutputText | null {
@@ -161,6 +175,10 @@ export function outputText(data: {
     if (value !== undefined) {
       return { ...readText(joined(value)), stream };
     }
+  }
+  const markdown = markdownOf(data);
+  if (markdown !== null) {
+    return { ...readText(markdown), stream: null };
   }
   const plain = data['text/plain'];
   if (plain === undefined) {

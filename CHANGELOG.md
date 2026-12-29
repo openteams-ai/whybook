@@ -21,6 +21,7 @@
 
 ### Fixed
 
+- A cell that displays Markdown shows its text. Whybook showed `<IPython.core.display.Markdown object>` in its place, and the AI model read that too.
 - The download of Gemma 4 E2B no longer fails. Whybook compared the file with a wrong checksum, and then deleted it.
 - The decision model Drex Max works again, as version 2. OpenRouter no longer serves version 1.
 - In a long notebook, "More questions from AI" reads the titles of up to 100 cells around the one you ask about, and no longer only the last 20 titles.
