@@ -110,7 +110,7 @@ test('the launcher has a Whybook section with a card for each kernel, the defaul
   await expect(header.locator('.jp-Epi-launcher-logo')).toBeHidden();
 });
 
-test("a card opens a notebook with its kernel in the Whybook view, in the launcher's folder", async ({
+test("a card opens a notebook with its kernel in the Whybook view, in the launcher's folder @smoke", async ({
   page,
   tmpPath
 }) => {

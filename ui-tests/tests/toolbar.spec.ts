@@ -79,7 +79,7 @@ function itemNames(page: IJupyterLabPageFixture): Promise<string[]> {
   });
 }
 
-test('has the items of its settings, the view controls first and the kernel last', async ({
+test('has the items of its settings, the view controls first and the kernel last @smoke', async ({
   page,
   tmpPath
 }) => {
@@ -87,7 +87,7 @@ test('has the items of its settings, the view controls first and the kernel last
   await expect.poll(() => itemNames(page)).toEqual(DEFAULT_ITEMS);
 });
 
-test("shows the kernel's status as JupyterLab's notebook does, next to the kernel's name", async ({
+test("shows the kernel's status as JupyterLab's notebook does, next to the kernel's name @smoke", async ({
   page,
   tmpPath
 }) => {

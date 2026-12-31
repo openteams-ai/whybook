@@ -469,7 +469,7 @@ test("folds the warnings of a fit that converged, and shows its summary on the m
   );
 });
 
-test("lets JupyterLab's Kernel menu act on the Whybook view in front", async ({
+test("lets JupyterLab's Kernel menu act on the Whybook view in front @smoke", async ({
   page,
   tmpPath
 }) => {

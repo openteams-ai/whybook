@@ -791,7 +791,7 @@ test.describe("With the Check-up's icon on every notebook's tab", () => {
     }
   });
 
-  test("marks JupyterLab's notebook view too, whose icon opens the notebook's Whybook view on its Check-up", async ({
+  test("marks JupyterLab's notebook view too, whose icon opens the notebook's Whybook view on its Check-up @smoke", async ({
     page,
     tmpPath
   }) => {

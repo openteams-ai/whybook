@@ -316,7 +316,10 @@ async function newNotebook(
   await page.contents.uploadContent(JSON.stringify(notebook), 'text', file);
 }
 
-test('opens a notebook in the Whybook view', async ({ page, tmpPath }) => {
+test('opens a notebook in the Whybook view @smoke', async ({
+  page,
+  tmpPath
+}) => {
   await newNotebook(page, `${tmpPath}/view.ipynb`, ['x = 1']);
   await openInWhybook(page, `${tmpPath}/view.ipynb`);
 
@@ -381,7 +384,7 @@ test('opens a notebook in the Whybook view', async ({ page, tmpPath }) => {
   await expect(item.locator('.lm-Menu-itemIcon svg')).toBeVisible();
 });
 
-test('shows the Whybook view again after a reload, with no second tab of the notebook', async ({
+test('shows the Whybook view again after a reload, with no second tab of the notebook @smoke', async ({
   page,
   tmpPath
 }) => {
@@ -468,7 +471,7 @@ test('shows the Whybook view again after a reload, with no second tab of the not
   expect(await notebookInFront()).toBe(false);
 });
 
-test('moves and deletes cells from their menu, and moves them by the prompt in the Code view', async ({
+test('moves and deletes cells from their menu, and moves them by the prompt in the Code view @smoke', async ({
   page,
   tmpPath
 }) => {
@@ -560,7 +563,7 @@ test('moves and deletes cells from their menu, and moves them by the prompt in t
   await expect.poll(order).toEqual(['cell-2', 'cell-1', 'cell-0']);
 });
 
-test('moves a section of the panel to the file browser and back', async ({
+test('moves a section of the panel to the file browser and back @smoke', async ({
   page,
   tmpPath
 }) => {
@@ -603,7 +606,7 @@ test('moves a section of the panel to the file browser and back', async ({
   await expect(title('#filebrowser')).toHaveCount(0);
 });
 
-test('lists the variables of the kernel', async ({ page, tmpPath }) => {
+test('lists the variables of the kernel @smoke', async ({ page, tmpPath }) => {
   await newNotebook(page, `${tmpPath}/variables.ipynb`, [
     'import pandas as pd\ndf = pd.DataFrame({"a": [1, 2, None]})'
   ]);
@@ -1166,7 +1169,7 @@ test('moves the panels into the view and back', async ({ page, tmpPath }) => {
   await expect(page.locator('#epi-variables')).toBeVisible();
 });
 
-test('starts from a data file dragged from the file browser', async ({
+test('starts from a data file dragged from the file browser @smoke', async ({
   page,
   tmpPath
 }) => {
@@ -2357,7 +2360,7 @@ test('says which branches of a parallel exploration failed, and keeps the done o
   expect(sources).toEqual(['x = 21', 'x % 2 == 0']);
 });
 
-test('undoes and redoes typing in an editor of the view', async ({
+test('undoes and redoes typing in an editor of the view @smoke', async ({
   page,
   tmpPath
 }) => {
@@ -4324,7 +4327,7 @@ test('keeps the data on this machine by the setting, and shows the lock that the
   );
 });
 
-test("shows each setting once in the settings editor: one description of Keep data on this machine and of Custom local models, no replaced setting, and the view's icon on the entry", async ({
+test("shows each setting once in the settings editor: one description of Keep data on this machine and of Custom local models, no replaced setting, and the view's icon on the entry @smoke", async ({
   page
 }) => {
   await page.evaluate(async () => {
@@ -4752,7 +4755,7 @@ test('asks about a cell when a variable is dropped on its code', async ({
   expect(source).toBe('y = 2');
 });
 
-test('keeps the variables of the last run through a restart', async ({
+test('keeps the variables of the last run through a restart @smoke', async ({
   page,
   tmpPath
 }) => {
@@ -5389,7 +5392,7 @@ test('outlines the type badges of cells in their colour, readable, and lights on
   await expect.poll(() => filled(related.locator('.jp-Epi-type'))).toBe(false);
 });
 
-test('shows every cell as the notebook does in the Code view, and edits a text in either view', async ({
+test('shows every cell as the notebook does in the Code view, and edits a text in either view @smoke', async ({
   page,
   tmpPath
 }) => {
@@ -5505,7 +5508,7 @@ test('shows every cell as the notebook does in the Code view, and edits a text i
 
 // These two need ipywidgets, tqdm and plotly in the kernel's environment:
 // the `plots` extra.
-test('shows widgets live, the bar of tqdm, and a Plotly chart in its card or as a thumbnail', async ({
+test('shows widgets live, the bar of tqdm, and a Plotly chart in its card or as a thumbnail @smoke', async ({
   page,
   tmpPath
 }) => {
@@ -5596,7 +5599,7 @@ test.describe('the pain diary demo', () => {
   // Each test runs the whole demo first, about a minute.
   test.describe.configure({ timeout: 300000 });
 
-  test('drags a column onto a model cell and edits it in place', async ({
+  test('drags a column onto a model cell and edits it in place @smoke', async ({
     page,
     tmpPath
   }) => {
