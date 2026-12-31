@@ -1,13 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
 
 ### New
 
+- The Check-up has a new question, "Which choices change the results?". An agent makes the choices of your analysis another way, in a notebook of its own, and lists the results that change. It needs AI.
+- Choose the "Review depth" of "What would a reviewer ask?": Quick asks up to 5 questions, Thorough (the default) thinks longer and asks up to 15, and Max thinks longest and might find more. Max can take about 10 minutes.
+- A chip shows how many rows a step adds or loses, such as `inner join −2 +2`, in Python and R notebooks.
+- An answer from [Whybook Groundwork](https://github.com/krassowski/groundwork) shows its question and what it assumes.
+- The notebook keeps the library defaults that an AI model points out, so a colleague without a model sees them too.
 - Gemini Decision 2 by Google is a new decision model. In our tests it gave 89% of the questions that people type the right type, in about 0.4 seconds each.
 - With OpenRouter, you can choose DeepSeek V4.1 Flash 1214 or Claude Haiku 5.5 as a faster model for a task. GPT-6 Luna stays the default.
 - MedGemma 2 E4B by Google, a model trained on medical text, is a new local model. It is a download of 5.6 GB, for computers with 24 GB of memory or more. Google's [terms of use](https://developers.google.com/health-ai-developer-foundations/terms) apply. In our tests on medical tables it did no better than Gemma 4 E4B.
-- Choose the "Review depth" of "What would a reviewer ask?": Quick asks up to 5 questions, Thorough (the default) thinks longer and asks up to 15, and Max thinks longest and might find more. Max can take about 10 minutes.
 
 ### Changed
 
@@ -22,10 +26,12 @@
 
 ### Fixed
 
+- Calls to AI models on the ChatGPT plan no longer fail with JupyterLab 4.7.
 - A cell that displays Markdown shows its text. Whybook showed `<IPython.core.display.Markdown object>` in its place, and the AI model read that too.
 - The download of Gemma 4 E2B no longer fails. Whybook compared the file with a wrong checksum, and then deleted it.
 - The decision model Drex Max works again, as version 2. OpenRouter no longer serves version 1.
 - A cross table of two groupings, such as two clusterings, no longer shows a false "accuracy" as its headline.
+- With some models, an answer or an agent no longer stops long before it reaches its cost limit.
 - In a long notebook, "More questions from AI" reads the titles of up to 100 cells around the one you ask about, and no longer only the last 20 titles.
 - Where agents' runs show as cards, an answer that added no cell shows too.
 - The questions of "What would a reviewer ask?" show again after you close and reopen the notebook.
