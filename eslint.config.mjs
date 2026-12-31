@@ -1,7 +1,7 @@
 import js from '@eslint/js';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import tseslint from 'typescript-eslint';
-import prettierRecommended from 'eslint-plugin-prettier/recommended';
+import prettierConfig from 'eslint-config-prettier';
 import globals from 'globals';
 import jupyterPlugin from '@jupyter/eslint-plugin';
 import signalLifetime from '@jupyter/eslint-plugin/lib/utils/signal-lifetime.js';
@@ -242,7 +242,7 @@ export default defineConfig([
       'jupyter/no-schema-enum': 'error'
     }
   },
-  prettierRecommended,
+  prettierConfig,
   {
     // After prettier's config, which turns curly off: with 'all' it cannot
     // disagree with prettier.

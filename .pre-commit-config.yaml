@@ -13,13 +13,6 @@ repos:
         language: unsupported
         # The files of the stylelint:check script.
         files: ^style/.*\.css$
-      - id: prettier
-        name: prettier
-        entry: node_modules/.bin/prettier --write
-        language: unsupported
-        # The extensions of the prettier:base script; .prettierignore skips
-        # the rest, as it does on CI.
-        files: \.(ts|tsx|js|jsx|css|json|md)$
       - id: eslint
         name: eslint
         # eslint.config.mjs chooses the files to lint, and ESLint skips the
@@ -29,3 +22,10 @@ repos:
         files: \.(ts|tsx|mts|cts|js|jsx|mjs|cjs|json)$
         # One process reads the types of the TypeScript project once.
         require_serial: true
+      - id: prettier
+        name: prettier
+        entry: node_modules/.bin/prettier --write
+        language: unsupported
+        # The extensions of the prettier:base script; .prettierignore skips
+        # the rest, as it does on CI.
+        files: \.(ts|tsx|js|jsx|css|json|md)$

@@ -150,11 +150,13 @@ jobs:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/pw-browsers
 
     steps:
-    # Only ui-tests: Whybook itself comes from the wheel.
+    # Only the browser tests and the package that they link: Whybook itself comes from the wheel.
     - name: Checkout
       uses: actions/checkout@v7
       with:
-        sparse-checkout: ui-tests
+        sparse-checkout: |
+          empty-package
+          ui-tests
 
     - name: Install Python
       uses: actions/setup-python@v7

@@ -11,7 +11,11 @@
     "test:lite": "jlpm playwright test --config lite/playwright.config.js"
   },
   "devDependencies": {
-    "@jupyterlab/galata": "^5.0.5",
-    "@playwright/test": "^1.60.0"
+    "@jupyterlab/galata": "^5.7.0",
+    "@playwright/test": "^1.65.0"
+  },
+  "resolutions": {
+    "fsevents/node-gyp": "link:../empty-package",
+    "@jupyterlab/notebook/@jupyterlab/markedparser-extension": "link:../empty-package"
   }
 }
