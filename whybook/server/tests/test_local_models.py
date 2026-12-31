@@ -367,6 +367,7 @@ async def test_the_server_reports_its_local_models(jp_fetch, fake):
         ("jais-3-3.7b", "recommended", False),
         ("minicpm5-2b", "smaller", False),
         ("gemma-4-e4b", "larger", False),
+        ("medgemma-2-e4b", "larger", False),
         ("jevk5-4b", "decision", False),
         ("jevk5-2b", "decision", False),
         ("decider-2b", "decision", False),
@@ -639,6 +640,46 @@ def test_a_describe_table_gets_no_headline():
         (visits.groupby(visits["pain"] > 5)["sleep"].describe().to_string(), "visits.groupby(visits['pain'] > 5)['sleep'].describe()"),
     ]:
         assert local_models.table_facts.candidates(facts(text, code, 8, 2)) == []
+
+
+CLUSTERS = "K-means  0   1   2  3\nHClust               \n0        1  20  10  9\n1        0   7   0  0\n2        8   0   0  0\n3        0   0   9  0"
+ERRORS = "Truth       No  Yes\nPredicted          \nNo         931   67\nYes          2    0"
+
+
+@pytest.mark.parametrize(
+    "text, code",
+    [
+        (CLUSTERS, "pd.crosstab(pd.Series(cut, name='HClust'), pd.Series(kmeans.labels_, name='K-means'))"),
+        # The groups of a model of clusters are predictions of no truth.
+        (CLUSTERS, "groups = kmeans.predict(X)\npd.crosstab(cut, groups)"),
+        # Two chains in contact, and two visits.
+        ("CHAIN_B     A    B\nCHAIN_A          \nA        270   32\nB         35  271", "pd.crosstab(contacts['CHAIN_A'], contacts['CHAIN_B'])"),
+        ("after    no  yes\nbefore         \nno       40   12\nyes       9   30", "pd.crosstab(visits.before, visits.after, dropna=True)"),
+    ],
+)
+def test_a_cross_table_without_predictions_has_no_accuracy(text, code):
+    info = facts(text, code, 4, 4)
+    assert info.kind == "table"
+    assert not [line for line in info.lines if "same label" in line]
+    # No headline of the largest cell either: "HClust 2 most 0", "yes higher yes".
+    assert local_models.table_facts.candidates(info) == []
+
+
+@pytest.mark.parametrize(
+    "text, code",
+    [
+        (ERRORS, "table"),
+        (ERRORS.replace("Truth     ", "y_true    ").replace("Predicted", "row_0    "), "table"),
+        # The rows and columns have no name, but the code mentions predictions.
+        ("     No  Yes\nNo  931   67\nYes   2    0", "pd.DataFrame(confusion_matrix(High, best.predict(X)), names, names)"),
+        ("col_0      No  Yes\nPurchase         \nNo        931   67\nYes         2    0", "pd.crosstab(\n    y_test,\n    lda_pred,\n)"),
+        ("col_0      No  Yes\nPurchase         \nNo        931   67\nYes         2    0", "table = pd.crosstab(purchase, predictions)\ntable"),
+    ],
+)
+def test_a_table_of_predictions_has_an_accuracy(text, code):
+    info = facts(text, code, 2, 2)
+    assert info.kind == "confusion"
+    assert local_models.table_facts.candidates(info)[:2] == ["accuracy 93.1%", "69 errors"]
 
 
 def test_the_candidates_are_those_of_the_benchmark():

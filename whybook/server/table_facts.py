@@ -19,7 +19,7 @@ print_summary. table_facts() states what code computes exactly from that text:
 - the kinds of the columns;
 - the terms with p < 0.05, and the sign of their coefficients;
 - the strongest correlation of a correlation matrix;
-- the diagonal of a confusion table;
+- the diagonal of a confusion table, where a name or the code mentions predictions;
 - for each numeric column, the largest and smallest values and their rows;
 - for two columns on one scale, in how many rows one is lower;
 - a column that rises or falls in every row along a sorted key.
@@ -27,6 +27,7 @@ print_summary. table_facts() states what code computes exactly from that text:
 
 from __future__ import annotations
 
+import ast
 import math
 import re
 from dataclasses import dataclass, field
@@ -46,6 +47,10 @@ DESCRIBE = re.compile(r"\.describe\(")
 DESCRIBE_LABELS = ({"count", "mean", "std", "min", "max"}, {"count", "unique", "top", "freq"})
 FILTER = re.compile(r"\[[^\n]*(<=?|>=?|==|!=)[^\n]*\]|\.query\(")
 AGGREGATE = re.compile(r"groupby|pivot|\.agg|describe|value_counts|\.corr|crosstab|\.mean\(|\.sum\(|\.count\(")
+# The name of a row or column axis that holds predictions or their truth: "Predicted", "y_true", "actual class".
+PREDICTION_NAME = re.compile(r"(?<![a-z])y?(pred(s|icted|ictions?)?|truth|true|actual|hat)(?![a-z])", re.I)
+# The same in code, where "true" alone is a value: "confusion_matrix(...)", "y_test", "lda_pred".
+PREDICTION_CODE = re.compile(r"confusion|(?<![a-z])(y_?(true|test|hat)|y?pred(s|icted|ictions?)?)(?![a-z])", re.I)
 
 
 def number(token: str) -> float | None:
@@ -265,6 +270,7 @@ class Info:
     counts: set[float] = field(default_factory=set)  # numbers that code computed
     filtered: bool = False
     missing_counts: bool = False
+    same_labels: bool = False  # a table, not of predictions, whose rows and columns have the same labels
     two_rows: tuple[str, str, list[str], list[str]] | None = None  # higher row, lower row, columns where higher, lower
 
 
@@ -387,7 +393,8 @@ def table_facts(case: dict[str, Any]) -> Info:
                 strong = sum(abs(r) >= 0.3 for _, _, r in pairs)
                 info.lines.append(f"{strong} of {len(pairs)} pairs have |r| of 0.3 or more")
                 info.counts |= {float(strong), float(len(pairs))}
-    if info.kind == "table" and square and sorted(c.strip() for c in table.columns) == sorted(i.strip() for i in table.index):
+    same_labels = square and sorted(c.strip() for c in table.columns) == sorted(i.strip() for i in table.index)
+    if info.kind == "table" and same_labels and _of_predictions(table, code):
         grid = [[number(cell) for cell in row] for row in table.cells]
         flat = [v for row in grid for v in row]
         if all(v is not None and v >= 0 and v == int(v) for v in flat):
@@ -406,9 +413,36 @@ def table_facts(case: dict[str, Any]) -> Info:
                 info.per_class.append((label, found, of))
                 info.counts |= {float(of), float(found)}
                 info.lines.append(f"of {of} with {column_name} = {label}, {found} have {index_name} = {label}")
+    info.same_labels = info.kind == "table" and same_labels
     if info.kind == "table" or (info.kind == "coefficients" and len(table.index) <= 3):
         _column_facts(info, table)
     return info
+
+
+def _of_predictions(table: Table, code: str) -> bool:
+    """Whether the table compares predictions with true labels, judged by its row and column names and its code.
+
+    Other cross tables with the same labels on both sides have no accuracy:
+    cluster 0 of k-means is not cluster 0 of another clustering.
+    """
+    names = [table.columns_name, *table.index_names]
+    return any(PREDICTION_NAME.search(name) for name in names) or bool(PREDICTION_CODE.search(_last_statement(code)))
+
+
+def _last_statement(code: str) -> str:
+    """The last statement of a cell or, when that is a variable's name alone, the last one that assigns it."""
+    try:
+        body = ast.parse(code).body
+    except (SyntaxError, ValueError):  # a line magic, or another language
+        return next((line for line in reversed(code.splitlines()) if line.strip()), "")
+    if not body:
+        return ""
+    shown = body[-1]
+    if isinstance(shown, ast.Expr) and isinstance(shown.value, ast.Name):
+        name = shown.value.id
+        made = [node for node in body if isinstance(node, ast.Assign) and any(isinstance(to, ast.Name) and to.id == name for to in node.targets)]
+        shown = made[-1] if made else shown
+    return ast.get_source_segment(code, shown) or ""
 
 
 def _describes(table: Table, last_line: str) -> bool:
@@ -551,6 +585,8 @@ def candidates(info: Info) -> list[str]:
     table = info.table
     if info.kind in ("raw", "describe") or table is None:
         return out
+    if info.same_labels:
+        return out  # a headline would read "HClust 2 most 0" or "yes higher yes"
     if info.kind == "coefficients":
         low = [label for label, p in info.pvalues.items() if p < 0.05]
         n = len(info.pvalues)

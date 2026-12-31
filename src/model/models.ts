@@ -309,7 +309,9 @@ export const TASKS: {
     local: true,
     notes: {
       'gemma-4-e2b':
-        'five questions in about 45 s on 4 CPU threads; their types are less reliable'
+        'five questions in about 45 s on 4 CPU threads; their types are less reliable',
+      'medgemma-2-e4b':
+        "on 12 medical tables of public notebooks, 12% of its questions were useful, against 17% for Gemma 4 E4B, a difference within chance; about 85 s a request on 6 CPU threads; under Google's Health AI Developer Foundations terms"
     }
   },
   {
@@ -333,6 +335,8 @@ export const TASKS: {
         'the type of every user question: on 276 questions from public notebooks, 70% right, against 67% with the keywords alone; about 0.3 s a question on 7 CPU threads',
       'gemma-4-e4b':
         'the type of every user question: on 276 questions from public notebooks, 71% right, against 67% with the keywords alone; about 0.5 s a question on 7 CPU threads',
+      'medgemma-2-e4b':
+        "the type of every user question: on 276 questions from public notebooks, 75% right, against 67% with the keywords alone; under Google's Health AI Developer Foundations terms",
       'qwen3.5-4b':
         'the type of every user question: on 276 questions from public notebooks, 79% right, against 67% with the keywords alone; about 0.5 s a question on 6 CPU threads',
       'jais-3-3.7b':

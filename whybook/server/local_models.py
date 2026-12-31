@@ -14,7 +14,8 @@ about 3 GB.
   types the most user questions right.
 - One step down, for machines with 8 GB: MiniCPM5 2B, a file of 1.6 GB that
   labels tables as well as those four.
-- One step up, for machines with 24 GB or more: Gemma 4 E4B.
+- One step up, for machines with 24 GB or more: Gemma 4 E4B, and MedGemma 2
+  E4B, which Google trained further on medical text.
 
 Qwen3.5 0.8B described 2 of 12 held-out tables right, and is no longer
 offered.
@@ -262,6 +263,17 @@ MODELS = {
             tier="larger",
             revision="b8093469224f83f5c38f691eb906c380e9e63114",
             sha256="a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2",
+        ),
+        LocalModel(
+            "medgemma-2-e4b",
+            "MedGemma 2 E4B",
+            "ggml-org/medgemma-2-E4B-it-GGUF",
+            "medgemma-2-E4B-it-Q4_K_M.gguf",
+            5649,
+            "Google's model for medical text, under its Health AI Developer Foundations terms; descriptions right for 29 of 32 test tables, headlines for 27, none false; a fifth less time a table than Gemma 4 E4B",
+            tier="larger",
+            revision="4f44cb925ca052cb7152d759c0edfcfea68a6116",
+            sha256="dd1faa93f7ad4c163101340870d38a33d16d1006701290d96fc515fe5341da6f",
         ),
     ]
 }
