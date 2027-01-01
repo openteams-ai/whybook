@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The pain diary demo shows the library defaults that change its results, such as `inner join`, with no AI model connected.
+
 ## 0.11.0
 
 ### New

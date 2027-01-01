@@ -1,6 +1,9 @@
 """Write examples/pain_diary/pain_diary_cohort.ipynb, the demo notebook, with its whybook metadata.
 
     python scripts/examples/pain_diary/make_notebook.py [--execute]
+
+After a change of the code in CELLS, run make_later.py first: the chips of
+this notebook come from the notebook that it writes.
 """
 
 from __future__ import annotations
@@ -15,6 +18,9 @@ from nbformat.v4 import new_code_cell, new_markdown_cell, new_notebook
 # The repository, and the example's folder: the notebook, prep.py and clinic.sqlite.
 REPO = Path(__file__).resolve().parents[3]
 EXAMPLE = REPO / "examples" / "pain_diary"
+sys.path.insert(0, str(REPO / "scripts" / "examples"))
+
+from kept_state import fingerprint  # noqa: E402
 
 
 def code(source: str, cell_id: str, **epi) -> nbformat.NotebookNode:
@@ -155,8 +161,28 @@ NOTEBOOK_EPI = {
 }
 
 
+def keep_analysis(cells: list[nbformat.NotebookNode], later: Path) -> None:
+    """Keep with each code cell the analysis that the notebook at ``later`` has for the same code.
+
+    Its decisions hold the library defaults that change a result, such as the
+    inner join of a merge, so that they show as chips with no model connected.
+    """
+    kept = {}
+    for cell in nbformat.read(later, 4).cells:
+        analysis = cell.metadata.get("whybook", {}).get("analysis")
+        if analysis:
+            kept[analysis["source"]] = analysis
+    for cell in cells:
+        analysis = kept.get(fingerprint(cell["source"]))
+        if cell["cell_type"] == "code" and analysis:
+            cell["metadata"]["whybook"]["analysis"] = analysis
+            if analysis["decisions"]:
+                cell["metadata"]["whybook"]["decisions"] = analysis["decisions"]
+
+
 def main() -> None:
     cells = copy.deepcopy(CELLS)
+    keep_analysis(cells, EXAMPLE / "pain_diary_cohort_6h.ipynb")
     path = EXAMPLE / "pain_diary_cohort.ipynb"
     notebook = new_notebook(
         cells=cells,

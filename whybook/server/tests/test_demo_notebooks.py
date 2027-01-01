@@ -4,12 +4,17 @@ Both keep the outputs of a run, which GitHub and Binder show before anything
 runs. Both run from their own folder, where they import prep.
 """
 
+import sys
 from pathlib import Path
 
 import nbformat
 import pytest
 
 DEMO = Path(__file__).resolve().parents[3] / "examples" / "pain_diary"
+sys.path.insert(0, str(DEMO.parents[1] / "scripts" / "examples"))
+
+from kept_state import fingerprint  # noqa: E402
+
 NOTEBOOKS = ["pain_diary_cohort.ipynb", "pain_diary_cohort_6h.ipynb"]
 
 
@@ -18,6 +23,16 @@ def test_the_demo_keeps_a_run_without_an_error(name):
     code = [cell for cell in nbformat.read(DEMO / name, 4).cells if cell.cell_type == "code"]
     assert [cell.id for cell in code if not cell.execution_count] == []
     assert [cell.id for cell in code for output in cell.outputs if output.output_type == "error"] == []
+
+
+def test_the_demo_keeps_the_library_defaults_that_show_with_no_model():
+    """The view uses them only for the code that they were kept with, so a cell changed without its analysis has none."""
+    cells = {cell.id: cell for cell in nbformat.read(DEMO / "pain_diary_cohort.ipynb", 4).cells if cell.cell_type == "code"}
+    kept = {name: cell.metadata["whybook"]["analysis"] for name, cell in cells.items()}
+    assert {name for name, cell in cells.items() if kept[name]["source"] != fingerprint(cell.source)} == set()
+    defaults = {name: [(d["name"], d["value"]) for d in analysis["decisions"] if d["provenance"] == "library_default"] for name, analysis in kept.items()}
+    assert defaults["weekly"] == [("how", "'inner'")]
+    assert defaults["lmm"] == [("reml", "True")]
 
 
 @pytest.mark.demo

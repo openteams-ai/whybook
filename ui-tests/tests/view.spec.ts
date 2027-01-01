@@ -606,6 +606,22 @@ test('moves a section of the panel to the file browser and back @smoke', async (
   await expect(title('#filebrowser')).toHaveCount(0);
 });
 
+test('shows the library defaults that the demo keeps, with no answer of a model', async ({
+  page,
+  tmpPath
+}) => {
+  await openDemo(page, tmpPath);
+  const chips = (cell: string) =>
+    page.locator(
+      `.jp-Epi-bench .jp-Epi-cell[data-cell-id="${cell}"] .jp-Epi-chip`
+    );
+  await expect(chips('weekly').filter({ hasText: 'MIN_DAYS' })).toHaveText(
+    'MIN_DAYS 14 · −200'
+  );
+  await expect(chips('weekly').filter({ hasText: 'inner join' })).toBeVisible();
+  await expect(chips('lmm').filter({ hasText: 'reml True' })).toBeVisible();
+});
+
 test('lists the variables of the kernel @smoke', async ({ page, tmpPath }) => {
   await newNotebook(page, `${tmpPath}/variables.ipynb`, [
     'import pandas as pd\ndf = pd.DataFrame({"a": [1, 2, None]})'
