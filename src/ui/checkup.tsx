@@ -311,7 +311,7 @@ const REVIEW_STEPS: IReviewStep[] = [
     value: 'quick',
     label: 'Quick',
     does: 'Thinks briefly and asks up to 5 questions',
-    time: 'about 10 s'
+    time: 'about 7 s'
   },
   {
     value: 'thorough',
