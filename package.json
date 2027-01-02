@@ -1,11 +1,18 @@
 {
     "name": "whybook",
     "version": "0.11.0",
-    "description": "Whybook: a question-driven view of Jupyter notebooks",
+    "description": "A question-driven view of Jupyter notebooks: point at data, a plot or a cell to get questions about it, and see constants and defaults that a result depends on. Works in JupyterLab and Jupyter Notebook.",
     "keywords": [
         "jupyter",
         "jupyterlab",
-        "jupyterlab-extension"
+        "jupyterlab-extension",
+        "ai",
+        "data-analysis",
+        "data-science",
+        "exploratory-data-analysis",
+        "llm",
+        "notebook",
+        "reproducibility"
     ],
     "homepage": "https://whybook.dev",
     "bugs": {
